@@ -1,0 +1,636 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <math.h>
+#include "los_policy.h"
+
+#include "../enemy_autopause/sdk/include/dk2ml.h"
+#include "../enemy_autopause/sdk/include/rake_settings_api.h"
+#include "../enemy_autopause/sdk/include/rake_settings_heading.h"
+DK2ML_PLUGIN_MANIFEST(3,"Control HVTs","0.4.7","Rake5000","",112);
+typedef void (*update_fn)(void*,int);
+typedef void (*make_fn)(void*);
+
+typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub)(void);void**resume;unsigned char replacement[16];bool applied;} Patch;
+#include "gates.h"
+static uintptr_t image;
+void *hvt_wheel_done;
+typedef void *(*create_button_fn)(void *,const void *,int,const void *);
+static create_button_fn native_create_button;
+static const DK2ML_API *api;
+static bool enabled=true;
+static bool startup_enabled;
+static bool civilian_enabled=true,startup_civilians=true,startup_hvts=true;
+static bool hostage_enabled=true,startup_hostages=true;
+static float control_distance=10.0f;
+static bool limit_retention=true,unlimited_distance=false;
+static bool show_hvts_in_list=true,show_civilians_in_list=false,show_hostages_in_list=true;
+static void (*native_vip_trigger)(void);
+static wchar_t settings[MAX_PATH];
+static bool (*imgui_checkbox)(const char *,bool *);
+static void (*imgui_text)(const char *,...);
+static bool (*imgui_slider)(const char*,int,void*,const void*,const void*,const char*,int);
+static int imgui_float_type;
+
+static make_fn native_make;
+typedef void (*stop_fn)(void*,bool);
+typedef void* (*find_behavior_fn)(const void*);
+static stop_fn native_stop;
+static find_behavior_fn native_find_behavior;
+static uintptr_t human_list;
+typedef struct {float x,z;} SightVec2;
+typedef struct {float x,y,z;} SightVec3;
+typedef struct {SightVec2 pos,dir;float radius,max_distance,min_dot;bool offseted;unsigned char padding[3];} SightEye;
+_Static_assert(sizeof(SightEye)==0x20,"Native sEye layout");
+typedef void (*eye_fill_fn)(SightEye*,const void*);
+typedef bool (*could_see_fn)(const SightEye*,int,const void*,const SightVec2*,float);
+typedef bool (*line_of_sight_fn)(const SightVec3*,const SightVec3*,float,const void*,unsigned,bool);
+static eye_fill_fn native_eye_fill;
+static could_see_fn native_could_see;
+static line_of_sight_fn native_line_of_sight;
+typedef void (*change_selection_fn)(void*,void*);
+static change_selection_fn native_change_selection;
+typedef struct {const char* text;uint32_t hash;} BehaviorKey;
+static BehaviorKey civilian_default_key={"Civilian",0},civilian_combat_key={"Civilian Combat",0};
+static BehaviorKey hvt_default_key={"HVT",0},hvt_combat_key={"HVT Combat",0},controlled_key={"BeingControlled",0};
+typedef struct {
+ uintptr_t human,brain,current,normal,combat;unsigned id,owner;int fog;
+ bool active,baseline,revoked,follow_handoff;HvtLosClock clock;
+} ControlRecord;
+static ControlRecord control_records[512];
+static unsigned los_revocations,los_reacquisitions;
+
+static bool installed,rejected;
+static unsigned unlocks;
+static unsigned trace_id;
+static uint64_t trace_state=UINT64_MAX;
+static ULONGLONG trace_time;
+static uint64_t client_gate_hits;
+typedef struct {uintptr_t human;unsigned id;bool active;} DirectOrder;
+static DirectOrder direct_orders[512];
+static uintptr_t direct_map,direct_server;
+static unsigned char direct_load;
+static unsigned direct_orders_started,npc_passes_suppressed;
+static bool rd(uintptr_t p,void*out,size_t n){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
+static uintptr_t ptr(uintptr_t p){uintptr_t v=0;rd(p,&v,8);return v;}
+static int integer(uintptr_t p){int v=0;rd(p,&v,4);return v;}
+static unsigned char byte(uintptr_t p){unsigned char v=0;rd(p,&v,1);return v;}
+static float health(uintptr_t p){float v=0;rd(p+0x28,&v,4);return v;}
+static void log_message(const char*s){if(api)api->Log("%s",s);}
+static bool local_game(void){
+ uintptr_t c=ptr(image+0xff0ea8),s=ptr(image+0xff2838);
+ return c&&s&&!ptr(image+0x137cdb8)&&integer(c+0x7e208)==8&&integer(c+0x290)==1&&ptr(c+0x28)&&ptr(s+0x28)&&!ptr(c+0xfe2e0+0x18);
+}
+static bool hvt_template(uintptr_t h){uintptr_t t=ptr(h+0x20);return t&&integer(t+0x100)==1&&byte(t+0x37d);}
+static bool civilian_template(uintptr_t h){return startup_civilians&&integer(ptr(h+0x20)+0x100)==3;}
+static bool hostage_template(uintptr_t h){return startup_hostages&&integer(ptr(h+0x20)+0x100)==2;}
+static bool subject_template(uintptr_t h){return (startup_hvts&&hvt_template(h))||civilian_template(h)||hostage_template(h);}
+static int subject_type(uintptr_t h){return hostage_template(h)?2:civilian_template(h)?3:1;}
+static bool server_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==image+0x292bd0&&subject_template(h);}
+static bool client_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==image+0xab830&&subject_template(h);}
+static bool client_hvt_rescued(uintptr_t h){
+ if(!client_subject(h)||!local_game())return false;
+ unsigned id=(unsigned)integer(h+0x10);uintptr_t server=ptr(image+0xff2838);
+ uintptr_t authoritative=id>0&&id<12000?ptr(server+0x2e8+8*(uintptr_t)id):0;
+ return server_subject(authoritative)&&integer(authoritative+0x138)==4;
+}
+static bool client_command_subject(uintptr_t h){
+ return local_game()&&client_subject(h)&&!client_hvt_rescued(h)&&health(h)>0&&(hostage_template(h)||civilian_template(h)||byte(h+0x332))&&byte(h+0x333);
+}
+bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
+ if(!context||!installed||!native_create_button||!client_command_subject(h))return false;
+ enum { run=8, stance=9, stop_following=0x30 };
+ unsigned leader_id=(unsigned)integer(h+0xf18);
+ uintptr_t client=ptr(image+0xff0ea8);
+ uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
+ bool following_trooper=leader&&ptr(ptr(leader)+8)==image+0xab830&&
+                        ptr(leader+0x20)&&integer(ptr(leader+0x20)+0x100)==0&&health(leader)>0;
+ uintptr_t table=ptr(image+0x1003ad0),run_row=0,stance_row=0,stop_row=0;
+ int rows=integer(image+0x1003ad8);
+ if(!table||rows<=0||rows>4096)return false;
+ for(int i=0;i<rows;i++){
+  uintptr_t row=table+0x10c*(uintptr_t)i;
+  if(integer(row+0x34))continue;
+  int action=integer(row);
+  if(action==run&&!run_row)run_row=row;
+  if(action==stance&&!stance_row)stance_row=row;
+  if(action==stop_following&&!stop_row)stop_row=row;
+ }
+ if(!run_row||!stance_row)return false;
+ int initial_count=*count;
+ const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0};
+ for(unsigned i=0;i<sizeof(action_rows)/sizeof(action_rows[0]);i++){
+  if(!action_rows[i])continue;
+  void *button=native_create_button(context,(void*)action_rows[i],0,NULL);
+  if(button)buttons[(*count)++]=button;
+ }
+ return *count>initial_count;
+}
+static int default_action_pre(DK2ML_Regs *regs,void *user){
+ (void)user;
+ uintptr_t target=(uintptr_t)regs->rdx;
+ if(installed&&target&&ptr(ptr(target)+8)==image+0xab830&&client_command_subject((uintptr_t)regs->rcx))
+  regs->rdx=0;
+ return DK2ML_CALL_ORIGINAL;
+}
+static uintptr_t arrest_entity(unsigned id){
+ uintptr_t server=ptr(image+0xff2838);
+ uintptr_t h=server&&id>0&&id<12000?ptr(server+0x2e8+8*(uintptr_t)id):0;
+ return h&&(unsigned)integer(h+0x10)==id&&ptr(ptr(h)+8)==image+0x292bd0?h:0;
+}
+// A look pin can coexist with either native captive interaction. Return
+// the duplicate-scan exemption without changing the existing waypoint.
+int hvt_arrest_duplicate_type(uintptr_t existing,uintptr_t request){
+ enum { handcuff=41, free_hostage=44, native_duplicate_exemption=13 };
+ int type=integer(existing+0x13c),action=integer(request);
+ if(type<4||type>6||(action!=handcuff&&action!=free_hostage)||!installed||!local_game())return type;
+ unsigned id=(unsigned)integer(request+4);
+ if((unsigned)integer(existing+0x140)!=id)return type;
+ uintptr_t h=arrest_entity(id);
+ if(!h||!(health(h)>0))return type;
+ int category=integer(h+0x138);
+ if(action==free_hostage){
+  bool bound=integer(ptr(h+0x20)+0x100)==2&&category==2&&!byte(h+0x1520);
+  return bound?native_duplicate_exemption:type;
+ }
+ bool can_handcuff=hvt_template(h)&&category==1&&byte(h+0x151e)&&!byte(h+0x151f);
+ return can_handcuff?native_duplicate_exemption:type;
+}
+static void refresh_direct_context(void){
+ uintptr_t server=ptr(image+0xff2838),map=ptr(server+0x28);unsigned char load=byte(server+0x7e218);
+ if(server!=direct_server||map!=direct_map||load!=direct_load){memset(direct_orders,0,sizeof direct_orders);memset(control_records,0,sizeof control_records);direct_server=server;direct_map=map;direct_load=load;}
+}
+static ControlRecord* control_record(uintptr_t h,bool create){
+ refresh_direct_context();uintptr_t brain=ptr(h+0x14c0);unsigned id=(unsigned)integer(h+0x10);ControlRecord *free_slot=NULL;
+ for(unsigned i=0;i<512;i++){
+  ControlRecord *r=control_records+i;
+  if(r->active&&r->human==h){
+   if(r->brain==brain&&(r->id==id||r->id==0)){r->id=id;return r;}
+   memset(r,0,sizeof *r);
+  }
+  if(!r->active&&!free_slot)free_slot=r;
+ }
+ if(!create||!free_slot)return NULL;
+ *free_slot=(ControlRecord){.human=h,.brain=brain,.id=id,.owner=(unsigned)integer(h+0x13c),.fog=integer(h+0x110),.active=true};
+ return free_slot;
+}
+static void save_behavior(ControlRecord *r,uintptr_t current,uintptr_t normal,uintptr_t combat){
+ if(!r||!normal||!combat)return;
+ uintptr_t controlled=native_find_behavior?(uintptr_t)native_find_behavior(&controlled_key):0;
+ if(controlled&&(normal==controlled||combat==controlled))return;
+ if(current==controlled)current=combat;
+ r->current=current?current:normal;r->normal=normal;r->combat=combat;r->baseline=true;
+}
+// Native FOV candidate lists deliberately omit controllable enemies. Query geometry
+// directly so gaining control cannot invalidate the visibility that granted it.
+static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
+ SightEye eye={0};SightVec3 target={0},observer={0};
+ native_eye_fill(&eye,(const void*)op);
+ if(!rd(h+0x6c,&target,sizeof target)||!rd(op+0x6c,&observer,sizeof observer))return false;
+ float dx=target.x-eye.pos.x,dz=target.z-eye.pos.z,distance=sqrtf(dx*dx+dz*dz);
+ SightVec2 direction=distance>0?(SightVec2){dx/distance,dz/distance}:eye.dir;
+ // Match native OnVisEntityInView's darkness/NVG restriction.
+ if(!integer(h+0x1510)&&!byte(op+0x146e)){
+  float dark_range=0;if(!rd(image+0x7caa68,&dark_range,sizeof dark_range))return false;
+  float x=target.x-observer.x,z=target.z-observer.z;
+  if(x*x+z*z>dark_range*dark_range)return false;
+ }
+ if(!native_could_see(&eye,0,(const void*)h,&direction,distance))return false;
+ SightVec3 origin={eye.pos.x,1.8f,eye.pos.z},facing={eye.dir.x,0,eye.dir.z};
+ // The native cone/range test above already handles the close visibility radius.
+ return native_line_of_sight(&origin,&facing,360.0f,(const void*)h,8,true);
+}
+static bool operator_in_control_range(uintptr_t op,uintptr_t h){
+ SightVec3 observer,target;
+ if(!rd(op+0x6c,&observer,sizeof observer)||!rd(h+0x6c,&target,sizeof target))return false;
+ float dx=target.x-observer.x,dz=target.z-observer.z;
+ return isfinite(dx)&&isfinite(dz)&&dx*dx+dz*dz<=control_distance*control_distance;
+}
+static bool seen_by_operator(uintptr_t h,bool require_range){
+ uintptr_t c=ptr(image+0xff0ea8);int index=integer(c+0x10581c);if(index<0||index>=4||!human_list)return false;
+ uintptr_t sentinel=ptr(human_list),node=ptr(human_list+8);
+ for(unsigned n=0;node&&node!=sentinel&&n<12000;n++){
+  uintptr_t op=ptr(node+0x18),next=ptr(node+8);if(next==node)break;
+  if(op&&ptr(ptr(op)+8)==image+0x292bd0&&integer(op+0x138)==0&&health(op)>0&&byte(op+0x1520)&&!byte(ptr(op+0x20)+0x37d)&&((unsigned)integer(op+0x13c)&(1u<<(unsigned)index))){
+   // One operator must satisfy BOTH requirements: nearby behind a wall plus
+   // visible from across the map cannot combine into permission to control.
+   if((!require_range||unlimited_distance||operator_in_control_range(op,h))&&operator_sees_hvt(op,h))return true;
+  }
+  node=next;
+ }
+ return false;
+}
+static bool (*visibility_probe)(uintptr_t,bool)=seen_by_operator;
+static bool has_direct_order(uintptr_t human){
+ refresh_direct_context();unsigned id=(unsigned)integer(human+0x10);
+ for(unsigned i=0;i<512;i++)if(direct_orders[i].active&&direct_orders[i].human==human&&direct_orders[i].id==id)return true;
+ return false;
+}
+static void set_direct_order(uintptr_t human,bool active){
+ refresh_direct_context();unsigned id=(unsigned)integer(human+0x10);DirectOrder *free_slot=NULL;
+ for(unsigned i=0;i<512;i++){
+  DirectOrder *p=direct_orders+i;
+  if(p->active&&p->human==human&&p->id==id){if(!active)p->active=false;return;}
+  if(!p->active&&!free_slot)free_slot=p;
+ }
+ if(active&&free_slot){*free_slot=(DirectOrder){human,id,true};direct_orders_started++;
+  char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: player route active for subject id=%u; captive AI yields",id);log_message(msg);}
+}
+// MarkAsRescued sets runtime type 4 before calling CleanupForInactive. Let
+// native rescue finish all mission accounting and path cleanup; only release control.
+static void release_rescued_hvt(uintptr_t h){
+ if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
+ bool was_controlled=byte(h+0x1520)!=0;
+ *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
+ ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;}
+ if(was_controlled){char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: rescued subject id=%u released from player control",(unsigned)integer(h+0x10));log_message(msg);}
+}
+static void deselect_rescued_hvt(void){
+ if(!installed||!local_game()||!native_change_selection)return;
+ uintptr_t input=ptr(image+0xfe8a68),client=ptr(image+0xff0ea8);unsigned id=(unsigned)integer(input+8);
+ if(!input||id==0||id>=12000)return;
+ uintptr_t h=ptr(client+0x2e8+8*(uintptr_t)id);
+ if(client_hvt_rescued(h))native_change_selection((void*)input,NULL);
+}
+static bool direct_eligible(uintptr_t h){return installed&&server_subject(h)&&integer(h+0x138)==subject_type(h)&&health(h)>0&&(hostage_template(h)||civilian_template(h)||byte(h+0x151e))&&byte(h+0x1520)&&local_game();}
+static void prepare_direct_order(void*human){
+ uintptr_t h=(uintptr_t)human;
+ if(!direct_eligible(h))return;
+ if(!has_direct_order(h))native_make(human);
+ set_direct_order(h,true);
+}
+// Retire the Follow prefix after the decoder applies the first manual edit.
+void hvt_finish_follow_handoff(uintptr_t h,int first,int count,int mode){
+ if((mode!=0&&mode!=2)||first<0||count<=0||!direct_eligible(h)||!has_direct_order(h))return;
+ ControlRecord *r=control_record(h,false);
+ if(!r||!r->follow_handoff||first>=integer(h+0x180))return;
+ if(integer(h+0x15c)<first)*(int*)(h+0x15c)=first;
+ r->follow_handoff=false;
+}
+// Return the effective value for a comparison against zero. No template or faction changes.
+int hvt_gate(void*human,int mode){
+ uintptr_t h=(uintptr_t)human;
+ // These exceptions affect interaction routing only; template/runtime identity stays Civilian.
+ if(mode==6){ // Arrest timer has completed, immediately before native MakeControllable.
+  int type=integer(h+0x138);
+  if(installed&&local_game()&&server_subject(h)&&civilian_template(h)&&type==3&&health(h)>0){
+   *(unsigned char*)(h+0x151e)=1;*(unsigned char*)(h+0x151f)=1;set_direct_order(h,false);
+  }
+  return type-1; // Reproduce CMP type,1, skipping enemy-only global arrest bookkeeping for civilians.
+ }
+ if(mode==7)return local_game()&&client_subject(h)&&civilian_template(h)?1:byte(h+0x332);
+ if(mode==8||mode==9){int type=integer(ptr(h+0x20)+0x100);return local_game()&&client_subject(h)&&civilian_template(h)?1:type;}
+ if(mode==10){if(!(installed&&local_game()&&server_subject(h)&&civilian_template(h))&&native_vip_trigger)native_vip_trigger();return 0;}
+ if(mode>=32){
+  unsigned site=(unsigned)(mode-32);
+  if(site<64&&client_subject(h))client_gate_hits|=UINT64_C(1)<<site;
+  // Only UpdateTrooperProfiles (18) and CycleTrooperSelection (19) use
+  // list preferences. Map input, selection circles and native ownership stay independent.
+  if((site==18||site==19)&&client_subject(h)&&
+     !(hostage_template(h)?show_hostages_in_list:
+       civilian_template(h)?show_civilians_in_list:show_hvts_in_list))return integer(ptr(h+0x20)+0x100);
+  mode=0;
+ }
+ if(mode==3){prepare_direct_order(human);return 0;}
+ // The native constructor allocates path geometry and editable waypoint buffers only for GoodGuys.
+ // HVTs need the same preparation before discovery; this does not grant selection/control permission.
+ if(mode==4){int type=integer(ptr(h+0x20)+0x100);return subject_template(h)?0:type;}
+ if(mode==0){
+  int type=integer(ptr(h+0x20)+0x100);
+  if(!type)return 0;
+  if(client_command_subject(h))return 0;
+  return type;
+ }
+ if(mode==1){
+  if(local_game()&&server_subject(h)&&!hostage_template(h))return !!byte(h+0x151f);
+  return !!byte(h+0x1520);
+ }
+ // The default interaction must still offer cuffs for a controlled, uncuffed HVT.
+ if(local_game()&&client_subject(h)&&!hostage_template(h)){
+  unsigned id=(unsigned)integer(h+0x10);uintptr_t s=ptr(image+0xff2838);
+  uintptr_t sh=id>0&&id<12000?ptr(s+0x2e8+8*(uintptr_t)id):0;
+  if(server_subject(sh))return !!byte(sh+0x151f);
+ }
+ return !!byte(h+0x333);
+}
+static void revoke_uncuffed(ControlRecord *r){
+ r->follow_handoff=false;
+ uintptr_t h=r->human,brain=r->brain;
+ if(byte(h+0x151f)||integer(brain+0x10)!=1||!r->baseline||!native_stop)return;
+ set_direct_order(h,false);
+ native_stop((void*)(brain+0x78),false); // Native removal broadcasts the cleared path to the client.
+ native_make((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
+ *(unsigned char*)(h+0x1520)=0;
+ memcpy((void*)(h+0x13c),&r->owner,4);memcpy((void*)(h+0x110),&r->fog,4);
+ memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
+ int priority=-1;memcpy((void*)(brain+0x50),&priority,4);
+ r->revoked=true;r->clock.missing=false;los_revocations++;
+ char msg[150];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: subject id=%u lost control after >1s without qualifying operator sight/range; original AI restored",r->id);log_message(msg);
+}
+static void update_hvt(void*human){
+ uintptr_t h=(uintptr_t)human;
+ release_rescued_hvt(h);
+ if(!installed||!server_subject(h)||integer(h+0x138)!=subject_type(h)||!(health(h)>0)||!local_game())return;
+ uintptr_t c=ptr(image+0xff0ea8);int local_index=integer(c+0x10581c);if(local_index<0||local_index>=4)return;
+ // Native release already grants controllability. Keep that bit as the
+ // authority for freedom and add ownership without running the LOS policy.
+ if(hostage_template(h)){
+  if(!byte(h+0x1520))return;
+  unsigned owner=(unsigned)integer(h+0x13c),new_owner=owner|(1u<<(unsigned)local_index);
+  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
+  return;
+ }
+ bool cuffed=byte(h+0x151f)!=0,controlled=byte(h+0x1520)!=0,surrendered=byte(h+0x151e)!=0;
+ ControlRecord *r=control_record(h,true);if(!r)return;
+ if(!cuffed&&integer(r->brain+0x10)!=1)return;
+ if(!r->baseline){
+  if(!controlled)save_behavior(r,ptr(r->brain+0x30),ptr(r->brain+0x38),ptr(r->brain+0x40));
+  else if(!cuffed&&native_find_behavior)save_behavior(r,(uintptr_t)native_find_behavior(civilian_template(h)?&civilian_combat_key:&hvt_combat_key),(uintptr_t)native_find_behavior(civilian_template(h)?&civilian_default_key:&hvt_default_key),(uintptr_t)native_find_behavior(civilian_template(h)?&civilian_combat_key:&hvt_combat_key));
+ }
+ // Acquiring/reacquiring always checks range. Retention can opt out of range,
+ // but not sight. Cuffs bypass both checks and keep native arrest semantics.
+ bool visible=cuffed||visibility_probe(h,!controlled||limit_retention);
+ uint32_t now=(uint32_t)integer(ptr(image+0xff2838)+8);
+ if(hvt_los_expired(&r->clock,cuffed,visible,controlled,now)){revoke_uncuffed(r);return;}
+ // No automatic control reacquisition out of sight, nor if vanilla AI has ended surrender.
+ if(!cuffed&&(!visible||(!civilian_template(h)&&!surrendered)))return;
+ if(!byte(h+0x151d)&&!cuffed)return;
+ unsigned owner=(unsigned)integer(h+0x13c),new_owner=owner|(1u<<(unsigned)local_index);
+ if(!controlled){
+  if(!r->revoked){r->owner=owner;r->fog=integer(h+0x110);save_behavior(r,ptr(r->brain+0x30),ptr(r->brain+0x38),ptr(r->brain+0x40));}
+  native_make(human);++unlocks;if(r->revoked)los_reacquisitions++;
+ }
+ if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
+ r->revoked=false;trace_id=(unsigned)integer(h+0x10);
+ if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
+}
+static bool matches(uintptr_t address,const void*expected,size_t n){unsigned char b[32];return n<=sizeof(b)&&rd(address,b,n)&&!memcmp(b,expected,n);}
+static bool write_code(uintptr_t address,const void*data,size_t n){DWORD old,ignored;if(!VirtualProtect((void*)address,n,PAGE_EXECUTE_READWRITE,&old))return false;memcpy((void*)address,data,n);VirtualProtect((void*)address,n,old,&ignored);FlushInstructionCache(GetCurrentProcess(),(void*)address,n);return true;}
+static void absolute_jump(unsigned char*p,const void*to){const unsigned char j[]={0xff,0x25,0,0,0,0};memcpy(p,j,6);memcpy(p+6,&to,8);}
+static void* near_page(uintptr_t target){
+ SYSTEM_INFO si;GetSystemInfo(&si);uintptr_t step=si.dwAllocationGranularity,start=target&~(step-1);
+ for(uintptr_t d=step;d<0x70000000;d+=step){
+  uintptr_t candidates[]={start+d,start>d?start-d:0};
+  for(unsigned i=0;i<2;i++)if(candidates[i]){void*p=VirtualAlloc((void*)candidates[i],4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);if(p)return p;}
+ }
+ return NULL;
+}
+static void restore(void){
+ for(unsigned i=0;i<sizeof(gates)/sizeof(gates[0]);i++){Patch*p=gates+i;if(p->applied&&matches(image+p->rva,p->replacement,p->size)){write_code(image+p->rva,p->original,p->size);p->applied=false;}}
+
+ installed=false;
+}
+static bool install(void){
+ image=(uintptr_t)GetModuleHandleW(NULL);
+ IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
+ if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
+ if(!matches(image+RVA_MAKE,sig_make,sizeof(sig_make)))return false;
+ const unsigned count=sizeof(gates)/sizeof(gates[0]);
+ for(unsigned i=0;i<count;i++)if(!matches(image+gates[i].rva,gates[i].original,gates[i].size))return false;
+ unsigned char*relay=near_page(image+gates[0].rva);if(!relay)return false;
+ for(unsigned i=0;i<count;i++){
+  Patch*p=gates+i;unsigned char*dest=relay+i*16;absolute_jump(dest,(void*)p->stub);*p->resume=(void*)(image+p->rva+p->size);
+  intptr_t displacement=(intptr_t)dest-(intptr_t)(image+p->rva+5);if(displacement<INT32_MIN||displacement>INT32_MAX)return false;
+  memset(p->replacement,0x90,p->size);p->replacement[0]=0xe9;int32_t rel=(int32_t)displacement;memcpy(p->replacement+1,&rel,4);
+ }
+ DWORD old;if(!VirtualProtect(relay,4096,PAGE_EXECUTE_READ,&old))return false;FlushInstructionCache(GetCurrentProcess(),relay,4096);
+ native_make=(make_fn)(image+RVA_MAKE);
+ native_create_button=(create_button_fn)(image+0xfb4b0);
+ hvt_wheel_done=(void*)(image+0xfe0e9);
+ for(unsigned i=0;i<count;i++){Patch*p=gates+i;if(!write_code(image+p->rva,p->replacement,p->size)){restore();return false;}p->applied=true;}
+
+ return true;
+}
+// The loader preserves all registers around the simulation callback, including LTCG-live volatile values.
+static int update_pre(DK2ML_Regs *regs,void *user){
+ (void)user;if(installed)update_hvt((void*)(uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
+}
+// Player routes are consumed by Human_Server::UpdateWaypointsMove. NPC Think would replace them with sGoto hold/follow routes.
+static int npc_pre(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
+ if(direct_eligible(h)&&ptr(h+0x14c0)==brain&&has_direct_order(h)){npc_passes_suppressed++;return DK2ML_SKIP_ORIGINAL;}
+ return DK2ML_CALL_ORIGINAL;
+}
+static int inactive_pre(DK2ML_Regs *regs,void *user){
+ (void)user;release_rescued_hvt((uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
+}
+static int follow_pre(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t h=(uintptr_t)regs->rcx;
+ if(server_subject(h)&&local_game()){
+  if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
+  ControlRecord *r=control_record(h,false);if(r&&r->revoked&&!byte(h+0x151f)&&!byte(h+0x1520))return DK2ML_SKIP_ORIGINAL;
+  if(direct_eligible(h)){
+   r=control_record(h,true);
+   if(r)r->follow_handoff=true;
+  }
+  set_direct_order(h,false);
+ }
+ return DK2ML_CALL_ORIGINAL;
+}
+static int player_action_pre(DK2ML_Regs *regs,void *user){
+ (void)user;prepare_direct_order((void*)(uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
+}
+static int brain_init_pre(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
+ if(server_subject(h)&&!hostage_template(h)){ControlRecord *r=control_record(h,true);if(r)r->brain=brain;save_behavior(r,(uintptr_t)regs->rdx,(uintptr_t)regs->r8,(uintptr_t)regs->r9);}
+ return DK2ML_CALL_ORIGINAL;
+}
+static int receive_pre(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t h=(uintptr_t)regs->rcx;unsigned event=(unsigned)regs->r8;
+ if(local_game()&&server_subject(h)&&event>=0x17&&event<=0x23){
+  if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
+  if(byte(h+0x151f)||byte(h+0x1520))return DK2ML_CALL_ORIGINAL;
+  ControlRecord *r=control_record(h,false);if(r&&r->revoked)return DK2ML_SKIP_ORIGINAL;
+ }
+ return DK2ML_CALL_ORIGINAL;
+}
+static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
+static void trace_client(void){
+ ULONGLONG now=GetTickCount64();if(!trace_id||trace_id>=12000||now-trace_time<1000||!local_game())return;trace_time=now;
+ uintptr_t c=ptr(image+0xff0ea8),h=ptr(c+0x2e8+8*(uintptr_t)trace_id);
+ if(!client_subject(h))return;
+ uint64_t state=(uint64_t)(unsigned)integer(h+0x32c)|((uint64_t)byte(h+0x331)<<32)|((uint64_t)byte(h+0x332)<<40)|((uint64_t)byte(h+0x333)<<48);
+uintptr_t input=ptr(image+0xfe8a68);unsigned selected=(unsigned)integer(input+8),hover=(unsigned)integer(input+0xc);
+ state^=(uint64_t)selected*UINT64_C(0x9e3779b97f4a7c15)^client_gate_hits;
+ if(state==trace_state)return;trace_state=state;
+ char msg[320];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: client subject id=%u ownerMask=%x spotted=%u surrendered=%u controllable=%u selected=%u hover=%u gates=%llx directOrders=%u npcYields=%u pathMax=%d branchMax=%d",trace_id,(unsigned)integer(h+0x32c),byte(h+0x331),byte(h+0x332),byte(h+0x333),selected,hover,(unsigned long long)client_gate_hits,direct_orders_started,npc_passes_suppressed,integer(h+0xde8),integer(h+0xea0));log_message(msg);
+}
+static void frame(const DK2ML_Event *event,void *user){
+ (void)event;(void)user;if(installed){deselect_rescued_hvt();trace_client();return;}if(!startup_enabled||rejected)return;
+ if(!install()){rejected=true;log_message("ControlHVTs v0.4.7: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
+ installed=true;log_message("ControlHVTs v0.4.7 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
+}
+static float parse_control_distance(const wchar_t *text){
+ wchar_t *end=NULL;float value=wcstof(text,&end);
+ if(end==text||*end||!isfinite(value))return 10.0f;
+ return value<1.0f?1.0f:value>100.0f?100.0f:value;
+}
+static void load_range_settings(void){
+ wchar_t value[64];
+ GetPrivateProfileStringW(L"ControlRange",L"DistanceMeters",L"10",value,64,settings);
+ control_distance=parse_control_distance(value);
+ limit_retention=GetPrivateProfileIntW(L"ControlRange",L"LimitRetention",1,settings)!=0;
+ unlimited_distance=GetPrivateProfileIntW(L"ControlRange",L"UnlimitedDistance",0,settings)!=0;
+}
+static void range_changed(const DK2ML_Option *option,void *user){
+ (void)option;(void)user;
+ if(!isfinite(control_distance))control_distance=10.0f;
+ if(control_distance<1.0f)control_distance=1.0f;
+ if(control_distance>100.0f)control_distance=100.0f;
+ if(settings[0]){
+  wchar_t value[64];swprintf(value,64,L"%.2f",(double)control_distance);
+  WritePrivateProfileStringW(L"ControlRange",L"DistanceMeters",value,settings);
+  WritePrivateProfileStringW(L"ControlRange",L"LimitRetention",limit_retention?L"1":L"0",settings);
+  WritePrivateProfileStringW(L"ControlRange",L"UnlimitedDistance",unlimited_distance?L"1":L"0",settings);
+ }
+ log_message("ControlHVTs: shared HVT/civilian distance settings saved; applied on the next simulation update.");
+}
+static void load_list_settings(void){
+ show_hostages_in_list=GetPrivateProfileIntW(L"TroopsList",L"ShowHostages",1,settings)!=0;
+ show_hvts_in_list=GetPrivateProfileIntW(L"TroopsList",L"ShowHVTs",1,settings)!=0;
+ show_civilians_in_list=GetPrivateProfileIntW(L"TroopsList",L"ShowCivilians",0,settings)!=0;
+}
+static void list_changed(const DK2ML_Option *option,void *user){
+ (void)option;(void)user;
+ if(settings[0]){
+  WritePrivateProfileStringW(L"TroopsList",L"ShowHostages",show_hostages_in_list?L"1":L"0",settings);
+  WritePrivateProfileStringW(L"TroopsList",L"ShowHVTs",show_hvts_in_list?L"1":L"0",settings);
+  WritePrivateProfileStringW(L"TroopsList",L"ShowCivilians",show_civilians_in_list?L"1":L"0",settings);
+ }
+ log_message("ControlHVTs: NPC troops-list settings saved; apply on the next list refresh. Map selection remains enabled.");
+}
+static void changed(const DK2ML_Option *option,void *user){
+ (void)option;(void)user;
+ if(settings[0])WritePrivateProfileStringW(L"HVTCommands",L"Enabled",enabled?L"1":L"0",settings);
+ if(settings[0])WritePrivateProfileStringW(L"Hostages",L"Enabled",hostage_enabled?L"1":L"0",settings);
+ if(settings[0])WritePrivateProfileStringW(L"Civilians",L"Enabled",civilian_enabled?L"1":L"0",settings);
+ log_message("ControlHVTs: enable setting saved; fully restart the game to apply.");
+}
+static void draw_module_settings(void){
+ r5k_settings_heading(api,imgui_text,"Who you can control",true);
+ if(imgui_checkbox("Control HVTs (restart required)",&enabled))changed(NULL,NULL);
+ if(imgui_checkbox("Control civilians (restart required)",&civilian_enabled))changed(NULL,NULL);
+ if(imgui_checkbox("Control freed hostages (restart required)",&hostage_enabled))changed(NULL,NULL);
+ r5k_settings_heading(api,imgui_text,"Selection and cycling",true);
+ if(imgui_checkbox("Show HVTs in troops list and cycling",&show_hvts_in_list))list_changed(NULL,NULL);
+ if(imgui_checkbox("Show civilians in troops list and cycling",&show_civilians_in_list))list_changed(NULL,NULL);
+ if(imgui_checkbox("Show hostages in troops list and cycling",&show_hostages_in_list))list_changed(NULL,NULL);
+ r5k_settings_heading(api,imgui_text,"Control distance",true);
+ imgui_text("Applies to HVTs and civilians. Changes apply immediately.");
+ if(imgui_checkbox("Unlimited control distance",&unlimited_distance))range_changed(NULL,NULL);
+ const float low=1.0f,high=100.0f;
+ if(imgui_slider&&imgui_slider("Control distance",imgui_float_type,&control_distance,&low,&high,"%.1f m",0))range_changed(NULL,NULL);
+ if(imgui_checkbox("Apply distance limit while retaining uncuffed control",&limit_retention))range_changed(NULL,NULL);
+ imgui_text("Sight and range must come from the same operator. Cuffed control is permanent.");
+ // The suite's independent pie-target option shares the existing mission-settings entry point.
+ if(api->GetInterface){
+  const R5K_SettingsModule *pie=api->GetInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,NULL);
+  if(pie&&pie->structSize>=sizeof *pie&&pie->draw)pie->draw();
+ }
+}
+static void reset_module_settings(void){
+ enabled=civilian_enabled=hostage_enabled=true;
+ show_hvts_in_list=show_hostages_in_list=true;show_civilians_in_list=false;
+ control_distance=10.0f;limit_retention=true;unlimited_distance=false;
+ changed(NULL,NULL);list_changed(NULL,NULL);range_changed(NULL,NULL);
+ if(api->GetInterface)
+  r5k_reset_module(api->GetInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,NULL));
+}
+static const R5K_ResettableSettingsModule settings_module={
+ {sizeof(R5K_ResettableSettingsModule),"NPC Control",draw_module_settings},reset_module_settings
+};
+DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
+ (void)info;api=loader;
+ if(!api||api->apiVersion<3)return 1;
+ imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
+ imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
+ imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
+ int64_t float_type=0;
+ if(!api->GetEnumValue||api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&float_type)!=DK2ML_OK)imgui_slider=NULL;
+ imgui_float_type=(int)float_type;
+ if(!imgui_checkbox||!imgui_text)return 1;
+ const wchar_t *dir=api->GetConfigDir();
+ if(dir&&dir[0]&&wcslen(dir)+wcslen(L"settings.ini")<MAX_PATH){
+  wcscpy(settings,dir);wcscat(settings,L"settings.ini");enabled=GetPrivateProfileIntW(L"HVTCommands",L"Enabled",1,settings)!=0;
+  hostage_enabled=GetPrivateProfileIntW(L"Hostages",L"Enabled",1,settings)!=0;
+  civilian_enabled=GetPrivateProfileIntW(L"Civilians",L"Enabled",1,settings)!=0;
+  load_range_settings();
+  load_list_settings();
+ }
+ startup_hvts=enabled;startup_civilians=civilian_enabled;startup_hostages=hostage_enabled;startup_enabled=enabled||civilian_enabled||hostage_enabled;
+ DK2ML_Option option={0};option.structSize=sizeof option;
+ memset(&option,0,sizeof option);option.structSize=sizeof option;
+ option.type=DK2ML_OPTION_HEADER;option.label="NPC Control";
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.type=DK2ML_OPTION_BOOL;option.onChange=changed;
+ option.type=DK2ML_OPTION_BOOL;
+ option.label="Control HVTs (restart required)";
+ option.tooltip="Uncuffed HVTs lose control after >1s without operator LOS and resume their original AI. Cuffed HVT control is permanent. Cuffing remains required for capture. Single player only. Restart after changing this setting.";
+ option.value=&enabled;option.onChange=changed;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.label="Control freed hostages (restart required)";
+ option.tooltip="After freeing a hostage normally, draw their routes and select them on the map or in the troops list. Control lasts until extraction or death. Single player only.";
+ option.value=&hostage_enabled;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.label="Control civilians (restart required)";
+ option.tooltip="Discovered civilians accept movement orders in operator sight. Uncuffed control expires after >1 second without sight; cuffs make control permanent. Single player only.";
+ option.value=&civilian_enabled;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ memset(&option,0,sizeof option);option.structSize=sizeof option;
+ option.type=DK2ML_OPTION_HEADER;option.label="NPC Selection and Cycling";
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.type=DK2ML_OPTION_BOOL;option.onChange=list_changed;
+ option.label="Show HVTs in troops list and cycling";
+ option.tooltip="Show eligible HVT portraits and include them when cycling troops. Off still allows direct map selection. Applies on the next list refresh, including cuffed HVTs.";
+ option.value=&show_hvts_in_list;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.label="Show civilians in troops list and cycling";
+ option.tooltip="Show eligible civilian portraits and include them when cycling troops. Off still allows direct map selection. Applies on the next list refresh, including cuffed civilians.";
+ option.value=&show_civilians_in_list;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.label="Show hostages in troops list and cycling";
+ option.tooltip="Show freed hostage portraits and include them when cycling troops. Applies on the next list refresh. Map selection stays available.";
+ option.value=&show_hostages_in_list;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ memset(&option,0,sizeof option);option.structSize=sizeof option;
+ option.type=DK2ML_OPTION_HEADER;option.label="NPC Control Distance";
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.type=DK2ML_OPTION_FLOAT;option.label="Control distance";
+ option.tooltip="Shared HVT/civilian acquisition distance in metres. One operator must satisfy both sight and range. Cuffed subjects are exempt. Applies immediately.";
+ option.value=&control_distance;option.min=1.0f;option.max=100.0f;option.format="%.1f m";option.onChange=range_changed;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.type=DK2ML_OPTION_BOOL;option.label="Unlimited control distance";
+ option.tooltip="Disable distance limits for acquisition and retention. Sight is still required for uncuffed subjects. Applies immediately.";
+ option.value=&unlimited_distance;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ option.label="Apply distance limit while retaining uncuffed control";
+ option.tooltip="Enabled: losing sight or range for over one simulation second revokes uncuffed control. Disabled: distance matters only for acquisition; sight remains required. Applies immediately.";
+ option.value=&limit_retention;
+ if(api->AddOption(&option)!=DK2ML_OK)return 2;
+ if(api->PublishInterface("Rake5000.Settings.ControlHVTs",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 2;
+ const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","AI::BrainNPC::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
+ DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,brain_init_pre,receive_pre,inactive_pre,default_action_pre};
+ for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
+  void *target=api->ResolveSymbol(names[i]);if(!target)return 3;
+  if(startup_enabled&&(api->CreateSafeHook(target,callbacks[i],NULL,NULL)!=DK2ML_OK||api->EnableHook(target)!=DK2ML_OK))return 4;
+ }
+ native_vip_trigger=(void (*)(void))api->ResolveSymbol("Trigger_VipRescued");
+ human_list=(uintptr_t)api->ResolveSymbol("Human_Server::typeList");
+ native_stop=(stop_fn)api->ResolveSymbol("AI::sGoto::StopMoving");
+ native_find_behavior=(find_behavior_fn)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
+ native_eye_fill=(eye_fill_fn)api->ResolveSymbol("sEye::Fill");
+ native_could_see=(could_see_fn)api->ResolveSymbol("CouldHumanSeeHuman");
+ native_line_of_sight=(line_of_sight_fn)api->ResolveSymbol("GameCommon::HasLineOfSight");
+ native_change_selection=(change_selection_fn)api->ResolveSymbol("GameInput::ChangeSelection");
+ if(!native_vip_trigger||!human_list||!native_stop||!native_find_behavior||!native_eye_fill||!native_could_see||!native_line_of_sight||!native_change_selection)return 6;
+ civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
+ hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
+ if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
+ api->Log("ControlHVTs v0.4.7 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
+ return 0;
+}

@@ -1,0 +1,12 @@
+#include "../enemy_autopause/sdk/include/dk2ml.h"
+#undef DK2ML_PLUGIN_MANIFEST
+#define DK2ML_PLUGIN_MANIFEST(...)
+#define DK2ML_PluginInit gameplay_reload_init
+#define DESCRIPTION gameplay_reload_description
+#define RWM_SETTINGS_TITLE "Reload and Throw While Moving"
+#define RWM_RELOAD_LABEL "Reload while moving"
+extern void gameplay_moving_throws_draw(void);
+#define RWM_DRAW_RELATED_SETTINGS gameplay_moving_throws_draw
+extern void gameplay_moving_throws_reset(void);
+#define RWM_RESET_RELATED_SETTINGS gameplay_moving_throws_reset
+#include "../reload_walking_research/reload_while_moving.c"

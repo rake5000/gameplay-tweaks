@@ -1,0 +1,394 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <mmsystem.h>
+#include "sdk/include/dk2ml.h"
+#include "contact.h"
+#include "feedback.h"
+#include "resume_guard.h"
+#include "contact_hotkeys.h"
+#include "sdk/include/rake_settings_api.h"
+
+DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
+static ResumeGuard resume_guard;
+static int64_t pause_command,resume_command;
+static const DK2ML_API *api;
+static bool enabled=true, baseline=true, was_p;
+static bool sound_enabled=true,text_enabled=true,pan_enabled=true,wait_enabled=true;
+static bool coord_enabled=true;
+static float coord_radius=7.5f,coord_extra=0.3f;
+static float coord_teammate_m=0.30f;
+static int coord_code=2;
+static const char *coord_names[]={"Alpha","Bravo","Charlie","Delta"};
+static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
+static bool (*imgui_combo)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
+static int64_t coord_float_type;
+static unsigned char chime[CONTACT_SOUND_BYTES];
+static unsigned char denied_sound[DENIED_SOUND_BYTES];
+static bool denial_played;
+static BOOL (WINAPI *sound_player)(LPCWSTR,HMODULE,DWORD)=PlaySoundW;
+static char notification[128];
+static bool notification_is_contact;
+static wchar_t settings[MAX_PATH];
+static Contact contacts[4096];
+static void *last_client;
+static int32_t last_time=-1;
+static ULONGLONG notification_until;
+static void **server_slot;
+static void *human_list;
+static void (*toggle_pause)(void);
+static bool (*is_paused)(void *);
+static void (*move_to_point)(void *,const ContactPoint *);
+static bool (*imgui_begin)(const char *,bool *,int);
+static bool (*imgui_checkbox)(const char *,bool *);
+typedef struct {float x,y;} NoticeVec;
+static void **imgui_context;
+static int off_current_window,off_window_size;
+static void (*imgui_set_position)(void *,const NoticeVec *,int);
+static void (*imgui_end)(void);
+static void (*imgui_text)(const char *,...);
+static int off_time,off_template,off_health,off_id,off_hidden,off_surrendered;
+static int off_human_type,off_head,off_next,off_owner,off_clients,off_client_state;
+static int off_origin,off_camera,off_eye,off_view;
+static uint32_t client_size;
+static int64_t running,badguy,disconnected,notice_flags;
+
+#define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
+#include "auto_wait_native.h"
+static void reset(void) {
+    wait_count=0;
+    denial_played=false;
+    resume_guard=(ResumeGuard){0};
+    memset(contacts,0,sizeof contacts);
+    last_time=-1; baseline=true;
+    if(notification_is_contact)notification_until=0;
+}
+static void save(void) {
+    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination"};
+    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled};
+    bool ok=settings[0]!=0;
+    for(unsigned i=0;i<6 && settings[0];i++)
+        if(!WritePrivateProfileStringW(L"AutoPause",keys[i],values[i]?L"1":L"0",settings))ok=false;
+    if(settings[0]) {
+        wchar_t value[40];
+        swprintf(value,40,L"%.3f",coord_radius);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationRadius",value,settings)&&ok;
+        swprintf(value,40,L"%.3f",coord_extra);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationExtra",value,settings)&&ok;
+        // Keep the existing centimeters key compatible with older builds.
+        swprintf(value,40,L"%.3f",coord_teammate_m*100.0f);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationTeammateTravelCm",value,settings)&&ok;
+        swprintf(value,40,L"%d",coord_code);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationCode",value,settings)&&ok;
+    }
+    if(!ok)
+        api->Log("Could not save auto-pause setting");
+}
+static void changed(const DK2ML_Option *option,void *user);
+static void wait_changed(void) {
+    if(!wait_enabled)wait_count=0;
+    save();notification_until=GetTickCount64()+2000;notification_is_contact=false;
+    snprintf(notification,sizeof notification,"Automatic Wait for clear: %s",wait_enabled?"ON":"OFF");
+    api->Log("Automatic Wait for clear: %s",wait_enabled?"ON":"OFF");
+}
+static bool coordination_item(void *data,int index,const char **out) {
+    (void)data;if(index<0 || index>=4)return false;*out=coord_names[index];return true;
+}
+static float coordination_read(const wchar_t *key,float fallback,float low,float high) {
+    wchar_t value[40];GetPrivateProfileStringW(L"AutoPause",key,L"",value,40,settings);
+    if(!value[0])return fallback;
+    wchar_t *end;float result=wcstof(value,&end);
+    return end==value || *end || !isfinite(result)?fallback:fmaxf(low,fminf(high,result));
+}
+static void draw_module_settings(void) {
+    if(imgui_checkbox("Auto-pause on enemy contact (Ctrl+P)",&enabled))changed(NULL,NULL);
+    if(imgui_checkbox("Play sounds",&sound_enabled))save();
+    if(imgui_checkbox("Show contact text notification",&text_enabled))save();
+    if(imgui_checkbox("Pan camera to spotted enemy",&pan_enabled))save();
+    if(imgui_checkbox("Place Wait for clear (Ctrl+Shift+P)",&wait_enabled))wait_changed();
+    if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
+    float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
+    if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.2f m",0))save();
+    if(imgui_combo("Coordination go code",&coord_code,coordination_item,NULL,4,-1))save();
+    if(imgui_slider("Spotter travel beyond Wait for clear",(int)coord_float_type,&coord_extra,&extra_min,&extra_max,"%.2f m",0))save();
+    float teammate_min=0,teammate_max=3;
+    if(imgui_slider("Nearby teammate travel distance",(int)coord_float_type,&coord_teammate_m,&teammate_min,&teammate_max,"%.2f m",0))save();
+    imgui_text("Go codes also affect your manual orders.");
+}
+static void reset_module_settings(void){
+ enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=true;
+ coord_radius=7.5f;coord_extra=coord_teammate_m=0.30f;coord_code=2;
+ changed(NULL,NULL);
+}
+static const R5K_ResettableSettingsModule settings_module={
+ {sizeof(R5K_ResettableSettingsModule),"Pause On Contact",draw_module_settings},reset_module_settings
+};
+static void changed(const DK2ML_Option *option,void *user) {
+    (void)user;
+    if(option && option->value==&wait_enabled){wait_changed();return;}
+    save();
+    if(!option || option->value==&enabled) {
+        if(!enabled)resume_guard=(ResumeGuard){0};
+        baseline=true; notification_until=GetTickCount64()+2000;notification_is_contact=false;
+        snprintf(notification,sizeof notification,"Pause On Contact: %s",enabled?"ON":"OFF");
+        api->Log("Pause On Contact: %s",enabled?"ON":"OFF");
+    }
+}
+static bool camera_points(void *client,ContactPoint enemy,ContactPoint *target,ContactPoint *ground) {
+    unsigned char *camera=(unsigned char *)client+off_camera;
+    ContactPoint eye=AT(ContactPoint,camera,off_eye),back;
+    // Matrix is four Vector4 columns; column 2 is the camera's back axis.
+    memcpy(&back,camera+off_view+8*sizeof(float),sizeof back);
+    return contact_camera_target(enemy,eye,back,target,ground);
+}
+static void pan_to_contact(void *client,ContactPoint enemy) {
+    HMODULE rts=GetModuleHandleW(L"Rake5000RTSCamera.dll");
+    if(!rts)rts=GetModuleHandleW(L"DK2RTSCamera.addon64");
+    if(rts) {
+        bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(rts,"DK2RTSCamera_PanToContact");
+        if(pan && pan(enemy.x,enemy.z))return;
+        // Older RTS builds override native camera moves. Do not fight them.
+        api->Log("Camera pan unavailable: RTS Camera 2.12 integration is required");return;
+    }
+    static ContactPoint target;
+    ContactPoint ground;
+    if(camera_points(client,enemy,&target,&ground))move_to_point((unsigned char *)client+off_camera,&target);
+}
+static bool single_player(void *server) {
+    // Do not issue pause commands in co-op. Connecting clients count too.
+    int count=0;
+    unsigned char *clients=(unsigned char *)server+off_clients;
+    for (int i=0;i<4;i++)
+        if (AT(int32_t,clients+i*client_size,off_client_state)!=disconnected) count++;
+    return count==1;
+}
+// Net_OnClientCommand(this, sClient&, eClientCommand, uint32, const BitPacker&).
+// Safe hooks preserve the game's live registers. Filter by local server and
+// command; movement, planning, camera input and unrelated commands pass through.
+static int command_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *server=(void *)(uintptr_t)DK2ML_Arg(regs,0);
+    int32_t command=(int32_t)DK2ML_Arg(regs,2);
+    bool ours=enabled && server && server==*server_slot && single_player(server);
+    regs->scratch[0]=ours?(uintptr_t)server:0;
+    regs->scratch[1]=(uint32_t)command;
+    if(ours && command==resume_command &&
+       resume_guard_blocks(&resume_guard,(uintptr_t)server,GetTickCount64())) {
+        if(!denial_played) {
+            denial_played=true;
+            if(sound_enabled)sound_player((LPCWSTR)denied_sound,NULL,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
+        }
+        return DK2ML_SKIP_ORIGINAL; // Discard it: never replay a blocked input later.
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+static void command_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *server=(void *)(uintptr_t)regs->scratch[0];
+    if(server && (int32_t)regs->scratch[1]==pause_command && resume_guard.pending)
+        resume_guard_confirm(&resume_guard,(uintptr_t)server,GetTickCount64(),is_paused(server));
+}
+static void frame(const DK2ML_Event *event,void *user) {
+    (void)user;
+    bool focused=api->IsGameFocused()!=0;
+    int hotkey=contact_hotkey((GetAsyncKeyState('P')&0x8000)!=0,
+        (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,
+        (GetAsyncKeyState(VK_MENU)&0x8000)!=0,
+        ((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)!=0,
+        focused,api->IsGameMenuOpen()!=0,&was_p);
+    if(hotkey==1){enabled=!enabled;changed(NULL,NULL);}
+    if(hotkey==2){wait_enabled=!wait_enabled;wait_changed();}
+    if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
+        bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
+        void *context=*imgui_context;
+        void *window=context?AT(void *,context,off_current_window):NULL;
+        RECT area;
+        if(window && GetClientRect(api->GetGameWindow(),&area)) {
+            NoticeVec size=AT(NoticeVec,window,off_window_size);
+            NoticeVec position={(area.right-area.left-size.x)*0.5f,(area.bottom-area.top-size.y)*0.5f};
+            imgui_set_position(window,&position,0);
+        }
+        if(shown)imgui_text("%s",notification);
+        imgui_end();
+    }
+    void *client=event->gameClient,*server=*server_slot;
+    if (!client || api->GetGameState()!=running || api->IsReplaying() || !server || !single_player(server)) {
+        reset(); last_client=client; return;
+    }
+    // Server simulation time stops while paused and follows the speed changer.
+    int32_t now=AT(int32_t,server,off_time);
+    if (client!=last_client || now<last_time) reset();
+    last_client=client; last_time=now;
+    if(enabled && wait_enabled)wait_apply();else wait_count=0;
+    bool seed=baseline || !enabled;
+    bool trigger=false;
+    unsigned contact_count=0;
+    static uint32_t trigger_ids[4096];unsigned trigger_count=0;
+    uint32_t target_id=UINT32_MAX;
+    double target_distance=HUGE_VAL;
+    ContactPoint chosen={0},ignored,center={0};
+    camera_points(client,(ContactPoint){0},&ignored,&center);
+    unsigned count=0;
+    void *head=AT(void *,human_list,off_head);
+    void *node=AT(void *,human_list,off_next);
+    while (node && node!=head && count++<12000) {
+        void *human=AT(void *,node,off_owner);
+        node=AT(void *,node,off_next);
+        if (!human) continue;
+        void *definition=AT(void *,human,off_template);
+        if (!definition || AT(int32_t,definition,off_human_type)!=badguy ||
+            !(AT(float,human,off_health)>0) || AT(bool,human,off_surrendered)) continue;
+        uint32_t id=AT(uint32_t,human,off_id);
+        // Open-addressed table: no assumption about the game's entity ID range.
+        unsigned slot=(id*2654435761u)%4096u;
+        unsigned probes=0;
+        while (contacts[slot].used && contacts[slot].id!=id && ++probes<4096)
+            slot=(slot+1)%4096;
+        if (probes>=4096) continue;
+        bool visible=!AT(bool,human,off_hidden);
+        if (contact_update(&contacts[slot],(uintptr_t)human,id,visible,now,seed)) {
+            trigger=true;contact_count++;
+            if(trigger_count<4096)trigger_ids[trigger_count++]=id;
+            ContactPoint position=AT(ContactPoint,human,off_origin);
+            double dx=(double)position.x-center.x,dz=(double)position.z-center.z;
+            double distance=dx*dx+dz*dz;
+            if(isfinite(distance) && (distance<target_distance || (distance==target_distance && id<target_id))) {
+                chosen=position;target_distance=distance;target_id=id;
+            }
+        }
+    }
+    baseline=false;
+    // All contacts are recorded before sending ONE pause command. No repeated
+    // toggles from multiple enemies or snapshots arriving while already paused.
+    if (enabled && trigger && !is_paused(server) && focused && !api->IsGameMenuOpen()) {
+        if(wait_enabled)wait_collect(trigger_ids,trigger_count);
+        resume_guard_request(&resume_guard,(uintptr_t)server,GetTickCount64());
+        denial_played=false;
+        toggle_pause();
+        if(sound_enabled)sound_player((LPCWSTR)chime,NULL,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
+        if(text_enabled) {
+            if(contact_count==1)snprintf(notification,sizeof notification,"Enemy spotted - auto-pause");
+            else snprintf(notification,sizeof notification,"%u enemies spotted - auto-pause",contact_count);
+            notification_is_contact=true;notification_until=GetTickCount64()+3500;
+        }
+        if(pan_enabled && target_id!=UINT32_MAX)pan_to_contact(client,chosen);
+        api->Log("%u enemy contact(s) at game time %d: pause requested; sound=%d text=%d pan=%d",
+                 contact_count,now,sound_enabled,text_enabled,pan_enabled);
+    }
+}
+static void map_loaded(const DK2ML_Event *event,void *user) {
+    (void)event;(void)user;reset();
+}
+static bool field(int *out,const char *type,const char *name) {
+    *out=api->GetFieldOffset(type,name);return *out>=0;
+}
+static bool enumeration(int64_t *out,const char *type,const char *name) {
+    return api->GetEnumValue(type,name,out)==DK2ML_OK;
+}
+DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
+    (void)info;api=loader;
+    if (api->apiVersion<3) return 1;
+    server_slot=api->ResolveSymbol("g_pGameServer");
+    human_list=api->ResolveSymbol("Human_Client::typeList");
+    toggle_pause=(void (*)(void))api->ResolveSymbol("GameClient::TogglePlayPause");
+    is_paused=(bool (*)(void *))api->ResolveSymbol("GameServer::IsGamePaused");
+    move_to_point=(void (*)(void *,const ContactPoint *))api->ResolveSymbol("Camera::MoveToPoint_Add");
+    imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
+    imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
+    imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
+    imgui_combo=(void *)api->ResolveSymbol("ImGui::Combo");
+    if(!imgui_slider || !imgui_combo || api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
+    imgui_context=api->ResolveSymbol("GImGui");
+    imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
+    off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
+    off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
+    if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0)return 2;
+    imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");
+    imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
+    if (!server_slot || !human_list || !toggle_pause || !is_paused || !move_to_point || !imgui_begin || !imgui_checkbox || !imgui_end || !imgui_text) return 2;
+    if (!field(&off_time,"GameCommon","m_gameTime") ||
+        !field(&off_template,"Entity_Common","m_pTemplate") ||
+        !field(&off_health,"Entity_Common","m_health") ||
+        !field(&off_id,"Entity_Common","m_id") ||
+        !field(&off_hidden,"Entity_Client","m_bHiddenInFOW") ||
+        !field(&off_surrendered,"Human_Client","m_isSurrendered") ||
+        !field(&off_human_type,"Human_Template","type") ||
+        !field(&off_head,"LinkedList<Human_Client>","head") ||
+        !field(&off_next,"LinkedList<Human_Client>","next") ||
+        !field(&off_owner,"LinkedList<Human_Client>","owner") ||
+        !field(&off_clients,"GameServer","m_clients") ||
+        !field(&off_origin,"Entity_Common","m_origin") ||
+        !field(&off_camera,"GameClient","m_camera") ||
+        !field(&off_eye,"Camera","m_actualPos") ||
+        !field(&off_view,"Camera","m_matView") ||
+        !field(&off_client_state,"sClient","state")) return 3;
+    if(!wait_init())return 8;
+    if(api->GetTypeSize("Vector3")!=sizeof(ContactPoint) || api->GetTypeSize("Matrix")!=16*sizeof(float))return 3;
+    client_size=api->GetTypeSize("sClient");
+    if (!client_size || !enumeration(&running,"GameClient::eCGameState","CGAMESTATE_RUNNING") ||
+        !enumeration(&badguy,"eHumanType","HUMAN_BADGUY") ||
+        !enumeration(&disconnected,"sClient::eClientState","STATE_NOT_CONNECTED")) return 4;
+    if(!enumeration(&pause_command,"eClientCommand","CCMD_PAUSE_GAME") ||
+       !enumeration(&resume_command,"eClientCommand","CCMD_RESUME_GAME"))return 4;
+    void *command_target=api->ResolveSymbol("GameServer::Net_OnClientCommand");
+    if(!command_target || api->CreateSafeHook(command_target,command_pre,command_post,NULL)!=DK2ML_OK ||
+       api->EnableHook(command_target)!=DK2ML_OK)return 7;
+    const char *flags[]={"ImGuiWindowFlags_NoDecoration","ImGuiWindowFlags_AlwaysAutoResize",
+        "ImGuiWindowFlags_NoSavedSettings","ImGuiWindowFlags_NoInputs",
+        "ImGuiWindowFlags_NoFocusOnAppearing","ImGuiWindowFlags_NoBringToFrontOnFocus"};
+    for (unsigned i=0;i<sizeof flags/sizeof flags[0];i++) {
+        int64_t value;
+        if (!enumeration(&value,"ImGuiWindowFlags_",flags[i])) return 5;
+        notice_flags|=value;
+    }
+    const wchar_t *dir=api->GetConfigDir();
+    if (dir && dir[0] && wcslen(dir)+wcslen(L"settings.ini")<MAX_PATH) {
+        wcscpy(settings,dir);wcscat(settings,L"settings.ini");
+        enabled=GetPrivateProfileIntW(L"AutoPause",L"Enabled",1,settings)!=0;
+        sound_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactSound",1,settings)!=0;
+        text_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactText",1,settings)!=0;
+        coord_enabled=GetPrivateProfileIntW(L"AutoPause",L"Coordination",1,settings)!=0;
+        coord_radius=coordination_read(L"CoordinationRadius",7.5f,0.5f,30);
+        coord_teammate_m=coordination_read(L"CoordinationTeammateTravelCm",30,0,300)/100.0f;
+        coord_extra=coordination_read(L"CoordinationExtra",0.3f,0.05f,3);
+        coord_code=(int)GetPrivateProfileIntW(L"AutoPause",L"CoordinationCode",2,settings);
+        if(coord_code<0 || coord_code>3)coord_code=2;
+        wait_enabled=GetPrivateProfileIntW(L"AutoPause",L"WaitForClear",1,settings)!=0;
+        pan_enabled=GetPrivateProfileIntW(L"AutoPause",L"PanCamera",1,settings)!=0;
+    }
+    else settings[0]=0;
+    DK2ML_Option option={0};
+    option.structSize=sizeof option;option.type=DK2ML_OPTION_HEADER;
+    option.label="Pause On Contact";
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    if(api->PublishInterface("Rake5000.Settings.PauseOnContact",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 6;
+    option.structSize=sizeof option;option.type=DK2ML_OPTION_BOOL;
+    option.label="Auto-pause on enemy contact (Ctrl+P)";
+    option.tooltip="Pauses on new contact or after 2 game seconds out of squad sight. Single player only.";
+    option.value=&enabled;option.onChange=changed;
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Place Wait for clear (Ctrl+Shift+P)"};
+    const char *tips[]={"Contact warning plus a quiet unavailable tone on the first blocked resume. Uses Windows app audio volume.",
+        "Shows a brief enemy-contact message when auto-pause triggers.",
+        "Keeps zoom and camera angle. With several contacts, focuses the nearest to the current camera center.",
+        "Ctrl+Shift+P toggles automatic placement. Reuses an unfinished clear marker within 0.3m along the same remaining route."};
+    bool *values[]={&sound_enabled,&text_enabled,&pan_enabled,&wait_enabled};
+    for(unsigned i=0;i<4;i++) {
+        option.label=labels[i];option.tooltip=tips[i];option.value=values[i];
+        if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    }
+    option.label="Coordinate nearby teammates with go codes";option.tooltip="When a new clear marker is placed, nearby friendlies advance along their routes before holding; the spotter holds farther along his route.";option.value=&coord_enabled;
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.type=DK2ML_OPTION_FLOAT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker.";option.value=&coord_radius;option.min=0.5f;option.max=30;option.format="%.2f m";
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Uses native go codes, shared with manually placed orders.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.type=DK2ML_OPTION_FLOAT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. Skipped when there is no distinct point beyond the clear marker.";option.value=&coord_extra;option.min=0.05f;option.max=3;option.format="%.2f m";option.choices=NULL;option.choiceCount=0;
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding. Set 0 to hold at the current position.";option.value=&coord_teammate_m;option.min=0;option.max=3;option.format="%.2f m";
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    contact_chime(chime);
+    contact_denial_sound(denied_sound);
+    if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
+        api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
+    api->Log("Pause On Contact ready v0.4.4 by Rake5000; 1s contact resume guard; auto-pause %s; Ctrl+P toggles; sound=%d text=%d pan=%d",
+             enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
+    return 0;
+}

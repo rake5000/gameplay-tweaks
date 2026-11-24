@@ -1,0 +1,88 @@
+#include "pie_targets.c"
+#include <assert.h>
+#include <stdlib.h>
+#include <math.h>
+extern unsigned pie_native_predicate(void*);
+extern unsigned pie_exercise_bridge(void*,void*);
+extern void pie_test_accept(void),pie_test_reject(void);
+static void put64(uintptr_t p,uint64_t v){memcpy((void*)p,&v,8);}
+static void put32(uintptr_t p,uint32_t v){memcpy((void*)p,&v,4);}
+static void putfloat(uintptr_t p,float v){memcpy((void*)p,&v,4);}
+static float f32(uintptr_t p){float v;memcpy(&v,(void*)p,4);return v;}
+static bool fake_hidden(void *h){return pie_byte((uintptr_t)h+0x190)!=0;}
+static void unexpected_native_call(void){assert(0);}
+static void jump(unsigned char *p,void *fn){unsigned char b[]={0xff,0x25,0,0,0,0};memcpy(p,b,6);memcpy(p+6,&fn,8);}
+#include "../trooper_follow/test_target_tracking.h"
+static unsigned options,published,subscribed;
+static bool fake_checkbox(const char *s,bool *value){(void)s;(void)value;return false;}
+static void fake_text(const char *s,...){(void)s;}
+static void fake_log(const char *s,...){(void)s;}
+static const wchar_t *fake_config(void){return L"";}
+static void *fake_resolve(const char *s){
+ if(!strcmp(s,"GameInput::Captured_RClickDrag"))return (void*)(pie_image+0x1349e0);
+ if(!strcmp(s,"GameRenderer::RenderPaths_HoverFOVPreview"))return (void*)(pie_image+0x171160);
+ if(!strcmp(s,"Human_Client::GetType"))return (void*)(pie_image+0xab830);
+ if(!strcmp(s,"Entity_Client::IsHiddenInFog"))return (void*)fake_hidden;
+ if(!strcmp(s,"ImGui::Checkbox"))return (void*)fake_checkbox;
+ if(!strcmp(s,"ImGui::Text"))return (void*)fake_text;
+ assert(0);return NULL;
+}
+static DK2ML_Status fake_option(const DK2ML_Option *o){
+ assert(o->structSize==sizeof *o);
+ if(o->type==DK2ML_OPTION_BOOL)assert((o->value==&pie_enabled&&o->onChange==pie_changed)||(o->value==&pie_full_brightness&&o->onChange==pie_brightness_changed));
+ else assert(o->type==DK2ML_OPTION_HEADER);
+ options++;return DK2ML_OK;
+}
+static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *value){
+ assert(!strcmp(name,"Rake5000.Settings.PieTargets")&&version==1&&value==&pie_settings);published++;return DK2ML_OK;
+}
+static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u){
+ assert(type==DK2ML_EVENT_FRAME&&fn==pie_frame&&!u);subscribed++;return DK2ML_OK;
+}
+int main(void){
+ pie_image=(uintptr_t)VirtualAlloc(NULL,0x1476000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(pie_image);
+ uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),h=(uintptr_t)calloc(1,0x10c0),op=(uintptr_t)calloc(1,0x10c0),a=(uintptr_t)calloc(1,0x250),t=(uintptr_t)calloc(1,0x400),ot=(uintptr_t)calloc(1,0x400),sh=(uintptr_t)calloc(1,0x1558),vt=(uintptr_t)calloc(1,32);
+ assert(c&&s&&h&&op&&a&&t&&ot&&sh&&vt);pie_hidden=fake_hidden;
+ put64(pie_image+0xff0ea8,c);put64(pie_image+0xff2838,s);put32(c+0x7e208,8);put32(c+0x290,1);
+ put64(h+0x20,t);put64(op+0x20,ot);put64(op,vt);put64(vt+8,pie_image+0xab830);put32(op+0x32c,1);*(unsigned char*)(op+0x333)=1;
+ putfloat(h+0x28,100);putfloat(op+0x28,100);put32(op+0x10,1);put32(h+0x10,2);put32(sh+0x10,2);put32(a+0x220,1);
+ put64(c+0x2e8+8,op);put64(c+0x2e8+16,h);put64(s+0x2e8+16,sh);
+ pie_accept=(void*)pie_test_accept;pie_reject=(void*)pie_test_reject;
+ for(unsigned type=0;type<6;type++)for(unsigned vip=0;vip<2;vip++)for(unsigned surrendered=0;surrendered<2;surrendered++){
+  put32(t+0x100,type);*(unsigned char*)(t+0x37d)=(unsigned char)vip;*(unsigned char*)(h+0x332)=(unsigned char)surrendered;
+  unsigned native=pie_native_predicate((void*)h);
+  assert(native==((type==1&&!vip&&!surrendered)?2u:0u));
+  pie_enabled=false;assert(pie_exercise_bridge((void*)h,(void*)a)==native);
+  pie_enabled=true;bool allowed=type==1||type==2||type==3||(type==0&&vip);
+  assert(pie_exercise_bridge((void*)h,(void*)a)==(allowed?2u:0u));
+ }
+ put32(t+0x100,3);*(unsigned char*)(t+0x37d)=0;*(unsigned char*)(h+0x332)=0;
+ assert(pie_target_allowed(h,a));*(unsigned char*)(h+0x190)=1;assert(!pie_target_allowed(h,a));*(unsigned char*)(h+0x190)=0;
+ putfloat(h+0x28,0);assert(!pie_target_allowed(h,a));putfloat(h+0x28,100);
+ put32(sh+0x138,4);assert(!pie_target_allowed(h,a));put32(sh+0x138,3);
+ put32(a+0x220,2);assert(!pie_target_allowed(h,a));put32(a+0x220,1);
+ put64(c+0x2e8+16,op);assert(!pie_target_allowed(h,a));put64(c+0x2e8+16,h);
+ put32(op+0x32c,2);assert(!pie_target_allowed(h,a));put32(op+0x32c,1);
+ putfloat(op+0x28,0);assert(!pie_target_allowed(h,a));putfloat(op+0x28,100);
+ put32(c+0x290,2);assert(!pie_target_allowed(h,a));put32(c+0x290,1);
+ // Toggle only changes new selection. Existing native tracking is left intact.
+ wchar_t temp_dir[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp_dir));assert(GetTempFileNameW(temp_dir,L"pie",0,pie_config));
+ pie_enabled=false;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",1,pie_config)==0);
+ pie_enabled=true;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",0,pie_config)==1);assert(DeleteFileW(pie_config));pie_config[0]=0;
+ DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;
+ pie_site=pie_image+0x134c25;memcpy((void*)pie_site,pie_original,sizeof pie_original);
+ assert(gameplay_pie_init(&api,NULL)==0&&options==3&&published==1&&subscribed==1);
+ *(unsigned char*)pie_site=0xcc;assert(!pie_install()&&pie_byte(pie_site)==0xcc);
+ memcpy((void*)pie_site,pie_original,sizeof pie_original);assert(pie_install());
+ assert(pie_byte(pie_site)==0xff&&pie_byte(pie_site+1)==0x25&&pie_ptr(pie_site+6)==(uintptr_t)pie_target_bridge);
+ assert((uintptr_t)pie_accept==pie_site+31&&(uintptr_t)pie_reject==pie_site+41);assert(!pie_install());
+ assert(pie_brightness_site==pie_image+0x171b3c);
+ assert(!pie_install_brightness());
+ memcpy((void*)pie_brightness_site,pie_brightness_original,sizeof pie_brightness_original);
+ assert(pie_install_brightness());
+ assert(pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge);
+ assert(pie_brightness_resume==(void*)(pie_brightness_site+sizeof pie_brightness_original));
+ test_native_target_tracking();
+ puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/nonlocal/multiplayer exclusions; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
+ return 0;
+}

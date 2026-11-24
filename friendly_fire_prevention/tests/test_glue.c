@@ -1,0 +1,265 @@
+/* Host-only smoke tests. Not a replacement for the original 115 gameplay tests or live DK2. */
+#include <assert.h>
+#include <stdio.h>
+#include <math.h>
+#include <wchar.h>
+#include <string.h>
+#define GetCurrentProcess test_GetCurrentProcess
+#define GetModuleHandleW test_GetModuleHandleW
+#define ReadProcessMemory test_ReadProcessMemory
+#define VirtualQuery test_VirtualQuery
+#define VirtualAlloc test_VirtualAlloc
+#define VirtualFree test_VirtualFree
+#define VirtualProtect test_VirtualProtect
+#define FlushInstructionCache test_FlushInstructionCache
+#define GetPrivateProfileStringW test_GetPrivateProfileStringW
+#define GetPrivateProfileIntW test_GetPrivateProfileIntW
+#define WritePrivateProfileStringW test_WritePrivateProfileStringW
+#define PORT_HOST_SYNTAX 1
+#include "../friendly_fire_modloader.c"
+HANDLE GetCurrentProcess(void) {return (HANDLE)1;}
+static unsigned char *fixture_image;
+static bool fixture_wrong_anchor;
+static const void *unreadable_address;
+HMODULE GetModuleHandleW(const wchar_t *name) {(void)name;return (HMODULE)fixture_image;}
+static void *fixture_resolve(const char *name){
+ (void)name;return fixture_image+0x187f70+(fixture_wrong_anchor?1:0);
+}
+BOOL ReadProcessMemory(HANDLE p,const void *src,void *dst,SIZE_T n,SIZE_T *got) {
+ (void)p;if(!src||!dst||src==unreadable_address)return 0;memcpy(dst,src,n);if(got)*got=n;return 1;
+}
+SIZE_T VirtualQuery(const void *p,MEMORY_BASIC_INFORMATION *out,SIZE_T n) {(void)p;(void)out;(void)n;return 0;}
+void *VirtualAlloc(void *p,SIZE_T n,DWORD a,DWORD prot) {(void)p;(void)n;(void)a;(void)prot;return NULL;}
+BOOL VirtualFree(void *p,SIZE_T n,DWORD mode) {(void)p;(void)n;(void)mode;return 1;}
+BOOL VirtualProtect(void *p,SIZE_T n,DWORD prot,DWORD *old) {(void)p;(void)n;(void)prot;if(old)*old=0;return 0;}
+BOOL FlushInstructionCache(HANDLE p,const void *a,SIZE_T n) {(void)p;(void)a;(void)n;return 1;}
+DWORD GetPrivateProfileStringW(const wchar_t *sec,const wchar_t *key,const wchar_t *def,wchar_t *dst,DWORD max,const wchar_t *path) {
+ (void)sec;(void)key;(void)path;if(!max)return 0;wcsncpy(dst,def,max-1);dst[max-1]=0;return (DWORD)wcslen(dst);
+}
+uint32_t GetPrivateProfileIntW(const wchar_t *sec,const wchar_t *key,int32_t d,const wchar_t *path) {(void)sec;(void)key;(void)path;return (uint32_t)d;}
+static wchar_t saved_key[64],saved_value[64];
+BOOL WritePrivateProfileStringW(const wchar_t *sec,const wchar_t *key,const wchar_t *value,const wchar_t *path) {
+ (void)sec;(void)path;wcscpy(saved_key,key);wcscpy(saved_value,value);return 1;
+}
+static void test_reload_lifetime(void) {
+ unsigned char server[0x400]={0},human[0x1500]={0},brain[0x80]={0},weapon[0x40]={0};
+ unsigned char *server_ptr=server;server_slot=&server_ptr;
+ putint(human,0x10,2);float health=100;memcpy(human+0x28,&health,4);
+ putptr(server,0x2e8+2*8,human);putptr(human,0x1398,weapon);
+ putptr(human,0x14c0,brain);putptr(brain,8,human);putint(weapon,0x2c,3);
+ module_enabled=true;reset_runtime_holds();
+ IdleHold valid={.human=human,.weapon=weapon,.id=2,.last_scan=1000,.active=true,.blocked=true};
+ idle_holds[0]=valid;assert(suppress_idle_ready(weapon,1000));
+ /* Removed entity: never inspect the old human pointer. */
+ putptr(server,0x2e8+2*8,NULL);idle_holds[0].human=(void *)(uintptr_t)1;
+ assert(!suppress_idle_ready(weapon,1000));assert(!idle_holds[0].active);
+ putptr(server,0x2e8+2*8,human);idle_holds[0]=valid;
+ /* Readable recycled entity, different identity or current weapon. */
+ putint(human,0x10,3);assert(!suppress_idle_ready(weapon,1000));putint(human,0x10,2);
+ idle_holds[0]=valid;putptr(human,0x1398,NULL);assert(!suppress_idle_ready(weapon,1000));putptr(human,0x1398,weapon);
+ /* The reported fault: cached AI target address is no longer readable. */
+ idle_holds[0]=valid;unreadable_address=brain+0x58;
+ assert(!suppress_idle_ready(weapon,1000));assert(!idle_holds[0].active);unreadable_address=NULL;
+ idle_holds[0]=valid;putptr(brain,8,NULL);assert(!suppress_idle_ready(weapon,1000));putptr(brain,8,human);
+ idle_holds[0]=valid;putptr(brain,0x58,human);assert(!suppress_idle_ready(weapon,1000));putptr(brain,0x58,NULL);
+ idle_holds[0]=valid;assert(!suppress_idle_ready(weapon,999)); /* clock rewind */
+ idle_holds[0]=valid;assert(!suppress_idle_ready(weapon,1201)); /* expiry */
+ idle_holds[0]=valid;assert(suppress_idle_ready(weapon,1000));
+ close_pairs[0].shooter=human;map_loaded(NULL,NULL);
+ assert(!idle_holds[0].active&&!close_pairs[0].shooter);assert(!suppress_idle_ready(weapon,1000));
+ idle_holds[0]=valid;unreadable_address=weapon+0x2c;assert(!suppress_idle_ready(weapon,1000));unreadable_address=NULL;
+ server_slot=NULL;assert(!ready_should_be_suppressed(weapon));
+ puts("FFP reload lifetime regressions: PASS (current, removed, reused, unreadable AI/weapon, ownership, target, clock, expiry, map reset)");
+}
+static void test_idle_release_delay(void) {
+ IdleHold hold={0};
+ idle_release_delay_ms=1000;
+ update_idle_hold(&hold,true,100);
+ update_idle_hold(&hold,false,180);
+ assert(idle_hold_in_effect(&hold,1179));
+ update_idle_hold(&hold,false,1180);
+ assert(!hold.active);
+ update_idle_hold(&hold,false,1181);
+ assert(!hold.active);
+ update_idle_hold(&hold,true,1200);
+ update_idle_hold(&hold,false,1250);
+ update_idle_hold(&hold,true,1300);
+ update_idle_hold(&hold,false,1350);
+ assert(idle_hold_in_effect(&hold,2349)&&!idle_hold_in_effect(&hold,2350));
+ idle_release_delay_ms=0;
+ update_idle_hold(&hold,true,2400);
+ assert(hold.active);
+ update_idle_hold(&hold,false,2401);
+ assert(!hold.active);
+ idle_release_delay_ms=150;
+ update_idle_hold(&hold,true,UINT32_MAX-10);
+ update_idle_hold(&hold,false,UINT32_MAX-5);
+ assert(idle_hold_in_effect(&hold,143)&&!idle_hold_in_effect(&hold,144));
+ puts("FFP idle release: PASS (clear transition, full delay, reblock, zero delay, clock wrap).");
+}
+static bool fixture_lane(void *proxy,uint64_t endpoint,float margin,bool extra){
+ (void)endpoint;(void)extra;
+ assert(margin==0);
+ return i32(proxy,0x138)==1;
+}
+static void test_hvt_ready_hold(void){
+ unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},
+  weapon[0x40]={0},hvt[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
+ unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
+ server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
+ native_lane=fixture_lane;
+ float health=100, two=2, ten=10;
+ memcpy(hvt+0x28,&health,4);memcpy(target+0x28,&health,4);
+ memcpy(hvt+0x6c,&two,4);memcpy(target+0x6c,&ten,4);
+ putptr(human,0x1398,weapon);putint(weapon,0x2c,3);
+ putptr(brain,8,human);putptr(brain,0x58,target);
+ putptr(node,0x18,hvt);putptr(hvt,0x20,definition);definition[0x37d]=1;
+ putint(hvt,0x138,1);putint(hvt,0x10,3);putint(target,0x10,4);
+ putptr(server,0x2e8+3*8,hvt);putptr(server,0x2e8+4*8,target);
+ putptr(shot,0,target);
+
+ DK2ML_Regs think={0},ready={0};
+ think.rcx=(uintptr_t)brain;ready.rcx=(uintptr_t)weapon;
+ assert(think_pre(&think,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(find_blocker_mode(human,shot,LANE_IDLE)==hvt);
+ assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
+ putint(hvt,0x1fc,0x20);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ hvt[0x151e]=1;
+ assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
+ float close=0.5f;memcpy(hvt+0x6c,&close,4);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ memcpy(hvt+0x6c,&two,4);
+ putint(weapon,0x2c,10);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ putint(weapon,0x2c,3);
+ shot[0x4b]=1;ready_shooter=human;ready_shot=shot;
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ ready_shooter=NULL;ready_shot=NULL;
+ head=NULL;
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ head=node;
+ think_post(&think,NULL);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;native_lane=NULL;
+ puts("HVT ready hold: PASS (idle and active lane, clear, close, crouched, reload and manual exceptions).");
+}
+static void test_hvt_bullet_filter(void) {
+ unsigned char image[1]={0},hit[0x1558]={0},definition[0x400]={0},vtable[16]={0};
+ game_image=image;
+ putptr(vtable,8,(void *)((uintptr_t)game_image+0x292bd0));
+ putptr(hit,0,vtable);
+ putptr(hit,0x20,definition);
+ putint(hit,0x138,1);
+ definition[0x37d]=1;
+ DK2ML_Regs r={0};r.rcx=(uintptr_t)hit;r.rax=99;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL && r.rax==0);
+ hit[0x1520]=1;r.rax=99;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL && r.rax==0);
+ r.r8=1;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ r.r8=UINT32_MAX;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ r.r8=0;definition[0x37d]=0;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ definition[0x37d]=1;putint(hit,0x138,0);
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ putint(hit,0x138,1);module_enabled=false;
+ assert(bullet_filter_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ module_enabled=true;game_image=NULL;
+ puts("HVT bullet filter: PASS (controlled, uncontrolled, enemy, unfiltered, ordinary units, disabled).");
+}
+int main(void) {
+ test_reload_lifetime();
+ test_idle_release_delay();
+ test_hvt_bullet_filter();
+ test_hvt_ready_hold();
+ unsigned char hvt[0x1558]={0};
+ assert(!skip_crouched_hvt(hvt,0));
+ assert(skip_crouched_hvt(hvt,0x20));
+ hvt[0x151e]=1;
+ assert(!skip_crouched_hvt(hvt,0x20));
+ hvt[0x151e]=0;
+ hvt[0x151f]=1;
+ assert(!skip_crouched_hvt(hvt,0x20));
+ unreadable_address=hvt+0x151e;
+ assert(skip_crouched_hvt(hvt,0x20));
+ unreadable_address=NULL;
+ puts("HVT stance regression: PASS (standing, crouched, surrendered, cuffed and unreadable state)");
+ /* Changed timestamp/size remain compatible; wrong image/architecture do not. */
+ unsigned char image_fixture[4096]={0};fixture_image=image_fixture;
+ IMAGE_DOS_HEADER *dos=(void*)image_fixture;dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=128;
+ IMAGE_NT_HEADERS64 *nt=(void*)(image_fixture+128);nt->Signature=IMAGE_NT_SIGNATURE;
+ nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
+ nt->FileHeader.TimeDateStamp=123;nt->OptionalHeader.SizeOfImage=0x2000000;
+ DK2ML_API compatibility_api={0};compatibility_api.ResolveSymbol=fixture_resolve;api=&compatibility_api;
+ assert(check_game_build());
+ nt->FileHeader.TimeDateStamp=987;nt->OptionalHeader.SizeOfImage=0x3000000;assert(check_game_build());
+ fixture_wrong_anchor=true;assert(!check_game_build());fixture_wrong_anchor=false;
+ nt->FileHeader.Machine=0;assert(!check_game_build());
+ nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;nt->Signature=0;assert(!check_game_build());
+ fixture_image=NULL;api=NULL;
+ wchar_t buffer[32];
+ write_unsigned_decimal(buffer,0);assert(wcscmp(buffer,L"0")==0);
+ write_unsigned_decimal(buffer,10000);assert(wcscmp(buffer,L"10000")==0);
+ write_radius_decimal(buffer,0.25f);assert(wcscmp(buffer,L"0.250")==0);
+ write_radius_decimal(buffer,1.0f);assert(wcscmp(buffer,L"1.000")==0);
+ write_radius_decimal(buffer,2.995f);assert(wcscmp(buffer,L"2.995")==0);
+ write_radius_decimal(buffer,3.0f);assert(wcscmp(buffer,L"3.000")==0);
+ assert(valid_safe_radius(0.1f)==0.25f);
+ assert(valid_safe_radius(5.0f)==3.0f);
+ assert(valid_safe_radius(1.2f)==1.2f);
+ write_meters_decimal(buffer,10.0f);assert(wcscmp(buffer,L"10.000")==0);
+ write_meters_decimal(buffer,30.0f);assert(wcscmp(buffer,L"30.000")==0);
+ assert(valid_lane_clearance(-1.0f)==0.0f);
+ assert(valid_lane_clearance(9.0f)==1.0f);
+ assert(valid_scan_range(0.0f)==1.0f);
+ assert(valid_scan_range(100.0f)==30.0f);
+ assert(additional_lane_clearance==0.40f);
+ assert(idle_obstruction_scan_range==10.0f);
+ assert(idle_release_delay_ms==150);
+ wcscpy(settings_file,L"C:\\test.ini");
+ assert(Rake5000FFP_SetAdditionalLaneClearance(0.75f));
+ assert(additional_lane_clearance==0.75f);
+ assert(wcscmp(saved_key,L"AdditionalLaneClearanceMeters")==0);
+ assert(wcscmp(saved_value,L"0.750")==0);
+ assert(Rake5000FFP_SetAdditionalLaneClearance(3.0f));
+ assert(additional_lane_clearance==1.0f);
+ assert(Rake5000FFP_SetIdleObstructionScanRange(18.5f));
+ assert(idle_obstruction_scan_range==18.5f);
+ assert(wcscmp(saved_key,L"IdleObstructionScanRangeMeters")==0);
+ assert(wcscmp(saved_value,L"18.500")==0);
+ assert(Rake5000FFP_SetIdleReleaseDelay(0.35f));
+ assert(idle_release_delay_ms==350);
+ assert(wcscmp(saved_key,L"IdleReleaseDelayMs")==0);
+ assert(wcscmp(saved_value,L"350")==0);
+ assert(Rake5000FFP_SetIdleReleaseDelay(-1.0f));
+ assert(idle_release_delay_ms==0);
+ assert(Rake5000FFP_SetIdleReleaseDelay(3.0f));
+ assert(idle_release_delay_ms==1000);
+ additional_lane_clearance=0.4f;idle_obstruction_scan_range=10.0f;idle_release_delay_ms=150;
+
+ safe_zone_delay_ms=500;
+ reset_runtime_holds();
+ void *shooter=(void *)(uintptr_t)0x10000,*buddy=(void *)(uintptr_t)0x20000;
+ assert(!close_zone_ready(shooter,1,buddy,2,1000,true));
+ assert(!close_zone_ready(shooter,1,buddy,2,1499,true));
+ assert(close_zone_ready(shooter,1,buddy,2,1500,true));
+ assert(!close_zone_ready(shooter,1,buddy,2,1501,false));
+ assert(!close_zone_ready(shooter,1,buddy,2,1600,true));
+ DK2ML_Regs r={0};
+ r.rcx=0xdeadbeef;
+ assert(idle_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(r.scratch[0]==r.rcx);
+ r.rcx=0;
+ assert(shoot_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(think_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(ready_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ module_enabled=false;
+ r.rcx=(uint64_t)(uintptr_t)shooter;r.rdx=(uint64_t)(uintptr_t)buddy;
+ assert(shoot_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(ready_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(Rake5000FFP_GetEnabled()==false);
+ puts("FFP ModLoader port host smoke tests: PASS (hooks, original settings, 3 live tunables, persistence and clamp)");
+ return 0;
+}
