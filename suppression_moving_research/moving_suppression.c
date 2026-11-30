@@ -636,6 +636,17 @@ static int changed_action_pre(DK2ML_Regs *r,void *user) {
 static void changed_action_post(DK2ML_Regs *r,void *user) {
     (void)user;editing_action=r->scratch[0];
 }
+/* 1.12 Net_ReceiveEvent tail-calls OnClientChangedAction for event 0x15;
+   in 1.13 the same handler is inlined in Net_ReceiveEvent. Scope the legacy
+   restart logic to that event only, before native serialization copies state. */
+static int changed_event_pre_113(DK2ML_Regs *r,void *user) {
+    r->scratch[1]=(uint32_t)r->r8==0x15 && r->rcx;
+    if(r->scratch[1])return changed_action_pre(r,user);
+    return DK2ML_CALL_ORIGINAL;
+}
+static void changed_event_post_113(DK2ML_Regs *r,void *user) {
+    if(r->scratch[1])changed_action_post(r,user);
+}
 static void cancel_all_managed(void) {
     for(uint32_t id=1;id<12000;++id) {
         uintptr_t h=entity(id);
@@ -821,7 +832,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("ActionWP_Client::UpdateSuppressionTrajectory",(game_113?0x9bec0:0x9ffd0),preview_pre,NULL) ||
        !hook("ActionWP_Client::GetSuppressiveFireConeAngle",(game_113?0x9cff0:0xa0fc0),cone_pre,NULL) ||
        !hook("ActionWP_Client::UpdateGrenadeHighlight",(game_113?0x9c4e0:0xa0610),highlight_pre,highlight_post) ||
-       !hook("ActionWP_Server::OnClientChangedAction",0x285000,changed_action_pre,changed_action_post))return 1;
+       !(game_113?hook("ActionWP_Server::Net_ReceiveEvent",0x2a60b0,changed_event_pre_113,changed_event_post_113):
+          hook("ActionWP_Server::OnClientChangedAction",0x285000,changed_action_pre,changed_action_post)))return 1;
     if(game_113 && !suppression_install_native_113())return 1;
     apply_intensity();
     api->Log("Moving Suppression 0.8.0 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);

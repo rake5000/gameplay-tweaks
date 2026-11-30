@@ -135,8 +135,32 @@ static void native_113_policy(void) {
     assert(count==0 && button_calls==1);
     image=saved_image;globals=&globals_112;
 }
+static void native_113_edit_event(void) {
+    setup();tick();
+    uintptr_t a=(uintptr_t)action,h=(uintptr_t)human;
+    DK2ML_Regs r={.rcx=a,.r8=0x16};
+    editing_action=(uintptr_t)next_action;
+    assert(changed_event_pre_113(&r,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(managed(a) && find_command(h,2) && !removed);
+    changed_event_post_113(&r,NULL);
+    assert(editing_action==(uintptr_t)next_action);
+    r.r8=0x15;
+    assert(changed_event_pre_113(&r,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(!managed(a) && !find_command(h,2) && removed==1 && editing_action==a);
+    DK2ML_Regs nested={.rcx=(uintptr_t)next_action,.r8=0x16};
+    changed_event_pre_113(&nested,NULL);changed_event_post_113(&nested,NULL);
+    assert(editing_action==a);
+    F32(a,0x150)=42;
+    changed_event_post_113(&r,NULL);
+    assert(editing_action==(uintptr_t)next_action);
+    editing_action=0;
+    tick();
+    uintptr_t c=find_command(h,2);
+    assert(c && created==2 && F32(c,0x10)==42);
+    tick();assert(created==2);
+}
 int main(void) {
-    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
 }
