@@ -1,6 +1,6 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.43-dev.
+Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.44-dev.
 
 Moving Suppression 0.8.0 preserves active suppression through native raising,
 aiming and reload transitions. Startup uses native equip/priority commands to
@@ -30,9 +30,9 @@ The local development workspace stages the DLL through `maintenance/deploy.ps1 -
 
 ## Game version 1.13 port
 
-The 0.2.41-dev preview loads Solid Characters, Reload While Moving, Moving
-Throws, Pause On Contact, Pie Targeting and Friendly Fire Prevention on 1.13.
-NPC Control and Moving Suppression are pending on 1.13. The full feature set
+The 0.2.44-dev preview loads Solid Characters, Reload While Moving, Moving
+Throws, Pause On Contact, Pie Targeting, Friendly Fire Prevention and Moving
+Suppression on 1.13. NPC Control remains pending on 1.13. The full feature set
 is available on 1.12.
 
 The restored 1.13 PDB resolves `GameInput::ChangeSelection` and
@@ -65,9 +65,15 @@ into a fuse-timed waypoint stop after release.
 Friendly Fire Prevention uses the new weapon-ready command and scopes idle
 processing to the crouched-reload call in the inlined 1.13 idle branch. Version
 0.2.42-dev rechecks an expired idle hold before raising and suppresses re-raising
-inside an automatic shot already blocked by a friendly. Moving
-Suppression still needs its 1.13 waypoint and menu hooks. The 0.2.39-dev
-source added Pie Targeting on 1.13.
+inside an automatic shot already blocked by a friendly. Moving Suppression's
+1.13 port replaces the inlined waypoint-facing and utility-menu blocks with
+version- and instruction-guarded bridges, and scopes restart-on-edit to the
+waypoint-change event in Net_ReceiveEvent. The original 1.12 hooks remain.
+The gated source passed offline initialization with suppression active in
+both game versions, plus startup, edit-event, menu policy and native bridge
+execution regressions. Version 0.2.44-dev enables the module for in-game
+validation; live behavior is not yet verified. The 0.2.39-dev source added
+Pie Targeting on 1.13.
 Both its target check and its preview brightness patch passed an isolated
 offline install check. While NPC Control is unavailable, the Pie Targeting
 settings are in the Modloader manager. The 0.2.38-dev test installation
