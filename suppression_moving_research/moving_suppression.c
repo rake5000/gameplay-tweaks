@@ -16,7 +16,13 @@ static uintptr_t image,human_type,client_human_type,client_action_type,client_wa
 static bool game_113;
 static bool enabled=true;
 static bool all_firearms=true,previous_all_firearms=true;
-static float minimum_distance=1.0f,aim_radius=0.15f;
+static float minimum_distance=1.0f,aim_radius=0.2f;
+static int minimum_distance_option=9,aim_radius_option=1,fire_rate_option=3;
+static const char *const distance_choices[]={
+    "0.1 m","0.2 m","0.3 m","0.4 m","0.5 m","0.6 m","0.7 m","0.8 m","0.9 m",
+    "1.0 m","1.1 m","1.2 m","1.3 m","1.4 m","1.5 m","1.6 m","1.7 m","1.8 m","1.9 m",
+    "2.0 m","2.1 m","2.2 m","2.3 m","2.4 m","2.5 m"
+};
 static float near_miss_suppression=4.0f,area_suppression_rate=50.0f;
 static int near_miss_option=4,buildup_option=5;
 static const char *const buildup_choices[]={
@@ -74,14 +80,18 @@ static float bounded(float value,float fallback,float low,float high) {
     return value<low?low:(value>high?high:value);
 }
 static void normalize_settings(void) {
-    minimum_distance=bounded(minimum_distance,1.0f,0.1f,2.5f);
-    aim_radius=bounded(aim_radius,0.15f,0.05f,0.9f);
+    minimum_distance_option=(int)roundf(bounded(minimum_distance,1.0f,0.1f,2.5f)*10.0f)-1;
+    aim_radius_option=(int)roundf(bounded(aim_radius,0.2f,0.1f,0.9f)*10.0f)-1;
+    minimum_distance=(minimum_distance_option+1)/10.0f;
+    aim_radius=(aim_radius_option+1)/10.0f;
     near_miss_suppression=roundf(bounded(near_miss_suppression,4.0f,1.0f,10.0f));
     area_suppression_rate=5.0f*roundf(bounded(area_suppression_rate,50.0f,25.0f,100.0f)/5.0f);
     near_miss_option=(int)near_miss_suppression;
     buildup_option=((int)area_suppression_rate-25)/5;
-    suppression_fire_rate=bounded(suppression_fire_rate,3.0f,0.0f,15.0f);
-    if(suppression_fire_rate>0 && suppression_fire_rate<0.1f)suppression_fire_rate=0.1f;
+    /* Preserve positive legacy limits as limited, including values below 1. */
+    float rate=bounded(suppression_fire_rate,3.0f,0.0f,25.0f);
+    fire_rate_option=rate>0?(int)fmaxf(1.0f,roundf(rate)):0;
+    suppression_fire_rate=(float)fire_rate_option;
 }
 /* Keep the native rendering/target-placement routine intact in a guarded,
    relocated copy. Its distance limits point to private data.
@@ -696,6 +706,13 @@ static void changed(const DK2ML_Option *o,void *user) {
         swprintf(value,32,L"%.3f",suppression_fire_rate);WritePrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",value,config);
     }
 }
+static void targeting_changed(const DK2ML_Option *o,void *user) {
+    (void)o;(void)user;
+    minimum_distance=(minimum_distance_option+1)/10.0f;
+    aim_radius=(aim_radius_option+1)/10.0f;
+    suppression_fire_rate=(float)fire_rate_option;
+    changed(NULL,NULL);
+}
 static void intensity_changed(const DK2ML_Option *o,void *user) {
     (void)o;(void)user;
     near_miss_suppression=(float)near_miss_option;
@@ -706,24 +723,25 @@ static void draw_settings(void) {
     r5k_settings_heading(api,imgui_text,"Moving Suppression",false);
     if(imgui_checkbox("Enable moving suppression",&enabled))changed(NULL,NULL);
     if(imgui_checkbox("Allow suppressive fire with all firearms",&all_firearms))changed(NULL,NULL);
-    const float min_low=0.1f,min_high=2.5f,radius_low=0.05f,radius_high=0.9f;
-    if(imgui_slider("Minimum target distance (m)",float_type,&minimum_distance,&min_low,&min_high,"%.2f m",0))changed(NULL,NULL);
-    if(imgui_slider("Aiming-area radius (m)",float_type,&aim_radius,&radius_low,&radius_high,"%.2f m",0))changed(NULL,NULL);
-    const float rate_low=0,rate_high=15;
-    if(imgui_slider("Suppression fire-rate limit (rounds/sec)",float_type,&suppression_fire_rate,&rate_low,&rate_high,"%.1f",0))changed(NULL,NULL);
+    const float min_low=0.1f,min_high=2.5f,radius_low=0.1f,radius_high=0.9f;
+    if(imgui_slider("Minimum target distance (m)",float_type,&minimum_distance,&min_low,&min_high,"%.1f m",0))changed(NULL,NULL);
+    if(imgui_slider("Aiming-area radius (m)",float_type,&aim_radius,&radius_low,&radius_high,"%.1f m",0))changed(NULL,NULL);
+    const int rate_low=0,rate_high=25;
+    if(imgui_slider("Suppression fire-rate limit (rounds/sec)",int_type,&fire_rate_option,&rate_low,&rate_high,"%d",0))targeting_changed(NULL,NULL);
     imgui_text("0 = unlimited. Slower guns keep their natural rate; normal fire is unchanged.");
-    imgui_text("Global suppression intensity (both sides)");
+    imgui_text("Suppression fires until the next action waypoint. Another suppression retargets.");
+    imgui_text("Equip the primary or sidearm first. Unsupported guns use repeated single shots.");
+    r5k_settings_heading(api,imgui_text,"Increased Suppression",false);
+    imgui_text("Global suppression intensity (both sides; independent of Moving Suppression).");
     const int near_min=1,near_max=10,buildup_min=0,buildup_max=15;
     if(imgui_slider("Near-miss suppression (base game: 2)",int_type,&near_miss_option,&near_min,&near_max,"%d",0))
         intensity_changed(NULL,NULL);
     if(imgui_slider("Suppressive-fire buildup (base game: 25/sec)",int_type,&buildup_option,&buildup_min,&buildup_max,buildup_choices[buildup_option],0))
         intensity_changed(NULL,NULL);
-    imgui_text("Suppression fires until the next action waypoint. Another suppression retargets.");
-    imgui_text("Equip the primary or sidearm first. Unsupported guns use repeated single shots.");
 }
 static void reset_module_settings(void){
  enabled=all_firearms=true;
- minimum_distance=1.0f;aim_radius=0.15f;
+ minimum_distance=1.0f;aim_radius=0.2f;
  near_miss_suppression=4.0f;area_suppression_rate=50.0f;suppression_fire_rate=3.0f;
  changed(NULL,NULL);
 }
@@ -804,7 +822,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         all_firearms=GetPrivateProfileIntW(L"Plugin",L"AllFirearms",1,config)!=0;
         wchar_t value[48];
         GetPrivateProfileStringW(L"Targeting",L"MinimumDistanceMeters",L"1.0",value,48,config);minimum_distance=wcstof(value,NULL);
-        GetPrivateProfileStringW(L"Targeting",L"AimRadiusMeters",L"0.15",value,48,config);aim_radius=wcstof(value,NULL);
+        GetPrivateProfileStringW(L"Targeting",L"AimRadiusMeters",L"0.2",value,48,config);aim_radius=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Intensity",L"SuppressionNearMiss",L"4.0",value,48,config);near_miss_suppression=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Intensity",L"SuppressiveFireSuppressionPerSecond",L"50.0",value,48,config);area_suppression_rate=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",L"3.0",value,48,config);suppression_fire_rate=wcstof(value,NULL);
@@ -819,11 +837,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.type=DK2ML_OPTION_BOOL;o.label="Enable moving suppression";o.value=&enabled;o.onChange=changed;
     o.tooltip="Walking with primary firearm: suppress until the next action waypoint; another suppression retargets. Turning off cancels active moving suppression. Start without sprint, crouch, or go codes.";
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
-    o.type=DK2ML_OPTION_FLOAT;o.label="Minimum target distance (m)";o.tooltip="Minimum distance while placing a suppression target. New placements only; existing plan points stay fixed.";
-    o.value=&minimum_distance;o.min=0.1f;o.max=2.5f;
+    o.type=DK2ML_OPTION_CHOICE;o.label="Minimum target distance (m)";o.tooltip="Minimum distance while placing a suppression target. New placements only; existing plan points stay fixed.";
+    o.value=&minimum_distance_option;o.choices=distance_choices;o.choiceCount=sizeof distance_choices/sizeof *distance_choices;o.onChange=targeting_changed;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.label="Aiming-area radius (m)";o.tooltip="Radius used for the aiming preview and native area-fire shot spread. Does not change the suppression-effect radius.";
-    o.value=&aim_radius;o.min=0.05f;o.max=0.9f;
+    o.value=&aim_radius_option;o.choiceCount=9;
+    if(api->AddOption(&o)!=DK2ML_OK)return 1;
+    o.type=DK2ML_OPTION_INT;o.choices=NULL;o.choiceCount=0;
+    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip="Maximum firing rate during this module's suppression, including within bursts. 0 = unlimited. Slower guns and normal fire are unchanged. Applies to subsequent shots and saves automatically.";
+    o.value=&fire_rate_option;o.min=0;o.max=25;
+    if(api->AddOption(&o)!=DK2ML_OK)return 1;
+    o=(DK2ML_Option){.structSize=sizeof o,.type=DK2ML_OPTION_HEADER,.label="Increased Suppression"};
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_INT;o.label="Near-miss suppression (base game: 2)";
     o.tooltip="Global suppression per near miss before native scaling. Applies to both sides.";
@@ -832,10 +856,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.type=DK2ML_OPTION_CHOICE;o.label="Suppressive-fire buildup (base game: 25/sec)";
     o.tooltip="Global area-fire buildup per second, including native stationary suppression. Applies to both sides.";
     o.value=&buildup_option;o.choices=buildup_choices;o.choiceCount=sizeof buildup_choices/sizeof *buildup_choices;
-    if(api->AddOption(&o)!=DK2ML_OK)return 1;
-    o.type=DK2ML_OPTION_FLOAT;o.choices=NULL;o.choiceCount=0;o.onChange=changed;
-    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip="Maximum firing rate during this module's suppression, including within bursts. 0 = unlimited. Slower guns and normal fire are unchanged. Applies to subsequent shots and saves automatically.";
-    o.value=&suppression_fire_rate;o.min=0;o.max=15;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     if(api->PublishInterface("Rake5000.Settings.MovingSuppression",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
     if(!create_preview_copy())return 1;

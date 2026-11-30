@@ -194,7 +194,32 @@ static void native_113_collision_dispatch_test(void) {
     assert(run_suppression_collision_bridge(action,human)==2 && !created);
     game_113=false;
 }
+static void stepped_settings(void) {
+    minimum_distance=1.26f;aim_radius=0.15f;suppression_fire_rate=24.6f;
+    normalize_settings();
+    assert(minimum_distance==1.3f && minimum_distance_option==12);
+    assert(aim_radius==0.2f && aim_radius_option==1);
+    assert(suppression_fire_rate==25.0f && fire_rate_option==25);
+    minimum_distance=10.0f;aim_radius=0.05f;suppression_fire_rate=0.1f;
+    normalize_settings();
+    assert(minimum_distance==2.5f && aim_radius==0.1f && fire_rate_option==1);
+    suppression_fire_rate=0;normalize_settings();assert(fire_rate_option==0);
+    suppression_fire_rate=99;normalize_settings();assert(fire_rate_option==25);
+    minimum_distance=NAN;aim_radius=NAN;suppression_fire_rate=NAN;normalize_settings();
+    assert(minimum_distance==1.0f && aim_radius==0.2f && fire_rate_option==3);
+    for(int i=0;i<25;++i){
+        minimum_distance=(i+1)/10.0f;normalize_settings();assert(minimum_distance_option==i);
+    }
+    for(int i=0;i<9;++i){
+        aim_radius=(i+1)/10.0f;normalize_settings();assert(aim_radius_option==i);
+    }
+    for(int i=0;i<=25;++i){
+        suppression_fire_rate=(float)i;normalize_settings();assert(fire_rate_option==i);
+    }
+    minimum_distance=1.0f;aim_radius=0.2f;suppression_fire_rate=3;normalize_settings();
+}
 int main(void) {
+    stepped_settings();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
