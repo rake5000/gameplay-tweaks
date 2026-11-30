@@ -260,6 +260,80 @@ static int preview_pre(DK2ML_Regs *r,void *user) {
     preview_function((void *)r->rcx,(void *)r->rdx,(void *)r->r8);
     preview_action=previous;return DK2ML_SKIP_ORIGINAL;
 }
+/* Build 113's client update inlines the trajectory generator and only
+   runs it on m_grenadeTrajectoryDirty. For an active suppression waypoint
+   the plan origin stays fixed even while the owner walks. Refresh the
+   cached mesh after the native client update, with a temporary render
+   origin. Never move the actual waypoint or modify the target entity. */
+typedef struct ActiveArc {
+    uintptr_t action,owner,target;
+    uint32_t owner_id,target_id,buffer,slot;
+    float x,z,tx,ty,tz,radius;
+} ActiveArc;
+static ActiveArc active_arcs[12000];
+static ActiveArc *arc_entry(uintptr_t a) {
+    if(!a)return NULL;
+    uint32_t id=U32(a,0x10);
+    return id && id<12000?&active_arcs[id]:NULL;
+}
+static bool active_arc_sample(uintptr_t a,ActiveArc *sample) {
+    uintptr_t h=active_preview_owner(a);
+    if(!h || !PTR(a,0) || PTR(PTR(a,0),8)!=client_action_type ||
+       client_entity(U32(a,0x10))!=a)return false;
+    uintptr_t target=PTR(a,0x248);
+    uint32_t slot=U32(a,0x21c),buffer=U32(a,0x264);
+    if(!target || slot>=27 || (int32_t)buffer<0)return false;
+    uintptr_t weapon=PTR(h,0x430+(uintptr_t)slot*0x58);
+    if(!weapon || U32(weapon,0x20)!=0)return false;
+    *sample=(ActiveArc){.action=a,.owner=h,.target=target,.owner_id=U32(h,0x10),
+        .target_id=U32(target,0x10),.buffer=buffer,.slot=slot,
+        .x=F32(h,0x6c),.z=F32(h,0x74),.tx=F32(target,0x6c),
+        .ty=F32(target,0x70),.tz=F32(target,0x74),.radius=aim_radius};
+    return isfinite(sample->x) && isfinite(sample->z) && isfinite(sample->tx) &&
+           isfinite(sample->ty) && isfinite(sample->tz);
+}
+static bool arc_unchanged(const ActiveArc *old,const ActiveArc *now) {
+    return old->action==now->action && old->owner==now->owner &&
+           old->target==now->target && old->owner_id==now->owner_id &&
+           old->target_id==now->target_id && old->buffer==now->buffer &&
+           old->slot==now->slot && old->x==now->x && old->z==now->z &&
+           old->tx==now->tx && old->ty==now->ty && old->tz==now->tz &&
+           old->radius==now->radius;
+}
+static int arc_update_pre(DK2ML_Regs *r,void *user) {
+    (void)user;uintptr_t a=r->rcx;
+    r->scratch[0]=a;
+    r->scratch[1]=a?*(uint8_t *)(a+0x268):0;
+    ActiveArc *old=arc_entry(a);
+    if(old && old->action==a && !active_preview_owner(a)){
+        /* The native renderer owns the mesh once the active state ends. */
+        *(uint8_t *)(a+0x268)=1;
+        old->action=0;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+static void arc_update_post(DK2ML_Regs *r,void *user) {
+    (void)user;uintptr_t a=r->scratch[0];
+    ActiveArc *old=arc_entry(a),now;
+    if(!old || !preview_copy || !preview_function || !active_arc_sample(a,&now)){
+        if(old && old->action==a)old->action=0;
+        return;
+    }
+    if(!r->scratch[1] && arc_unchanged(old,&now))return;
+    /* The copied routine writes only its preview geometry/cache and two
+       output vectors. The network waypoint and target stay authoritative.
+       Placement minimum must not move an already placed target. */
+    uint32_t x=U32(a,0x6c),z=U32(a,0x74);
+    float previous_min=F32(preview_copy,4096);
+    uintptr_t previous_action=preview_action;
+    float position[3]={0},direction[3]={0};
+    F32(a,0x6c)=now.x;F32(a,0x74)=now.z;
+    F32(preview_copy,4096)=0.0f;preview_action=a;
+    preview_function((void *)a,position,direction);
+    preview_action=previous_action;F32(preview_copy,4096)=previous_min;
+    U32(a,0x6c)=x;U32(a,0x74)=z;
+    *old=now;
+}
 static int cone_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;
     if(!preview_eligible(a))return DK2ML_CALL_ORIGINAL;
@@ -875,6 +949,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("GameInput::Button1_Drag",(game_113?0x139980:0x132c00),drag_pre,drag_post) ||
        !hook("Human_Client::StartPathEdit",(game_113?0xb8d70:0xb9860),path_edit_pre,NULL) ||
        !hook("ActionWP_Client::UpdateSuppressionTrajectory",(game_113?0x9bec0:0x9ffd0),preview_pre,NULL) ||
+       (game_113 && !hook("ActionWP_Client::Update",0x962f0,arc_update_pre,arc_update_post)) ||
        !hook("ActionWP_Client::GetSuppressiveFireConeAngle",(game_113?0x9cff0:0xa0fc0),cone_pre,NULL) ||
        !hook("ActionWP_Client::UpdateGrenadeHighlight",(game_113?0x9c4e0:0xa0610),highlight_pre,highlight_post) ||
        !(game_113?hook("ActionWP_Server::Net_ReceiveEvent",0x2a60b0,changed_event_pre_113,changed_event_post_113):

@@ -194,6 +194,53 @@ static void native_113_collision_dispatch_test(void) {
     assert(run_suppression_collision_bridge(action,human)==2 && !created);
     game_113=false;
 }
+static unsigned arc_calls;
+static uintptr_t arc_expected_owner,arc_expected_target;
+static void fake_arc_preview(void *ap,void *out1,void *out2) {
+    uintptr_t a=(uintptr_t)ap;
+    assert(out1 && out2 && preview_action==a);
+    assert(F32(a,0x6c)==F32(arc_expected_owner,0x6c));
+    assert(F32(a,0x74)==F32(arc_expected_owner,0x74));
+    assert(PTR(a,0x248)==arc_expected_target && F32(preview_copy,4096)==0.0f);
+    assert(F32(arc_expected_target,0x6c)==12.0f);
+    ++arc_calls;
+}
+static void active_arc_rendering(void) {
+    static unsigned char actor[0xe00],wp[0x300],target[0x100],gun[0x200],copy[8192];
+    static unsigned char *mem,*client;
+    static uintptr_t av[2],wv[2];
+    if(!mem){mem=calloc(1,0x1065900);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    uintptr_t saved_image=image;const SuppressionGlobals *saved_globals=globals;
+    unsigned char *saved_copy=preview_copy;
+    void (*saved_function)(void *,void *,void *)=preview_function;
+    image=(uintptr_t)mem;globals=&globals_113;preview_copy=copy;preview_function=fake_arc_preview;
+    client_human_type=0x4567;client_action_type=0x5678;av[1]=client_human_type;wv[1]=client_action_type;
+    PTR(actor,0)=(uintptr_t)av;PTR(wp,0)=(uintptr_t)wv;
+    PTR(image,globals->client)=(uintptr_t)client;
+    PTR(client,0x2e8+8)=(uintptr_t)actor;PTR(client,0x2e8+16)=(uintptr_t)wp;
+    U32(actor,0x10)=1;U32(actor,0x32c)=1;
+    U32(wp,0x10)=2;U32(wp,0x1f0)=SUPPRESSION;U32(wp,0x220)=1;U32(wp,0x224)=2;
+    U32(wp,0x21c)=PRIMARY_SLOT;PTR(actor,0x430+PRIMARY_SLOT*0x58)=(uintptr_t)gun;
+    PTR(wp,0x248)=(uintptr_t)target;U32(target,0x10)=3;
+    F32(wp,0x6c)=2;F32(wp,0x74)=4;F32(wp,0x204)=12;F32(wp,0x20c)=20;
+    F32(actor,0x6c)=3;F32(actor,0x74)=5;F32(target,0x6c)=12;F32(target,0x74)=20;
+    F32(copy,4096)=1.0f;enabled=true;arc_calls=0;
+    memset(active_arcs,0,sizeof active_arcs);
+    arc_expected_owner=(uintptr_t)actor;arc_expected_target=(uintptr_t)target;
+    DK2ML_Regs regs={.rcx=(uintptr_t)wp};
+    assert(arc_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);arc_update_post(&regs,NULL);
+    assert(arc_calls==1 && F32(wp,0x6c)==2 && F32(wp,0x74)==4);
+    assert(F32(wp,0x204)==12 && F32(wp,0x20c)==20 && F32(copy,4096)==1 && !preview_action);
+    arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==1);
+    F32(actor,0x6c)=4;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==2);
+    *(uint8_t *)(wp+0x268)=1;arc_update_pre(&regs,NULL);
+    *(uint8_t *)(wp+0x268)=0;arc_update_post(&regs,NULL);assert(arc_calls==3);
+    F32(target,0x74)=21;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==4);
+    U32(wp,0x224)=0;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);
+    assert(arc_calls==4 && *(uint8_t *)(wp+0x268)==1 && !active_arcs[2].action);
+    U32(wp,0x224)=2;enabled=false;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==4);
+    enabled=true;image=saved_image;globals=saved_globals;preview_copy=saved_copy;preview_function=saved_function;
+}
 static void stepped_settings(void) {
     minimum_distance=1.26f;aim_radius=0.15f;suppression_fire_rate=24.6f;
     normalize_settings();
@@ -219,7 +266,7 @@ static void stepped_settings(void) {
     minimum_distance=1.0f;aim_radius=0.2f;suppression_fire_rate=3;normalize_settings();
 }
 int main(void) {
-    stepped_settings();
+    stepped_settings();active_arc_rendering();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
