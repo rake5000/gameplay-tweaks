@@ -1,6 +1,6 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.44-dev.
+Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.45-dev.
 
 Moving Suppression 0.8.0 preserves active suppression through native raising,
 aiming and reload transitions. Startup uses native equip/priority commands to
@@ -72,7 +72,11 @@ waypoint-change event in Net_ReceiveEvent. The original 1.12 hooks remain.
 The gated source passed offline initialization with suppression active in
 both game versions, plus startup, edit-event, menu policy and native bridge
 execution regressions. Version 0.2.44-dev enables the module for in-game
-validation; live behavior is not yet verified. The 0.2.39-dev source added
+validation. Live 0.2.44-dev testing showed native stationary suppression rather
+than the managed command. 0.2.45-dev intercepts the additional inlined
+DoAction dispatch inside waypoint collision before it sets STAND, and logs
+113-only eligibility rejections. This candidate still needs live testing.
+The 0.2.39-dev source added
 Pie Targeting on 1.13.
 Both its target check and its preview brightness patch passed an isolated
 offline install check. While NPC Control is unavailable, the Pie Targeting

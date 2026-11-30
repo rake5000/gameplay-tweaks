@@ -171,8 +171,31 @@ static void native_113_edit_event(void) {
     assert(c && created==2 && F32(c,0x10)==42);
     tick();assert(created==2);
 }
+extern int run_suppression_collision_bridge(void *action,void *actor);
+static void native_113_collision_dispatch_test(void) {
+    setup();game_113=true;
+    suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
+    assert(run_suppression_collision_bridge(action,human)==1);
+    assert(managed((uintptr_t)action) && find_command((uintptr_t)human,2) && created==1);
+    assert(!(U32(human,0x1fc)&1));
+    tick();assert(created==1);
+
+    setup();suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
+    U32(action,0x168)=SIDEARM_SLOT;PTR(human,0x1398)=(uintptr_t)sidearm;
+    assert(run_suppression_collision_bridge(action,human)==1);
+    assert(U32(find_command((uintptr_t)human,2),0x58)==SIDEARM_SLOT);
+
+    setup();suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
+    enabled=false;
+    assert(run_suppression_collision_bridge(action,human)==2 && !created);
+    enabled=true;U32(action,0x174)=5;
+    assert(run_suppression_collision_bridge(action,human)==2 && !created);
+    U32(action,0x174)=0;U32(action,0x13c)=6;
+    assert(run_suppression_collision_bridge(action,human)==2 && !created);
+    game_113=false;
+}
 int main(void) {
-    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
 }

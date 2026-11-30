@@ -415,16 +415,31 @@ static void report_startup(uintptr_t h,uintptr_t a,uint32_t reason,const char *m
 static void stop_managed(uintptr_t h,uintptr_t a,uint32_t reason,const char *message) {
     report_startup(h,a,reason,message);disable_action((void *)a);
 }
+/* Log the first rejection for each distinct waypoint/reason, only on 113.
+   Keep the original eligibility and native fallback semantics. */
+static struct {uintptr_t address;uint32_t reason;} reject_trace[12000];
+static void trace_rejection_113(uintptr_t a,uintptr_t h,uint32_t reason,const char *where) {
+    if(!game_113 || !api || !a || U32(a,0x13c)!=SUPPRESSION)return;
+    uint32_t id=U32(a,0x10);
+    if(!id || id>=12000)return;
+    if(reject_trace[id].address==a && reject_trace[id].reason==reason)return;
+    reject_trace[id].address=a;reject_trace[id].reason=reason;
+    api->Log("Moving Suppression 1.13 fallback (%s) action=%u owner=%u flags=%x stage=%x slot=%u moveFlags=%x",where,id,U32(a,0x16c),U32(a,0x170),U32(a,0x188),U32(a,0x168),h?U32(h,0x1fc):0);
+}
 static int action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;uint32_t stage=U32(a,0x188);
-    if(U32(a,0x13c)!=SUPPRESSION || (U32(a,0x170)&3)!=2)return DK2ML_CALL_ORIGINAL;
+    if(U32(a,0x13c)!=SUPPRESSION)return DK2ML_CALL_ORIGINAL;
+    if((U32(a,0x170)&3)!=2){trace_rejection_113(a,0,1,"inactive waypoint");return DK2ML_CALL_ORIGINAL;}
     uintptr_t h=owner(a);
-    if(!h)return DK2ML_CALL_ORIGINAL;
+    if(!h){trace_rejection_113(a,0,2,"owner not recognized");return DK2ML_CALL_ORIGINAL;}
     /* Old saved v0.1 plans must start/retarget rather than retain toggle semantics. */
     if(stage==LEGACY_STOP) {U32(a,0x188)=0;stage=0;}
-    if(stage!=0 && stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+    if(stage!=0 && stage!=ACTIVE){trace_rejection_113(a,h,3,"native action already started");return DK2ML_CALL_ORIGINAL;}
     if(!enabled || !walking_actor(h) || U32(a,0x174) || first_action(h)!=a || !fixed_target(a)) {
-        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        if(stage!=ACTIVE){
+            trace_rejection_113(a,h,4,!enabled?"disabled":!walking_actor(h)?"posture/health/mount":U32(a,0x174)?"go code":first_action(h)!=a?"not first action":"invalid target");
+            return DK2ML_CALL_ORIGINAL;
+        }
         const char *reason=!enabled?"cancel: disabled":!walking_actor(h)?"cancel: posture/health/mount":U32(a,0x174)?"cancel: go code":first_action(h)!=a?"cancel: action replaced":"cancel: invalid target";
         stop_managed(h,a,10,reason);return DK2ML_SKIP_ORIGINAL;
     }
@@ -432,7 +447,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     if(selected!=PRIMARY_SLOT && selected!=SIDEARM_SLOT)selected=firing_slot(h);
     uintptr_t item=PTR(h,0x12c0+(uintptr_t)selected*8);
     if((selected==SIDEARM_SLOT && !all_firearms) || !firearm(item)) {
-        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        if(stage!=ACTIVE){trace_rejection_113(a,h,5,"selected firearm unavailable");return DK2ML_CALL_ORIGINAL;}
         stop_managed(h,a,11,"cancel: selected firearm unavailable");return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t id=U32(a,0x10);
@@ -621,6 +636,16 @@ bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr
         return true;
     }
     return false;
+}
+/* Collision in 113 inlines DoAction, including its standing flag and
+   action-table dispatch. Reuse the same pre-hook before those effects.
+   The bridge resumes the original block on rejection and skips only the
+   inlined dispatch on acceptance, preserving native collision continuation. */
+bool suppression_113_collision_dispatch(uintptr_t a,uintptr_t h) {
+    if(!a || !h || U32(a,0x13c)!=SUPPRESSION)return false;
+    if(owner(a)!=h){trace_rejection_113(a,0,6,"collision owner mismatch");return false;}
+    DK2ML_Regs regs={.rcx=a};
+    return action_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL;
 }
 #include "native_113.h"
 static int changed_action_pre(DK2ML_Regs *r,void *user) {

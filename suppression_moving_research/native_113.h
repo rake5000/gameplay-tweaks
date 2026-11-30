@@ -5,6 +5,9 @@ void *suppression_113_orientation_resume,*suppression_113_orientation_skip;
 void *suppression_113_menu_resume,*suppression_113_menu_skip;
 extern void suppression_113_orientation_bridge(void);
 extern void suppression_113_menu_bridge(void);
+void *suppression_113_collision_resume,*suppression_113_collision_skip;
+uintptr_t *suppression_113_collision_server_slot;
+extern void suppression_113_collision_bridge(void);
 static bool suppression_install_native_113(void) {
     static const unsigned char orient[]={
         0x39,0x87,0x5c,0x01,0,0,                 /* cmp [rdi+15c],eax */
@@ -17,7 +20,13 @@ static bool suppression_install_native_113(void) {
         0x41,0xbc,0xc5,0x9d,0x1c,0x81,           /* mov r12d,811c9dc5 */
         0x4d,0x85,0xd2                           /* test r10,r10 */
     };
-    if((uintptr_t)api->ResolveSymbol("Human_Server::Update")!=image+0x2bdb40 ||
+    static const unsigned char collision[]={
+        0x8b,0x8f,0x6c,0x01,0,0,               /* mov ecx,[rdi+16c] */
+        0x48,0x8b,0x05,0xab,0x97,0xd8,0,       /* mov rax,[g_pGameServer] */
+        0x48,0x8b,0x9c,0xc8,0xe8,0x02,0,0     /* mov rbx,[rax+rcx*8+2e8] */
+    };
+    if((uintptr_t)api->ResolveSymbol("Human_Server::OnActionWaypointCollision")!=image+0x2d52d0 ||
+       (uintptr_t)api->ResolveSymbol("Human_Server::Update")!=image+0x2bdb40 ||
        (uintptr_t)api->ResolveSymbol("GameGUI::OpenWaypointMenu")!=image+0x10a210)return false;
     IMAGE_DOS_HEADER *dos=(void *)image;
     if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<=0 || dos->e_lfanew>0x1000)return false;
@@ -27,14 +36,16 @@ static bool suppression_install_native_113(void) {
     struct Site {uintptr_t address;const unsigned char *original;size_t length;void (*bridge)(void);DWORD protection;};
     struct Site sites[]={
         {image+0x2be837,orient,sizeof orient,suppression_113_orientation_bridge,0},
-        {image+0x10c6f1,menu,sizeof menu,suppression_113_menu_bridge,0}
+        {image+0x10c6f1,menu,sizeof menu,suppression_113_menu_bridge,0},
+        {image+0x2d5be0,collision,sizeof collision,suppression_113_collision_bridge,0}
     };
-    for(unsigned i=0;i<2;++i)
+    const unsigned site_count=sizeof sites/sizeof *sites;
+    for(unsigned i=0;i<site_count;++i)
         if(memcmp((const void *)sites[i].address,sites[i].original,sites[i].length))return false;
     unsigned protected=0;DWORD ignored;
-    for(;protected<2;++protected)
+    for(;protected<site_count;++protected)
         if(!VirtualProtect((void *)sites[protected].address,sites[protected].length,PAGE_EXECUTE_READWRITE,&sites[protected].protection))break;
-    if(protected!=2) {
+    if(protected!=site_count) {
         while(protected){--protected;VirtualProtect((void *)sites[protected].address,sites[protected].length,sites[protected].protection,&ignored);}
         return false;
     }
@@ -42,13 +53,16 @@ static bool suppression_install_native_113(void) {
     suppression_113_orientation_skip=(void *)(image+0x2bee96);
     suppression_113_menu_resume=(void *)(image+0x10c701);
     suppression_113_menu_skip=(void *)(image+0x10b9ea);
-    for(unsigned i=0;i<2;++i) {
-        unsigned char bytes[sizeof orient];memset(bytes,0x90,sizeof bytes);
+    suppression_113_collision_resume=(void *)(image+0x2d5bf5);
+    suppression_113_collision_skip=(void *)(image+0x2d5db6);
+    suppression_113_collision_server_slot=(uintptr_t *)(image+globals_113.server);
+    for(unsigned i=0;i<site_count;++i) {
+        unsigned char bytes[sizeof collision];memset(bytes,0x90,sizeof bytes);
         bytes[0]=0xff;bytes[1]=0x25;memset(bytes+2,0,4);
         memcpy(bytes+6,&sites[i].bridge,sizeof sites[i].bridge);
         memcpy((void *)sites[i].address,bytes,sites[i].length);
     }
-    for(unsigned i=2;i>0;--i) {
+    for(unsigned i=site_count;i>0;--i) {
         struct Site *site=&sites[i-1];
         VirtualProtect((void *)site->address,site->length,site->protection,&ignored);
         FlushInstructionCache(GetCurrentProcess(),(void *)site->address,site->length);

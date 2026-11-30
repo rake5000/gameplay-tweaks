@@ -95,3 +95,49 @@ run_suppression_menu_bridge:
     pop %r12
     pop %rbp
     ret
+
+.globl run_suppression_collision_bridge
+run_suppression_collision_bridge:
+    push %rbx
+    push %rdi
+    push %r13
+    sub $32,%rsp
+    mov %rcx,%rdi
+    mov %rdx,%r13
+    lea .Lcresume(%rip),%rax
+    mov %rax,suppression_113_collision_resume(%rip)
+    lea .Lcskip(%rip),%rax
+    mov %rax,suppression_113_collision_skip(%rip)
+    mov $0x12345678,%r9d
+    movd %r9d,%xmm2
+    mov $0x76543210,%ebx
+    stc
+    jmp suppression_113_collision_bridge
+.Lcresume:
+    jnc .Lcfail
+    cmp %r13,%rbx
+    jne .Lcfail
+    cmp $1,%ecx
+    jne .Lcfail
+    mov $2,%eax
+    jmp .Lccheck
+.Lcskip:
+    jnc .Lcfail
+    cmp $0x76543210,%ebx
+    jne .Lcfail
+    mov $1,%eax
+.Lccheck:
+    cmp $0x12345678,%r9d
+    jne .Lcfail
+    movd %xmm2,%ecx
+    cmp $0x12345678,%ecx
+    jne .Lcfail
+    jmp .Lcreturn
+.Lcfail:
+    xor %eax,%eax
+.Lcreturn:
+    add $32,%rsp
+    pop %r13
+    pop %rdi
+    pop %rbx
+    ret

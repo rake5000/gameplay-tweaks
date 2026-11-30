@@ -73,3 +73,23 @@ suppression_113_menu_bridge:
     suppression_restore
     mov $0x811c9dc5,%r12d
     jmp *suppression_113_menu_skip(%rip)
+
+# RDI is the triggered waypoint; R13 is the collision owner. Enter before
+# the inlined DoAction can set STAND or dispatch native suppression.
+.globl suppression_113_collision_bridge
+suppression_113_collision_bridge:
+    suppression_save
+    mov %rdi,%rcx
+    mov %r13,%rdx
+    call suppression_113_collision_dispatch
+    test %al,%al
+    jnz .Lcollision_skip
+    suppression_restore
+    mov 0x16c(%rdi),%ecx
+    mov suppression_113_collision_server_slot(%rip),%rax
+    mov (%rax),%rax
+    mov 0x2e8(%rax,%rcx,8),%rbx
+    jmp *suppression_113_collision_resume(%rip)
+.Lcollision_skip:
+    suppression_restore
+    jmp *suppression_113_collision_skip(%rip)
