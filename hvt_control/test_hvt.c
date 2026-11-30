@@ -7,7 +7,11 @@ extern void hvt_test_resume_113_30(void);
 extern uint64_t exercise_playable_113(void*,uintptr_t);
 extern uint64_t exercise_rescue_113(void*);
 extern int exercise_duplicate_113(void*,void*);
-extern void hvt_test_resume_playable_113(void),hvt_test_resume_eax(void);
+extern void hvt_test_resume_playable_113(void),hvt_test_resume_eax(void),hvt_test_resume_r14d(void);
+extern uint64_t exercise_closest_target_113(void*);
+extern uintptr_t exercise_vip_113(void*);
+extern uintptr_t exercise_handoff_113(void*,int,int,int);
+extern void hvt_test_resume_vip_113(void),hvt_test_skip_vip_113(void),hvt_test_resume_handoff_113(void);
 extern void hvt_test_resume(void);
 extern bool native_owner_allows_selection(void*,void*);
 extern int native_clear_route(void*);
@@ -178,6 +182,10 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++)*gates_113[i].resume=(void*)hvt_test_resume;
  hvt_return_113_playable=(void*)hvt_test_resume_playable_113;
  hvt_return_113_23=(void*)hvt_test_resume_ecx;
+ hvt_return_113_24=(void*)hvt_test_resume_r14d;
+ hvt_return_113_26=(void*)hvt_test_resume_vip_113;
+ hvt_skip_113_26=(void*)hvt_test_skip_vip_113;
+ hvt_return_113_29=(void*)hvt_test_resume_handoff_113;
  hvt_return_113_27=(void*)hvt_test_resume_eax;
  hvt_return_113_30=(void*)hvt_test_resume_113_30;
  // Start from a controlled, living HVT and prove that list preferences
@@ -194,6 +202,10 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  show_hvts_in_list=true;
  assert(exercise_playable_113((void*)ch,image+0x13e09d)&0x40);
  assert(exercise_stub((void*)ch,hvt_stub_113_18)&0x40);
+ assert(exercise_closest_target_113((void*)ch)&0x40);
+ uintptr_t trigger_head=0x456789;
+ hvt_trigger_list_head_113=(uintptr_t)&trigger_head;
+ assert(exercise_vip_113((void*)sh)==trigger_head);
  void (*server_stubs[])(void)={hvt_stub_113_6,hvt_stub_113_7,hvt_stub_113_9,hvt_stub_113_10,hvt_stub_113_11,hvt_stub_113_12};
  for(unsigned i=0;i<sizeof(server_stubs)/sizeof(*server_stubs);i++)assert(exercise_stub((void*)sh,server_stubs[i])&0x40);
  assert(exercise_rescue_113((void*)sh)&0x40);
@@ -209,6 +221,9 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  // Civilians retain native category outside the explicitly patched arrest UI.
  setint(t+0x100,3);setint(sh+0x138,3);setbyte(ch+0x332,0);
  assert(exercise_stub((void*)ch,hvt_stub_113_23)==1);
+ assert(exercise_stub((void*)ch,hvt_stub_113_24)==1);
+ assert(!(exercise_stub((void*)ch,hvt_stub_113_25)&0x40));
+ assert(exercise_vip_113((void*)sh)==UINTPTR_MAX);
  assert(!(exercise_stub((void*)ch,hvt_stub_113_22)&0x40));
  assert(!(exercise_stub((void*)sh,hvt_stub_113_21)&0x40));
  assert(byte(sh+0x151f));
@@ -218,6 +233,12 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
  assert(exercise_duplicate_113(waypoint,request)==13);
  setint((uintptr_t)request+4,43);assert(exercise_duplicate_113(waypoint,request)==6);
+ // Rescue type write and release must happen together in native order.
+ exercise_stub((void*)sh,hvt_stub_113_release);
+ assert(integer(sh+0x138)==4&&!byte(sh+0x1520));
+ setint(sh+0x138,1);setbyte(sh+0x1520,1);
+ // Exercise the new native completion bridge without granting an order.
+ assert(exercise_handoff_113((void*)sh,0,1,0)==0x1234);
  show_hvts_in_list=old_list;
  layout=&layout_112;
  puts("NPC 1.13 command, roster, arrest, rescue and duplicate bridges: PASS.");

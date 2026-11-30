@@ -120,3 +120,80 @@ exercise_rescue_113:
  pop %rdi
  pop %rbx
  ret
+
+.globl hvt_test_resume_r14d
+hvt_test_resume_r14d:
+ mov %r14d,%eax
+ ret
+# r13=subject, native menu loads type into r14d.
+# existing exercise_stub sets both r13 and r14, so use this resume.
+.globl exercise_closest_target_113
+exercise_closest_target_113:
+ push %r12
+ push %r14
+ sub $40,%rsp
+ xor %r12d,%r12d
+ mov %rcx,%r14
+ call hvt_stub_113_5
+ add $40,%rsp
+ pop %r14
+ pop %r12
+ ret
+# Report the exact branch of the inline VIP trigger: fallback R8 value or
+# sentinel returned by the skip continuation.
+.globl exercise_vip_113
+exercise_vip_113:
+ push %r14
+ sub $32,%rsp
+ mov %rcx,%r14
+ call hvt_stub_113_26
+ add $32,%rsp
+ pop %r14
+ ret
+.globl hvt_test_resume_vip_113
+hvt_test_resume_vip_113:
+ mov %r8,%rax
+ ret
+.globl hvt_test_skip_vip_113
+hvt_test_skip_vip_113:
+ mov $-1,%rax
+ ret
+# Native path completion at 0x2d68d1: original saved RDI is at RSP+0x6050.
+.globl exercise_handoff_113
+exercise_handoff_113:
+ push %rbp
+ push %rsi
+ push %rdi
+ push %r15
+ mov %rcx,%rdi
+ add $0x148,%rdi
+ mov %edx,%esi
+ mov %r8d,%r15d
+ mov %r9d,%ebp
+ # Allocate on an already committed large stack via the C fixture's frame,
+ # but touch every page while descending to keep the Windows guard valid.
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x68,%rsp
+ movq $0x1234,0x6048(%rsp)
+ call hvt_stub_113_29
+ mov %rdi,%rax
+ add $0x6068,%rsp
+ pop %r15
+ pop %rdi
+ pop %rsi
+ pop %rbp
+ ret
+.globl hvt_test_resume_handoff_113
+hvt_test_resume_handoff_113:
+ ret

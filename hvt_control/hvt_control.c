@@ -288,6 +288,13 @@ static void release_rescued_hvt(uintptr_t h){
  ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;}
  if(was_controlled){char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: rescued subject id=%u released from player control",(unsigned)integer(h+0x10));log_message(msg);}
 }
+// The native rescue function is inlined in 1.13. Its type assignment must
+// happen before release, just like the original CleanupForInactive hook.
+void hvt_release_rescued_113(void *human){release_rescued_hvt((uintptr_t)human);}
+bool hvt_skip_vip_trigger_113(void *human){
+ uintptr_t h=(uintptr_t)human;
+ return installed&&local_game()&&server_subject(h)&&civilian_template(h);
+}
 static void deselect_rescued_hvt(void){
  if(!installed||!local_game()||!native_change_selection)return;
  uintptr_t input=ptr(input_slot),client=ptr(client_slot);unsigned id=(unsigned)integer(input+8);
@@ -447,11 +454,29 @@ static void restore(void){
 
  installed=false;
 }
+static bool validate_113_bindings(uintptr_t base){
+ static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
+ static const unsigned char vip_skip_signature[]={0x48,0x8b,0x1d,0x27,0x05,0xd9,0x00};
+ static const unsigned char wheel_done_signature[]={0x41,0xbc,0xc5,0x9d,0x1c,0x81};
+ if(!base||!matches(base+0x295fd0,stop_activity_signature,sizeof(stop_activity_signature))||
+    !matches(base+0x2cee6a,vip_skip_signature,sizeof(vip_skip_signature))||
+    !matches(base+0x10b9e4,wheel_done_signature,sizeof(wheel_done_signature)))return false;
+ for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++){
+  Patch *p=gates_113+i;if(!matches(base+p->rva,p->original,p->size))return false;
+ }
+ if((uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity")!=base+0x295fd0||
+    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x292e80)return false;
+ native_stop_activity_113=(stop_activity_fn)(base+0x295fd0);
+ hvt_trigger_list_head_113=base+0x80bfb0;
+ hvt_skip_113_26=(void*)(base+0x2cee6a);
+ hvt_wheel_done_113=(void*)(base+0x10b9e4);
+ return true;
+}
 static bool install(void){
  if(layout->version!=112){
   // Validate the known modern site without installing any partial patches.
   image=(uintptr_t)GetModuleHandleW(NULL);
-  for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++)if(!matches(image+gates_113[i].rva,gates_113[i].original,gates_113[i].size))return false;
+  if(!validate_113_bindings(image))return false;
   return false;
  }
  image=(uintptr_t)GetModuleHandleW(NULL);
@@ -626,7 +651,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  if(!api||api->apiVersion<3)return 1;
  layout=api->GetGameVersion&&api->GetGameVersion()==113?&layout_113:&layout_112;
  if(layout->version==113){
-  api->Log("NPC Control: the 1.13 command and selection patches still need a validated layout.");
+  uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
+  if(!camera||!validate_113_bindings(camera-0x1920e0)){
+   api->Log("NPC Control: 1.13 preflight failed (native guards or activity bindings).");
+   return 6;
+  }
+  api->Log("NPC Control: 1.13 preflight passed; command and selection port remains gated.");
   return 7;
  }
  client_slot=(uintptr_t)api->ResolveSymbol("g_pGameClient");
