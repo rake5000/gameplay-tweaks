@@ -33,7 +33,7 @@ function Invoke-SuiteTest {
     if($LASTEXITCODE -ne 0){throw "$Name failed with exit code $LASTEXITCODE"}
 }
 if($RunTests){
-    Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s')
+    Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s','suppression_moving_research/test_native_113_bridge.s')
     Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s')
     Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c',
         'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')

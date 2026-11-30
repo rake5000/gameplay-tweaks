@@ -100,6 +100,8 @@ static void equip_progress_and_cancellation(void) {
     fake_disable(action);collision_post(&collision,NULL);assert(!has_equip((uintptr_t)human,2));
     setup();tick();U32(human,0x1fc)=0x40;tick();assert(disabled==1); /* Sprint is a real cancellation. */
 }
+extern int run_suppression_orientation_bridge(void *actor,uint32_t native_count);
+extern int run_suppression_menu_bridge(void *actor,void *button_template);
 static unsigned button_calls;
 static void *fake_button(void *button_template,void *def,int state,void *entry) {
     assert(button_template && U32(def,0)==SUPPRESSION && state==0);
@@ -109,7 +111,10 @@ static void *fake_button(void *button_template,void *def,int state,void *entry) 
 static void native_113_policy(void) {
     setup();tick();
     assert(suppression_113_should_skip_orientation((uintptr_t)human));
+    assert(run_suppression_orientation_bridge(human,1)==1);
     enabled=false;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
+    assert(run_suppression_orientation_bridge(human,1)==2);
+    assert(run_suppression_orientation_bridge(human,0)==1);
     enabled=true;U32(human,0x1fc)=0x40;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
 
     uintptr_t saved_image=image;
@@ -133,6 +138,13 @@ static void native_113_policy(void) {
     U32(client_h,0x32c)=1;PTR(gun,0x198)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
     PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
     assert(count==0 && button_calls==1);
+    U32(def,0x34)=0;
+    assert(run_suppression_menu_bridge(client_h,(void *)1)==1);
+    assert(button_calls==2);
+    all_firearms=false;
+    assert(run_suppression_menu_bridge(client_h,(void *)1)==2);
+    assert(button_calls==2);
+    all_firearms=true;
     image=saved_image;globals=&globals_112;
 }
 static void native_113_edit_event(void) {
