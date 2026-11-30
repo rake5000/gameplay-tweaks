@@ -29,7 +29,10 @@ jobs:
           Copy-Item build/Rake5000GameplayTweaks.dll artifact/
           Copy-Item mod.xml artifact/
           $hash = (Get-FileHash artifact/Rake5000GameplayTweaks.dll -Algorithm SHA256).Hash
-          @{ commit = $env:GITHUB_SHA; sha256 = $hash; run = $env:GITHUB_RUN_ID } |
+          $manifest = Get-Content gameplay_tweaks/gameplay_tweaks.c -Raw
+          $version = [regex]::Match($manifest, 'DK2ML_PLUGIN_MANIFEST\([^,]+,"[^"]+","([^"]+)"').Groups[1].Value
+          if (!$version) { throw 'Cannot identify the plugin version.' }
+          @{ commit = $env:GITHUB_SHA; sha256 = $hash; run = $env:GITHUB_RUN_ID; version = $version } |
             ConvertTo-Json | Set-Content artifact/build-info.json -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
