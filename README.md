@@ -1,6 +1,6 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.46-dev.
+Rake5000's native Door Kickers 2 Modloader suite for game builds 112 and 113. Current source: Gameplay Tweaks 0.2.47-dev.
 
 Moving Suppression 0.8.0 preserves active suppression through native raising,
 aiming and reload transitions. Startup uses native equip/priority commands to
@@ -80,7 +80,9 @@ suppression behaviors work in 0.2.45-dev. 0.2.46-dev refreshes active 113
 suppression trajectory geometry from the current client actor position without
 moving the waypoint or target, and separates global suppression intensity from
 moving suppression controls. Distance and radius use 0.1 m steps; fire rate
-uses integer limits 0-25 (0 unlimited). The visual correction needs live testing.
+uses integer limits 0-25 (0 unlimited). The user confirmed the visual correction,
+settings and suppression behavior work in 0.2.46-dev. 0.2.47-dev changes the
+fire-rate default to 5 rounds/sec; existing valid saved settings are preserved.
 The 0.2.39-dev source added
 Pie Targeting on 1.13.
 Both its target check and its preview brightness patch passed an isolated

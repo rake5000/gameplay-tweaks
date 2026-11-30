@@ -253,7 +253,7 @@ static void stepped_settings(void) {
     suppression_fire_rate=0;normalize_settings();assert(fire_rate_option==0);
     suppression_fire_rate=99;normalize_settings();assert(fire_rate_option==25);
     minimum_distance=NAN;aim_radius=NAN;suppression_fire_rate=NAN;normalize_settings();
-    assert(minimum_distance==1.0f && aim_radius==0.2f && fire_rate_option==3);
+    assert(minimum_distance==1.0f && aim_radius==0.2f && fire_rate_option==5);
     for(int i=0;i<25;++i){
         minimum_distance=(i+1)/10.0f;normalize_settings();assert(minimum_distance_option==i);
     }
@@ -263,7 +263,7 @@ static void stepped_settings(void) {
     for(int i=0;i<=25;++i){
         suppression_fire_rate=(float)i;normalize_settings();assert(fire_rate_option==i);
     }
-    minimum_distance=1.0f;aim_radius=0.2f;suppression_fire_rate=3;normalize_settings();
+    reset_module_settings();assert(suppression_fire_rate==5.0f && fire_rate_option==5);
 }
 int main(void) {
     stepped_settings();active_arc_rendering();

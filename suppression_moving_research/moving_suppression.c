@@ -17,7 +17,7 @@ static bool game_113;
 static bool enabled=true;
 static bool all_firearms=true,previous_all_firearms=true;
 static float minimum_distance=1.0f,aim_radius=0.2f;
-static int minimum_distance_option=9,aim_radius_option=1,fire_rate_option=3;
+static int minimum_distance_option=9,aim_radius_option=1,fire_rate_option=5;
 static const char *const distance_choices[]={
     "0.1 m","0.2 m","0.3 m","0.4 m","0.5 m","0.6 m","0.7 m","0.8 m","0.9 m",
     "1.0 m","1.1 m","1.2 m","1.3 m","1.4 m","1.5 m","1.6 m","1.7 m","1.8 m","1.9 m",
@@ -29,7 +29,7 @@ static const char *const buildup_choices[]={
     "25 /sec","30 /sec","35 /sec","40 /sec","45 /sec","50 /sec","55 /sec","60 /sec",
     "65 /sec","70 /sec","75 /sec","80 /sec","85 /sec","90 /sec","95 /sec","100 /sec"
 };
-static float suppression_fire_rate=3.0f;
+static float suppression_fire_rate=5.0f;
 static const float maximum_distance=1000.0f;
 static wchar_t config[MAX_PATH];
 static void *(*create_command)(void *,int,void *,void *);
@@ -89,7 +89,7 @@ static void normalize_settings(void) {
     near_miss_option=(int)near_miss_suppression;
     buildup_option=((int)area_suppression_rate-25)/5;
     /* Preserve positive legacy limits as limited, including values below 1. */
-    float rate=bounded(suppression_fire_rate,3.0f,0.0f,25.0f);
+    float rate=bounded(suppression_fire_rate,5.0f,0.0f,25.0f);
     fire_rate_option=rate>0?(int)fmaxf(1.0f,roundf(rate)):0;
     suppression_fire_rate=(float)fire_rate_option;
 }
@@ -816,7 +816,7 @@ static void draw_settings(void) {
 static void reset_module_settings(void){
  enabled=all_firearms=true;
  minimum_distance=1.0f;aim_radius=0.2f;
- near_miss_suppression=4.0f;area_suppression_rate=50.0f;suppression_fire_rate=3.0f;
+ near_miss_suppression=4.0f;area_suppression_rate=50.0f;suppression_fire_rate=5.0f;
  changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule settings_module={
@@ -899,7 +899,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         GetPrivateProfileStringW(L"Targeting",L"AimRadiusMeters",L"0.2",value,48,config);aim_radius=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Intensity",L"SuppressionNearMiss",L"4.0",value,48,config);near_miss_suppression=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Intensity",L"SuppressiveFireSuppressionPerSecond",L"50.0",value,48,config);area_suppression_rate=wcstof(value,NULL);
-        GetPrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",L"3.0",value,48,config);suppression_fire_rate=wcstof(value,NULL);
+        GetPrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",L"5.0",value,48,config);suppression_fire_rate=wcstof(value,NULL);
     }
     normalize_settings();
     previous_all_firearms=all_firearms;
