@@ -11,7 +11,18 @@ extern void native_rescue_set_inactive(void*);
 extern void hvt_test_resume_ecx(void),hvt_test_resume_esi(void);
 static unsigned vip_events;
 static void fake_vip_trigger(void){vip_events++;}
-static unsigned made,stopped;
+static unsigned made,stopped,activity_stops;
+static uintptr_t expected_activity_brain;
+static int expected_activity_priority;
+static void fake_stop_activity(void *brain,bool forced){
+ assert((uintptr_t)brain==expected_activity_brain&&forced);
+ assert(ptr((uintptr_t)brain+0x30)==0xcccc&&ptr((uintptr_t)brain+0x38)==0xcccc&&ptr((uintptr_t)brain+0x40)==0xcccc);
+ assert(integer((uintptr_t)brain+0x50)==expected_activity_priority);
+ activity_stops++;
+ // Model the native activity cleanup, not just the controllable flag.
+ uintptr_t zero=0;memcpy((void*)((uintptr_t)brain+0x48),&zero,8);
+ int priority=-1;memcpy((void*)((uintptr_t)brain+0x50),&priority,4);
+}
 static bool fake_sight=true,fake_in_range=true;
 static bool fake_visibility(uintptr_t h,bool require_range){(void)h;return fake_sight&&(!require_range||unlimited_distance||fake_in_range);}
 static void fake_stop(void*movement,bool preserve){(void)preserve;stopped++;native_clear_route((void*)ptr((uintptr_t)movement));}
@@ -70,6 +81,35 @@ static void *fake_create_waypoint_button(void *context,const void *row,int varia
  assert(variant==0);
  return (void*)(uintptr_t)action;
 }
+static void check_make_controllable_113(void){
+ unsigned char human[0x1558]={0},brain_data[0x178]={0};
+ uintptr_t h=(uintptr_t)human,b=(uintptr_t)brain_data;
+ native_find_behavior=fake_find;native_stop_activity_113=fake_stop_activity;
+ controlled_key.hash=behavior_hash(controlled_key.text);
+ expected_activity_brain=b;expected_activity_priority=-1;
+ setptr(h+0x14c0,b);setint(b+0x10,1);
+ setptr(b+0x30,0x1111);setptr(b+0x38,0x2222);setptr(b+0x40,0x3333);
+ setptr(b+0x48,0x4444);setint(b+0x50,7);
+ setint(h+0x13c,8);setbyte(h+0x151f,1);
+ make_controllable_113((void*)h);
+ assert(integer(h+0x110)==5&&byte(h+0x1520)==1&&integer(h+0x13c)==8&&byte(h+0x151f)==1);
+ assert(activity_stops==1&&ptr(b+0x48)==0&&integer(b+0x50)==-1);
+ // Same behavior still stops activity; priority is reset by the native stop,
+ // not by the behavior-change branch.
+ expected_activity_priority=7;
+ setint(b+0x50,7);setptr(b+0x48,0x4444);
+ make_controllable_113((void*)h);
+ assert(activity_stops==2&&!ptr(b+0x48));
+ // Non-NPC and missing brain receive only the native fog/control writes.
+ setint(b+0x10,2);setptr(b+0x30,0x1111);setbyte(h+0x1520,0);setint(h+0x110,0);
+ make_controllable_113((void*)h);
+ assert(activity_stops==2&&ptr(b+0x30)==0x1111&&integer(h+0x110)==5&&byte(h+0x1520));
+ setptr(h+0x14c0,0);setint(h+0x110,0);setbyte(h+0x1520,0);
+ make_controllable_113((void*)h);
+ assert(activity_stops==2&&integer(h+0x110)==5&&byte(h+0x1520));
+ native_stop_activity_113=NULL;
+ puts("NPC 1.13 control grant: PASS (native fog/control, behavior, priority, activity cleanup, non-NPC and missing brain).");
+}
 static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t cv){
  unsigned char rows[3*0x10c]={0},trooper[0x30]={0},trooper_template[0x104]={0};
  void *buttons[3]={0};
@@ -111,6 +151,7 @@ static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t c
  puts("Controlled subject wheel: PASS (three categories, conditional Stop Following, regular trooper fallback).");
 }
 int main(void){
+ check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
  client_slot=image+0xff0ea8;server_slot=image+0xff2838;input_slot=image+0xfe8a68;
  client_type=image+0xab830;server_type=image+0x292bd0;

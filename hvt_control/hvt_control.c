@@ -40,6 +40,8 @@ static bool (*imgui_slider)(const char*,int,void*,const void*,const void*,const 
 static int imgui_float_type;
 
 static make_fn native_make;
+typedef void (*stop_activity_fn)(void*,bool);
+static stop_activity_fn native_stop_activity_113;
 typedef void (*stop_fn)(void*,bool);
 typedef void* (*find_behavior_fn)(const void*);
 static stop_fn native_stop;
@@ -192,6 +194,24 @@ static void save_behavior(ControlRecord *r,uintptr_t current,uintptr_t normal,ui
 }
 // Native FOV candidate lists deliberately omit controllable enemies. Query geometry
 // directly so gaining control cannot invalidate the visibility that granted it.
+// 1.13 inlines MakeControllable in CmdFollowToggle and ProcessCmdArrest.
+// CmdFollowToggle 0x2d040b-0x2d04b2: fog/control, NPC behavior pointers,
+// conditional priority reset, then StopActiveActivity(brain,true).
+// Unlike CmdSelfEnableVIPControl, this does not trigger mission bookkeeping.
+static void make_controllable_113(void *human){
+ uintptr_t h=(uintptr_t)human,brain=ptr(h+0x14c0);
+ int fog=5;memcpy((void*)(h+0x110),&fog,4);
+ *(unsigned char*)(h+0x1520)=1;
+ if(!brain||integer(brain+0x10)!=1)return;
+ uintptr_t controlled=(uintptr_t)native_find_behavior(&controlled_key);
+ memcpy((void*)(brain+0x38),&controlled,8);
+ memcpy((void*)(brain+0x40),&controlled,8);
+ if(ptr(brain+0x30)!=controlled){
+  memcpy((void*)(brain+0x30),&controlled,8);
+  int priority=-1;memcpy((void*)(brain+0x50),&priority,4);
+ }
+ native_stop_activity_113((void*)brain,true);
+}
 static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
  SightEye eye={0};SightVec3 target={0},observer={0};
  native_eye_fill(&eye,(const void*)op);
