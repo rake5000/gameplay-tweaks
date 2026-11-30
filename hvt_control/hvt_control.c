@@ -362,6 +362,24 @@ int hvt_gate(void*human,int mode){
  }
  return !!byte(h+0x333);
 }
+// The outlined native predicate has already checked owner mask, health,
+// replay flag and the invalid-health sentinel before reaching its type cmp.
+// Only known command/cycle call sites may substitute NPC eligibility.
+// Unknown callers and ordinary troopers retain native classification.
+int hvt_playable_113(void *human,uintptr_t caller){
+ uintptr_t h=(uintptr_t)human;
+ if(!installed||layout->version!=113||caller<image)return integer(ptr(h+0x20)+0x100);
+ switch(caller-image){
+ case 0x139d87: return hvt_gate(human,32); // Button1_Drag
+ case 0x139093: return hvt_gate(human,33); // Button1_Click
+ case 0x136116: return hvt_gate(human,34); // RayVsEntities
+ case 0x136a9a: return hvt_gate(human,35); // RayVsEntities
+ case 0x13832b: return hvt_gate(human,36); // UpdatePotentialActionWaypoint
+ case 0x135c39: return hvt_gate(human,48); // GetHumanPathIntersection
+ case 0x13e09d: return hvt_gate(human,51); // CycleTrooperSelection
+ default: return integer(ptr(h+0x20)+0x100);
+ }
+}
 static void revoke_uncuffed(ControlRecord *r){
  r->follow_handoff=false;
  uintptr_t h=r->human,brain=r->brain;
@@ -433,7 +451,7 @@ static bool install(void){
  if(layout->version!=112){
   // Validate the known modern site without installing any partial patches.
   image=(uintptr_t)GetModuleHandleW(NULL);
-  if(!matches(image+RVA_113_HOSTAGE_DRAG,sig_113_hostage_drag,sizeof(sig_113_hostage_drag)))return false;
+  for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++)if(!matches(image+gates_113[i].rva,gates_113[i].original,gates_113[i].size))return false;
   return false;
  }
  image=(uintptr_t)GetModuleHandleW(NULL);

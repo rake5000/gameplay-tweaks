@@ -84,3 +84,39 @@ hvt_test_resume_113_30:
 1:
  xor %eax,%eax
  ret
+
+# Synthetic native return address for the outlined predicate bridge.
+.globl exercise_playable_113
+exercise_playable_113:
+ push %rdx
+ jmp hvt_stub_113_playable
+.globl hvt_test_resume_playable_113
+hvt_test_resume_playable_113:
+ lea 8(%rsp),%rsp
+ jmp hvt_test_resume
+.globl exercise_duplicate_113
+exercise_duplicate_113:
+ push %r13
+ sub $32,%rsp
+ mov %rcx,%rax
+ mov %rdx,%r13
+ call hvt_stub_113_27
+ add $32,%rsp
+ pop %r13
+ ret
+.globl hvt_test_resume_eax
+hvt_test_resume_eax:
+ ret
+# RDI human, BL=0 (native rescue-zone comparison).
+.globl exercise_rescue_113
+exercise_rescue_113:
+ push %rbx
+ push %rdi
+ sub $40,%rsp
+ mov %rcx,%rdi
+ xor %ebx,%ebx
+ call hvt_stub_113_8
+ add $40,%rsp
+ pop %rdi
+ pop %rbx
+ ret

@@ -4,6 +4,10 @@
 extern uint64_t exercise_stub(void*,void(*)(void));
 extern uint64_t exercise_hostage_drag_113(void*,void*);
 extern void hvt_test_resume_113_30(void);
+extern uint64_t exercise_playable_113(void*,uintptr_t);
+extern uint64_t exercise_rescue_113(void*);
+extern int exercise_duplicate_113(void*,void*);
+extern void hvt_test_resume_playable_113(void),hvt_test_resume_eax(void);
 extern void hvt_test_resume(void);
 extern bool native_owner_allows_selection(void*,void*);
 extern int native_clear_route(void*);
@@ -169,6 +173,55 @@ static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t c
  setptr(c+0x2e8+43*8,0);
  puts("Controlled subject wheel: PASS (three categories, conditional Stop Following, regular trooper fallback).");
 }
+static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t){
+ layout=&layout_113;
+ for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++)*gates_113[i].resume=(void*)hvt_test_resume;
+ hvt_return_113_playable=(void*)hvt_test_resume_playable_113;
+ hvt_return_113_23=(void*)hvt_test_resume_ecx;
+ hvt_return_113_27=(void*)hvt_test_resume_eax;
+ hvt_return_113_30=(void*)hvt_test_resume_113_30;
+ // Start from a controlled, living HVT and prove that list preferences
+ // do not leak into map selection, or into unrelated native call sites.
+ setint(t+0x100,1);setbyte(t+0x37d,1);setint(sh+0x138,1);
+ setbyte(ch+0x332,1);setbyte(ch+0x333,1);setbyte(sh+0x151e,1);
+ setbyte(sh+0x1520,1);setbyte(sh+0x151f,0);
+ bool old_list=show_hvts_in_list;show_hvts_in_list=false;
+ const unsigned map_sites[]={0x139d87,0x139093,0x136116,0x136a9a,0x13832b,0x135c39};
+ for(unsigned i=0;i<sizeof(map_sites)/sizeof(*map_sites);i++)assert(exercise_playable_113((void*)ch,image+map_sites[i])&0x40);
+ assert(!(exercise_playable_113((void*)ch,image+0x13e09d)&0x40));
+ assert(!(exercise_playable_113((void*)ch,image+0xf4a6e)&0x40));
+ assert(!(exercise_stub((void*)ch,hvt_stub_113_18)&0x40));
+ show_hvts_in_list=true;
+ assert(exercise_playable_113((void*)ch,image+0x13e09d)&0x40);
+ assert(exercise_stub((void*)ch,hvt_stub_113_18)&0x40);
+ void (*server_stubs[])(void)={hvt_stub_113_6,hvt_stub_113_7,hvt_stub_113_9,hvt_stub_113_10,hvt_stub_113_11,hvt_stub_113_12};
+ for(unsigned i=0;i<sizeof(server_stubs)/sizeof(*server_stubs);i++)assert(exercise_stub((void*)sh,server_stubs[i])&0x40);
+ assert(exercise_rescue_113((void*)sh)&0x40);
+ assert(exercise_stub((void*)ch,hvt_stub_113_13)&0x40);
+ setbyte(sh+0x151f,1);
+ for(unsigned i=0;i<sizeof(server_stubs)/sizeof(*server_stubs);i++)assert(!(exercise_stub((void*)sh,server_stubs[i])&0x40));
+ assert(!(exercise_rescue_113((void*)sh)&0x40));
+ assert(!(exercise_stub((void*)ch,hvt_stub_113_13)&0x40));
+ setbyte(sh+0x151f,0);setint(c+0x290,2);
+ assert(!(exercise_playable_113((void*)ch,image+map_sites[0])&0x40));
+ assert(!(exercise_stub((void*)sh,hvt_stub_113_6)&0x40));
+ setint(c+0x290,1);
+ // Civilians retain native category outside the explicitly patched arrest UI.
+ setint(t+0x100,3);setint(sh+0x138,3);setbyte(ch+0x332,0);
+ assert(exercise_stub((void*)ch,hvt_stub_113_23)==1);
+ assert(!(exercise_stub((void*)ch,hvt_stub_113_22)&0x40));
+ assert(!(exercise_stub((void*)sh,hvt_stub_113_21)&0x40));
+ assert(byte(sh+0x151f));
+ setbyte(sh+0x151f,0);setint(t+0x100,1);setint(sh+0x138,1);setbyte(ch+0x332,1);
+ unsigned char waypoint[0x150]={0},request[0x40]={0};
+ setint((uintptr_t)waypoint+0x13c,6);setint((uintptr_t)waypoint+0x140,42);
+ setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
+ assert(exercise_duplicate_113(waypoint,request)==13);
+ setint((uintptr_t)request+4,43);assert(exercise_duplicate_113(waypoint,request)==6);
+ show_hvts_in_list=old_list;
+ layout=&layout_112;
+ puts("NPC 1.13 command, roster, arrest, rescue and duplicate bridges: PASS.");
+}
 int main(void){
  check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
@@ -212,6 +265,7 @@ int main(void){
  setbyte(sh+0x151d,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151d,1);
  setbyte(sh+0x151e,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151e,1);
  update_hvt((void*)sh);assert(integer(sh+0x13c)==1);setint(ch+0x32c,integer(sh+0x13c));assert(native_owner_allows_selection((void*)ch,(void*)c));assert(made==1&&byte(sh+0x1520)&&!byte(sh+0x151f)&&integer(sh+0x138)==1);
+ check_modern_gates(c,ch,sh,t);
  update_hvt((void*)sh);assert(made==1);
  // Existing native-control/cuffed saves still need ownership assigned; retain other owner bits.
  setint(sh+0x13c,8);setbyte(sh+0x151f,1);update_hvt((void*)sh);assert(made==1&&integer(sh+0x13c)==9);
