@@ -591,6 +591,38 @@ static int orientation_pre(DK2ML_Regs *r,void *user) {
        walking_primary(h) && find_command(h,U32(a,0x10)))return DK2ML_SKIP_ORIGINAL;
     return DK2ML_CALL_ORIGINAL;
 }
+/* Build 113's menu and path-facing routines were inlined. The bridges operate
+   only at the two guarded native sites, and leave all other paths untouched. */
+#define SUPPRESSION_113_DEFS_RVA 0x1065888u
+#define SUPPRESSION_113_COUNT_RVA 0x1065890u
+bool suppression_113_should_skip_orientation(uintptr_t h) {
+    if(!h)return false;
+    DK2ML_Regs regs={.rcx=h};
+    return orientation_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL;
+}
+bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr_t *buttons,uint32_t *count) {
+    if(!enabled || !all_firearms || !h || !button_template || !buttons || !count ||
+       *count>=16 || !PTR(h,0) || PTR(PTR(h,0),8)!=client_human_type ||
+       !U32(h,0x32c) || client_entity(U32(h,0x10))!=h)return false;
+    uint32_t slot=U32(h,0xd80);
+    if(slot!=PRIMARY_SLOT && slot!=SIDEARM_SLOT)return false;
+    uintptr_t weapon=PTR(h,0x430+(uintptr_t)slot*0x58);
+    if(!weapon || U32(weapon,0x20)!=0 || PTR(weapon,0x198))return false;
+    uintptr_t defs=PTR(image,SUPPRESSION_113_DEFS_RVA);
+    uint32_t n=U32(image,SUPPRESSION_113_COUNT_RVA);
+    if(!defs)return false;
+    for(uint32_t i=0;i<n && i<4096;++i) {
+        uintptr_t def=defs+(uintptr_t)i*0x10c;
+        if(U32(def,0)!=SUPPRESSION || U32(def,0x34)!=0)continue;
+        unsigned char entry[0x18]={0};U32(entry,8)=slot;
+        uintptr_t button=(uintptr_t)create_waypoint_button((void *)button_template,(void *)def,0,entry);
+        if(!button)return false;
+        buttons[(*count)++]=button;
+        return true;
+    }
+    return false;
+}
+#include "native_113.h"
 static int changed_action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;
     r->scratch[0]=editing_action;
@@ -775,12 +807,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("ActionWP_Server::Disable",(game_113?0x2a6f50:0x285680),disable_pre,NULL) ||
        !hook("ActionWP_Server::ActionSuppressionEnd",(game_113?0x2a8bf0:0x286910),end_pre,NULL) ||
        !hook("Human_Server::OnActionWaypointCollision",(game_113?0x2d52d0:0x2aee70),collision_pre,collision_post) ||
-       !hook("Human_Server::UpdateOrientationOnWaypoints",0x299380,orientation_pre,NULL) ||
+       (!game_113 && !hook("Human_Server::UpdateOrientationOnWaypoints",0x299380,orientation_pre,NULL)) ||
        !hook("Human_Server::ProcessCmdAreaSuppression",(game_113?0x2cabd0:0x2a34c0),area_pre,area_post) ||
        !hook("AI::Human_TryShootingFirearm",(game_113?0x290730:0x272be0),shot_pre,shot_post) ||
        !hook("Firearm::Fire",(game_113?0x2e63a0:0x2bddc0),fire_rate_pre,fire_rate_post) ||
        !hook("AI::sFirearmTarget::ResetAttackSequence",(game_113?0x290400:0x272430),sequence_pre,sequence_post) ||
-       !hook("FillUtilityOptions",0xfb7a0,utility_pre,utility_post) ||
+       (!game_113 && !hook("FillUtilityOptions",0xfb7a0,utility_pre,utility_post)) ||
        !hook("CreateWaypointUIButton",(game_113?0x1092f0:0xfb4b0),button_pre,button_post) ||
        !hook("ObjectLibrary::MergeGameplaySettings",(game_113?0x25a2d0:0x23faa0),NULL,gameplay_settings_post) ||
        !hook("sActionWP::GetLookAtDir",(game_113?0x1f5430:0x1e2a00),look_direction_pre,NULL) ||
@@ -790,6 +822,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("ActionWP_Client::GetSuppressiveFireConeAngle",(game_113?0x9cff0:0xa0fc0),cone_pre,NULL) ||
        !hook("ActionWP_Client::UpdateGrenadeHighlight",(game_113?0x9c4e0:0xa0610),highlight_pre,highlight_post) ||
        !hook("ActionWP_Server::OnClientChangedAction",0x285000,changed_action_pre,changed_action_post))return 1;
+    if(game_113 && !suppression_install_native_113())return 1;
     apply_intensity();
     api->Log("Moving Suppression 0.8.0 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
     return 0;

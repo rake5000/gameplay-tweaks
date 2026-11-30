@@ -100,8 +100,43 @@ static void equip_progress_and_cancellation(void) {
     fake_disable(action);collision_post(&collision,NULL);assert(!has_equip((uintptr_t)human,2));
     setup();tick();U32(human,0x1fc)=0x40;tick();assert(disabled==1); /* Sprint is a real cancellation. */
 }
+static unsigned button_calls;
+static void *fake_button(void *button_template,void *def,int state,void *entry) {
+    assert(button_template && U32(def,0)==SUPPRESSION && state==0);
+    assert(U32(entry,8)==SIDEARM_SLOT);
+    ++button_calls;return (void *)0x1234;
+}
+static void native_113_policy(void) {
+    setup();tick();
+    assert(suppression_113_should_skip_orientation((uintptr_t)human));
+    enabled=false;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
+    enabled=true;U32(human,0x1fc)=0x40;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
+
+    uintptr_t saved_image=image;
+    static unsigned char *mem,*client;
+    static unsigned char client_h[0xe00],def[0x10c],gun[0x200];
+    static uintptr_t vtable[2];
+    if(!mem){mem=calloc(1,SUPPRESSION_113_COUNT_RVA+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    image=(uintptr_t)mem;globals=&globals_113;
+    client_human_type=0x4567;vtable[1]=client_human_type;PTR(client_h,0)=(uintptr_t)vtable;
+    PTR(image,globals->client)=(uintptr_t)client;PTR(client,0x2e8+8)=(uintptr_t)client_h;
+    U32(client_h,0x10)=1;U32(client_h,0x32c)=1;U32(client_h,0xd80)=SIDEARM_SLOT;
+    PTR(client_h,0x430+SIDEARM_SLOT*0x58)=(uintptr_t)gun;
+    PTR(image,SUPPRESSION_113_DEFS_RVA)=(uintptr_t)def;U32(image,SUPPRESSION_113_COUNT_RVA)=1;
+    U32(def,0)=SUPPRESSION;U32(def,0x34)=0;create_waypoint_button=fake_button;
+    uintptr_t buttons[16]={0};uint32_t count=0;button_calls=0;
+    assert(suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    assert(buttons[0]==0x1234 && count==1 && button_calls==1);
+    count=16;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    count=0;all_firearms=false;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    all_firearms=true;U32(client_h,0x32c)=0;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    U32(client_h,0x32c)=1;PTR(gun,0x198)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    assert(count==0 && button_calls==1);
+    image=saved_image;globals=&globals_112;
+}
 int main(void) {
-    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
 }
