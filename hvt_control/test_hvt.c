@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdlib.h>
 extern uint64_t exercise_stub(void*,void(*)(void));
+extern uint64_t exercise_hostage_drag_113(void*,void*);
+extern void hvt_test_resume_113_30(void);
 extern void hvt_test_resume(void);
 extern bool native_owner_allows_selection(void*,void*);
 extern int native_clear_route(void*);
@@ -82,6 +84,7 @@ static void *fake_create_waypoint_button(void *context,const void *row,int varia
  return (void*)(uintptr_t)action;
 }
 static void check_make_controllable_113(void){
+ layout=&layout_113;
  unsigned char human[0x1558]={0},brain_data[0x178]={0};
  uintptr_t h=(uintptr_t)human,b=(uintptr_t)brain_data;
  native_find_behavior=fake_find;native_stop_activity_113=fake_stop_activity;
@@ -91,24 +94,40 @@ static void check_make_controllable_113(void){
  setptr(b+0x30,0x1111);setptr(b+0x38,0x2222);setptr(b+0x40,0x3333);
  setptr(b+0x48,0x4444);setint(b+0x50,7);
  setint(h+0x13c,8);setbyte(h+0x151f,1);
- make_controllable_113((void*)h);
+ make_controllable((void*)h);
  assert(integer(h+0x110)==5&&byte(h+0x1520)==1&&integer(h+0x13c)==8&&byte(h+0x151f)==1);
  assert(activity_stops==1&&ptr(b+0x48)==0&&integer(b+0x50)==-1);
  // Same behavior still stops activity; priority is reset by the native stop,
  // not by the behavior-change branch.
  expected_activity_priority=7;
  setint(b+0x50,7);setptr(b+0x48,0x4444);
- make_controllable_113((void*)h);
+ make_controllable((void*)h);
  assert(activity_stops==2&&!ptr(b+0x48));
  // Non-NPC and missing brain receive only the native fog/control writes.
  setint(b+0x10,2);setptr(b+0x30,0x1111);setbyte(h+0x1520,0);setint(h+0x110,0);
- make_controllable_113((void*)h);
+ make_controllable((void*)h);
  assert(activity_stops==2&&ptr(b+0x30)==0x1111&&integer(h+0x110)==5&&byte(h+0x1520));
  setptr(h+0x14c0,0);setint(h+0x110,0);setbyte(h+0x1520,0);
- make_controllable_113((void*)h);
+ make_controllable((void*)h);
  assert(activity_stops==2&&integer(h+0x110)==5&&byte(h+0x1520));
- native_stop_activity_113=NULL;
+ native_stop_activity_113=NULL;layout=&layout_112;
  puts("NPC 1.13 control grant: PASS (native fog/control, behavior, priority, activity cleanup, non-NPC and missing brain).");
+}
+static void check_session_layout_113(uintptr_t c){
+ layout=&layout_113;
+ assert(local_game());
+ setptr(image+layout_112.replay,1);assert(local_game());
+ setptr(image+layout_113.replay,1);assert(!local_game());
+ setptr(image+layout_113.replay,0);setptr(image+layout_112.replay,0);
+ setptr(c+layout_112.net_server+0x18,1);assert(local_game());
+ setptr(c+layout_113.net_server+0x18,1);assert(!local_game());
+ setptr(c+layout_113.net_server+0x18,0);setptr(c+layout_112.net_server+0x18,0);
+ setint(c+0x290,2);assert(!local_game());setint(c+0x290,1);
+ setint(c+layout_112.client_index,3);setint(c+layout_113.client_index,1);
+ assert(integer(c+layout->client_index)==1);
+ setint(c+layout_112.client_index,0);setint(c+layout_113.client_index,0);
+ assert(local_game());layout=&layout_112;
+ puts("NPC 1.13 session layout: PASS (replay, network, player count, player index).");
 }
 static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t cv){
  unsigned char rows[3*0x10c]={0},trooper[0x30]={0},trooper_template[0x104]={0};
@@ -157,7 +176,7 @@ int main(void){
  client_type=image+0xab830;server_type=image+0x292bd0;
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),ch=(uintptr_t)calloc(1,0x10c0),sh=(uintptr_t)calloc(1,0x1558),t=(uintptr_t)calloc(1,0x400),cv=(uintptr_t)calloc(1,32),sv=(uintptr_t)calloc(1,32);
  assert(c&&s&&ch&&sh&&t&&cv&&sv);
- setptr(image+0xff0ea8,c);setptr(image+0xff2838,s);setint(c+0x7e208,8);setint(c+0x290,1);setptr(c+0x28,1);setptr(s+0x28,1);
+ setptr(image+0xff0ea8,c);setptr(image+0xff2838,s);setint(c+0x7e208,8);setint(c+0x290,1);setptr(c+0x28,1);setptr(s+0x28,1);check_session_layout_113(c);
  setptr(ch,cv);setptr(sh,sv);setptr(cv+8,image+0xab830);setptr(sv+8,image+0x292bd0);setptr(ch+0x20,t);setptr(sh+0x20,t);setint(t+0x100,1);setbyte(t+0x37d,1);healthy(ch);healthy(sh);
  uintptr_t brain=(uintptr_t)calloc(1,0x178);assert(brain);setptr(brain+8,sh);setint(brain+0x10,1);setptr(brain+0x78,sh);setptr(sh+0x14c0,brain);
  setptr(brain+0x30,0x3333);setptr(brain+0x38,0x1111);setptr(brain+0x40,0x2222);
@@ -467,6 +486,12 @@ int main(void){
  show_civilians_in_list=false;show_hvts_in_list=false;fake_sight=false;
  assert(hvt_gate((void*)ch,4)==0&&hvt_gate((void*)ch,0)==2);
  assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
+ hvt_return_113_30=(void*)hvt_test_resume_113_30;
+ layout=&layout_113;
+ // The modern session fields are initialized in the same fixture.
+ uint64_t modern_flags=exercise_hostage_drag_113((void*)ch,(void*)t);
+ assert(modern_flags&&(modern_flags&0x40)==(exercise_stub((void*)ch,gates[30].stub)&0x40));
+ layout=&layout_112;
  unsigned hostage_made=made,hostage_stopped=stopped;
  update_hvt((void*)sh);assert(made==hostage_made&&integer(sh+0x13c)==0&&!direct_eligible(sh));
  setbyte(sh+0x1520,1);setbyte(ch+0x333,1);update_hvt((void*)sh);

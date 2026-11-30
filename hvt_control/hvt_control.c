@@ -18,6 +18,14 @@ typedef void (*make_fn)(void*);
 
 typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub)(void);void**resume;unsigned char replacement[16];bool applied;} Patch;
 #include "gates.h"
+#include "gates_113.h"
+// Verified image-relative globals and GameClient fields from the two native builds.
+typedef struct {
+ unsigned version,replay,dark_range,waypoint_rows,waypoint_count,client_index,net_server,create_button;
+} HvtLayout;
+static const HvtLayout layout_112={112,0x137cdb8,0x7caa68,0x1003ad0,0x1003ad8,0x10581c,0xfe2e0,0xfb4b0};
+static const HvtLayout layout_113={113,0x13cf630,0x807a84,0x1065888,0x1065890,0x10583c,0xfe300,0x1092f0};
+static const HvtLayout *layout=&layout_112;
 static uintptr_t image;
 static uintptr_t client_slot,server_slot,input_slot;
 static uintptr_t client_type,server_type;
@@ -88,7 +96,7 @@ static float health(uintptr_t p){float v=0;rd(p+0x28,&v,4);return v;}
 static void log_message(const char*s){if(api)api->Log("%s",s);}
 static bool local_game(void){
  uintptr_t c=ptr(client_slot),s=ptr(server_slot);
- return c&&s&&!ptr(image+0x137cdb8)&&integer(c+0x7e208)==8&&integer(c+0x290)==1&&ptr(c+0x28)&&ptr(s+0x28)&&!ptr(c+0xfe2e0+0x18);
+ return c&&s&&!ptr(image+layout->replay)&&integer(c+0x7e208)==8&&integer(c+0x290)==1&&ptr(c+0x28)&&ptr(s+0x28)&&!ptr(c+layout->net_server+0x18);
 }
 static bool hvt_template(uintptr_t h){uintptr_t t=ptr(h+0x20);return t&&integer(t+0x100)==1&&byte(t+0x37d);}
 static bool civilian_template(uintptr_t h){return startup_civilians&&integer(ptr(h+0x20)+0x100)==3;}
@@ -114,8 +122,8 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
  bool following_trooper=leader&&ptr(ptr(leader)+8)==client_type&&
                         ptr(leader+0x20)&&integer(ptr(leader+0x20)+0x100)==0&&health(leader)>0;
- uintptr_t table=ptr(image+0x1003ad0),run_row=0,stance_row=0,stop_row=0;
- int rows=integer(image+0x1003ad8);
+ uintptr_t table=ptr(image+layout->waypoint_rows),run_row=0,stance_row=0,stop_row=0;
+ int rows=integer(image+layout->waypoint_count);
  if(!table||rows<=0||rows>4096)return false;
  for(int i=0;i<rows;i++){
   uintptr_t row=table+0x10c*(uintptr_t)i;
@@ -212,6 +220,12 @@ static void make_controllable_113(void *human){
  }
  native_stop_activity_113((void*)brain,true);
 }
+// The modern branch is exercised by regression fixtures but is not yet
+// reachable in-game: initialization and native installation remain gated.
+static void make_controllable(void *human){
+ if(layout->version==113)make_controllable_113(human);
+ else native_make(human);
+}
 static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
  SightEye eye={0};SightVec3 target={0},observer={0};
  native_eye_fill(&eye,(const void*)op);
@@ -220,7 +234,7 @@ static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
  SightVec2 direction=distance>0?(SightVec2){dx/distance,dz/distance}:eye.dir;
  // Match native OnVisEntityInView's darkness/NVG restriction.
  if(!integer(h+0x1510)&&!byte(op+0x146e)){
-  float dark_range=0;if(!rd(image+0x7caa68,&dark_range,sizeof dark_range))return false;
+  float dark_range=0;if(!rd(image+layout->dark_range,&dark_range,sizeof dark_range))return false;
   float x=target.x-observer.x,z=target.z-observer.z;
   if(x*x+z*z>dark_range*dark_range)return false;
  }
@@ -236,7 +250,7 @@ static bool operator_in_control_range(uintptr_t op,uintptr_t h){
  return isfinite(dx)&&isfinite(dz)&&dx*dx+dz*dz<=control_distance*control_distance;
 }
 static bool seen_by_operator(uintptr_t h,bool require_range){
- uintptr_t c=ptr(client_slot);int index=integer(c+0x10581c);if(index<0||index>=4||!human_list)return false;
+ uintptr_t c=ptr(client_slot);int index=integer(c+layout->client_index);if(index<0||index>=4||!human_list)return false;
  uintptr_t sentinel=ptr(human_list),node=ptr(human_list+8);
  for(unsigned n=0;node&&node!=sentinel&&n<12000;n++){
   uintptr_t op=ptr(node+0x18),next=ptr(node+8);if(next==node)break;
@@ -285,7 +299,7 @@ static bool direct_eligible(uintptr_t h){return installed&&server_subject(h)&&in
 static void prepare_direct_order(void*human){
  uintptr_t h=(uintptr_t)human;
  if(!direct_eligible(h))return;
- if(!has_direct_order(h))native_make(human);
+ if(!has_direct_order(h))make_controllable(human);
  set_direct_order(h,true);
 }
 // Retire the Follow prefix after the decoder applies the first manual edit.
@@ -354,7 +368,7 @@ static void revoke_uncuffed(ControlRecord *r){
  if(byte(h+0x151f)||integer(brain+0x10)!=1||!r->baseline||!native_stop)return;
  set_direct_order(h,false);
  native_stop((void*)(brain+0x78),false); // Native removal broadcasts the cleared path to the client.
- native_make((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
+ make_controllable((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
  *(unsigned char*)(h+0x1520)=0;
  memcpy((void*)(h+0x13c),&r->owner,4);memcpy((void*)(h+0x110),&r->fog,4);
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
@@ -366,7 +380,7 @@ static void update_hvt(void*human){
  uintptr_t h=(uintptr_t)human;
  release_rescued_hvt(h);
  if(!installed||!server_subject(h)||integer(h+0x138)!=subject_type(h)||!(health(h)>0)||!local_game())return;
- uintptr_t c=ptr(client_slot);int local_index=integer(c+0x10581c);if(local_index<0||local_index>=4)return;
+ uintptr_t c=ptr(client_slot);int local_index=integer(c+layout->client_index);if(local_index<0||local_index>=4)return;
  // Native release already grants controllability. Keep that bit as the
  // authority for freedom and add ownership without running the LOS policy.
  if(hostage_template(h)){
@@ -393,7 +407,7 @@ static void update_hvt(void*human){
  unsigned owner=(unsigned)integer(h+0x13c),new_owner=owner|(1u<<(unsigned)local_index);
  if(!controlled){
   if(!r->revoked){r->owner=owner;r->fog=integer(h+0x110);save_behavior(r,ptr(r->brain+0x30),ptr(r->brain+0x38),ptr(r->brain+0x40));}
-  native_make(human);++unlocks;if(r->revoked)los_reacquisitions++;
+  make_controllable(human);++unlocks;if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
  r->revoked=false;trace_id=(unsigned)integer(h+0x10);
@@ -416,6 +430,12 @@ static void restore(void){
  installed=false;
 }
 static bool install(void){
+ if(layout->version!=112){
+  // Validate the known modern site without installing any partial patches.
+  image=(uintptr_t)GetModuleHandleW(NULL);
+  if(!matches(image+RVA_113_HOSTAGE_DRAG,sig_113_hostage_drag,sizeof(sig_113_hostage_drag)))return false;
+  return false;
+ }
  image=(uintptr_t)GetModuleHandleW(NULL);
  IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
  if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
@@ -430,7 +450,7 @@ static bool install(void){
  }
  DWORD old;if(!VirtualProtect(relay,4096,PAGE_EXECUTE_READ,&old))return false;FlushInstructionCache(GetCurrentProcess(),relay,4096);
  native_make=(make_fn)(image+RVA_MAKE);
- native_create_button=(create_button_fn)(image+0xfb4b0);
+ native_create_button=(create_button_fn)(image+layout->create_button);
  hvt_wheel_done=(void*)(image+0xfe0e9);
  for(unsigned i=0;i<count;i++){Patch*p=gates+i;if(!write_code(image+p->rva,p->replacement,p->size)){restore();return false;}p->applied=true;}
 
@@ -586,7 +606,8 @@ static const R5K_ResettableSettingsModule settings_module={
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;api=loader;
  if(!api||api->apiVersion<3)return 1;
- if(api->GetGameVersion&&api->GetGameVersion()==113){
+ layout=api->GetGameVersion&&api->GetGameVersion()==113?&layout_113:&layout_112;
+ if(layout->version==113){
   api->Log("NPC Control: the 1.13 command and selection patches still need a validated layout.");
   return 7;
  }

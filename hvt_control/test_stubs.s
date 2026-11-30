@@ -48,3 +48,39 @@ hvt_test_resume:
 hvt_test_resume_r8d:
  mov %r8d,%eax
  ret
+
+# Execute the actual modern stub with RAX=human and RCX=template.
+# R14 is deliberately zero so the old bridge cannot accidentally pass.
+# Return the exact comparison flags, or zero on GPR/XMM corruption.
+.globl exercise_hostage_drag_113
+exercise_hostage_drag_113:
+ push %r14
+ sub $32,%rsp
+ xor %r14d,%r14d
+ mov %rcx,%rax
+ mov %rdx,%rcx
+ mov $0x12345678,%r10d
+ mov $0x23456789,%r11d
+ movd %r10d,%xmm5
+ call hvt_stub_113_30
+ add $32,%rsp
+ pop %r14
+ ret
+.globl hvt_test_resume_113_30
+hvt_test_resume_113_30:
+ pushfq
+ pop %rdx
+ cmp $0x12345678,%r10d
+ jne 1f
+ cmp $0x23456789,%r11d
+ jne 1f
+ movd %xmm5,%r11d
+ cmp $0x12345678,%r11d
+ jne 1f
+ cmp 0x20(%rax),%rcx
+ jne 1f
+ mov %rdx,%rax
+ ret
+1:
+ xor %eax,%eax
+ ret
