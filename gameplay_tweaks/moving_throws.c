@@ -30,9 +30,6 @@ static bool (*slider)(const char *,int,void *,const void *,const void *,const ch
 static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
 static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
-static unsigned rejected_logs;
-static unsigned animation_fallback_logs;
-static bool reported_animation_blend;
 static bool enabled=true;
 static wchar_t config[MAX_PATH];
 static Throw throws[64];
@@ -123,13 +120,7 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     const char *why=throw_exclusion(h,a);
     if(!why && (U(h,0x1fc)&STAND) && !(collision_start && entering_from_movement==a)) why="existing stop";
     if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
-    if(why) {
-        if(rejected_logs<6 && api) {
-            ++rejected_logs;
-            api->Log("Moving Throws: stationary fallback (%s), waypoint=%u",why,U(a,0x10));
-        }
-        return DK2ML_CALL_ORIGINAL;
-    }
+    if(why)return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=h;
     r->scratch[1]=a;
     r->scratch[2]=U(h,0x1218);
@@ -217,10 +208,6 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
     uint32_t count=U(manager,0x6c50);
     uintptr_t clips=P(manager,0x6c48);
     if(!clips || count!=2 || (strcmp(gait,"walk_low")!=0 && strcmp(gait,"walk")!=0)) {
-        if(api && animation_fallback_logs<3){
-            ++animation_fallback_logs;
-            api->Log("Moving Throws: native gait %.64s, layers=%u",gait,count);
-        }
         return DK2ML_CALL_ORIGINAL;
     }
     uintptr_t walk=P(clips,0), throw_clip=P(clips,8);
@@ -241,10 +228,6 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
     r->scratch[2]=throw_clip;
     P(clips,0)=throw_clip;
     P(clips,8)=walk;
-    if(!reported_animation_blend && api) {
-        reported_animation_blend=true;
-        api->Log("Moving Throws: blending %s legs with %s",walk_name,throw_name);
-    }
     return DK2ML_CALL_ORIGINAL;
 }
 

@@ -52,7 +52,7 @@ static void setup(void) {
     PTR(weapon,0x20)=PTR(sidearm,0x20)=(uintptr_t)template;U32(weapon,0x2c)=3;U32(sidearm,0x2c)=3;
     enabled=all_firearms=true;process_area=(void *)0x12345678;process_equip=(void *)0x23456789;
     create_command=fake_create;create_priority_command=fake_priority;remove_command=fake_remove;disable_action=fake_disable;move_origin=fake_move;
-    created=removed=disabled=0;memset(startup_trace,0,sizeof startup_trace);
+    created=removed=disabled=0;
 }
 static void tick(void) {
     DK2ML_Regs r={0};r.rcx=(uintptr_t)action;
@@ -263,6 +263,8 @@ static void stepped_settings(void) {
     for(int i=0;i<=25;++i){
         suppression_fire_rate=(float)i;normalize_settings();assert(fire_rate_option==i);
     }
+    /* Reset invokes the regular settings callback, which reads game globals. */
+    setup();
     reset_module_settings();assert(suppression_fire_rate==5.0f && fire_rate_option==5);
 }
 int main(void) {

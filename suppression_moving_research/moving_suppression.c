@@ -487,90 +487,59 @@ static bool fixed_target(uintptr_t a) {
 }
 /* Use the original native command callback and firearm state machine, but do
    not queue CmdSuppressArea's movement, posture, view-lock or weapon swaps. */
-/* Report a wait once per reason/action, not once per simulation tick. */
-static struct {uint32_t action,reason;} startup_trace[12000];
-static void report_startup(uintptr_t h,uintptr_t a,uint32_t reason,const char *message) {
-    uint32_t id=U32(h,0x10);if(id>=12000)return;
-    if(startup_trace[id].action==U32(a,0x10) && startup_trace[id].reason==reason)return;
-    startup_trace[id].action=U32(a,0x10);startup_trace[id].reason=reason;
-    uintptr_t item=PTR(h,0x1398);uint32_t n=U32(h,0x1218)-U32(h,0x121c);
-    if(api)api->Log("Moving Suppression %s owner=%u action=%u selected=%u weaponState=%u queue=%u headType=%u",message,id,U32(a,0x10),U32(a,0x168),item?U32(item,0x2c):UINT32_MAX,n,n && n<=32?U32(h,0x318+(U32(h,0x121c)&31)*0x78):UINT32_MAX);
-}
-static void stop_managed(uintptr_t h,uintptr_t a,uint32_t reason,const char *message) {
-    report_startup(h,a,reason,message);disable_action((void *)a);
-}
-/* Log the first rejection for each distinct waypoint/reason, only on 113.
-   Keep the original eligibility and native fallback semantics. */
-static struct {uintptr_t address;uint32_t reason;} reject_trace[12000];
-static void trace_rejection_113(uintptr_t a,uintptr_t h,uint32_t reason,const char *where) {
-    if(!game_113 || !api || !a || U32(a,0x13c)!=SUPPRESSION)return;
-    uint32_t id=U32(a,0x10);
-    if(!id || id>=12000)return;
-    if(reject_trace[id].address==a && reject_trace[id].reason==reason)return;
-    reject_trace[id].address=a;reject_trace[id].reason=reason;
-    api->Log("Moving Suppression 1.13 fallback (%s) action=%u owner=%u flags=%x stage=%x slot=%u moveFlags=%x",where,id,U32(a,0x16c),U32(a,0x170),U32(a,0x188),U32(a,0x168),h?U32(h,0x1fc):0);
-}
 static int action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;uint32_t stage=U32(a,0x188);
     if(U32(a,0x13c)!=SUPPRESSION)return DK2ML_CALL_ORIGINAL;
-    if((U32(a,0x170)&3)!=2){trace_rejection_113(a,0,1,"inactive waypoint");return DK2ML_CALL_ORIGINAL;}
+    if((U32(a,0x170)&3)!=2)return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
-    if(!h){trace_rejection_113(a,0,2,"owner not recognized");return DK2ML_CALL_ORIGINAL;}
+    if(!h)return DK2ML_CALL_ORIGINAL;
     /* Old saved v0.1 plans must start/retarget rather than retain toggle semantics. */
     if(stage==LEGACY_STOP) {U32(a,0x188)=0;stage=0;}
-    if(stage!=0 && stage!=ACTIVE){trace_rejection_113(a,h,3,"native action already started");return DK2ML_CALL_ORIGINAL;}
+    if(stage!=0 && stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
     if(!enabled || !walking_actor(h) || U32(a,0x174) || first_action(h)!=a || !fixed_target(a)) {
-        if(stage!=ACTIVE){
-            trace_rejection_113(a,h,4,!enabled?"disabled":!walking_actor(h)?"posture/health/mount":U32(a,0x174)?"go code":first_action(h)!=a?"not first action":"invalid target");
-            return DK2ML_CALL_ORIGINAL;
-        }
-        const char *reason=!enabled?"cancel: disabled":!walking_actor(h)?"cancel: posture/health/mount":U32(a,0x174)?"cancel: go code":first_action(h)!=a?"cancel: action replaced":"cancel: invalid target";
-        stop_managed(h,a,10,reason);return DK2ML_SKIP_ORIGINAL;
+        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t selected=U32(a,0x168);
     if(selected!=PRIMARY_SLOT && selected!=SIDEARM_SLOT)selected=firing_slot(h);
     uintptr_t item=PTR(h,0x12c0+(uintptr_t)selected*8);
     if((selected==SIDEARM_SLOT && !all_firearms) || !firearm(item)) {
-        if(stage!=ACTIVE){trace_rejection_113(a,h,5,"selected firearm unavailable");return DK2ML_CALL_ORIGINAL;}
-        stop_managed(h,a,11,"cancel: selected firearm unavailable");return DK2ML_SKIP_ORIGINAL;
+        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t id=U32(a,0x10);
     if(stage==0) {
         U32(a,0x168)=selected;
         U32(a,0x188)=ACTIVE;
         *(uint8_t *)(a+0x139)=1;
-        report_startup(h,a,1,"accepted");
     }
     move_origin((void *)a);
     uintptr_t command=find_command(h,id);
     if(command && (PTR(h,0x1398)!=item || U32(item,0x2c)<3)) {
-        stop_managed(h,a,12,"cancel: weapon switched during fire");return DK2ML_SKIP_ORIGINAL;
+        disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t n=U32(h,0x1218)-U32(h,0x121c);
-    if(n>=32){report_startup(h,a,2,"wait: command queue full");return DK2ML_SKIP_ORIGINAL;}
+    if(n>=32)return DK2ML_SKIP_ORIGINAL;
     if(PTR(h,0x1398)!=item || U32(item,0x2c)<3) {
         if(!has_equip(h,id)) {
             uintptr_t c=(uintptr_t)create_priority_command((void *)h,0,process_equip);
             if(c){U32(c,8)=EQUIP_TAG;U32(c,0x58)=selected;U32(c,0x64)=id;}
         }
-        report_startup(h,a,3,"wait: equipping selected firearm");return DK2ML_SKIP_ORIGINAL;
+        return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t state=U32(item,0x2c);
-    if(state>11){report_startup(h,a,8,"wait: unknown weapon state");return DK2ML_SKIP_ORIGINAL;}
+    if(state>11)return DK2ML_SKIP_ORIGINAL;
     if(state==8 || state==10 || state==11) {
-        report_startup(h,a,4,"wait: reload transition");return DK2ML_SKIP_ORIGINAL;
+        return DK2ML_SKIP_ORIGINAL;
     }
     if(!command) {
         uintptr_t c=n?(uintptr_t)create_priority_command((void *)h,4,process_area):
             (uintptr_t)create_command((void *)h,4,process_area,NULL);
-        if(!c){report_startup(h,a,5,"wait: native queue allocation");return DK2ML_SKIP_ORIGINAL;}
+        if(!c)return DK2ML_SKIP_ORIGINAL;
         U32(c,8)=COMMAND_TAG;U32(c,0x58)=selected;U32(c,0x64)=id;
         *(uint8_t *)(c+0x60)=0; /* Remain interruptible like the old area command. */
         memcpy((void *)(c+0x10),(void *)(a+0x150),12);
-        command=c;
     }
-    uintptr_t front=h+0x318+(U32(h,0x121c)&31)*0x78;
-    report_startup(h,a,command==front?6:7,command==front?"ready":"wait: protected native command");
     return DK2ML_SKIP_ORIGINAL;
 }
 /* Native deletion can be entered while collision logic briefly treats the
@@ -586,7 +555,6 @@ static int end_pre(DK2ML_Regs *r,void *user) {
     uintptr_t h=owner(a);
     if(h && stage==ACTIVE) {
         cancel_command(h,U32(a,0x10));
-        if(api)api->Log("Moving Suppression end owner=%u action=%u",U32(h,0x10),U32(a,0x10));
     }
     /* This plugin never acquires native view/aim locks. Do not clear another
        action's locks through the ordinary stationary suppression end handler. */
@@ -727,7 +695,7 @@ bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr
    inlined dispatch on acceptance, preserving native collision continuation. */
 bool suppression_113_collision_dispatch(uintptr_t a,uintptr_t h) {
     if(!a || !h || U32(a,0x13c)!=SUPPRESSION)return false;
-    if(owner(a)!=h){trace_rejection_113(a,0,6,"collision owner mismatch");return false;}
+    if(owner(a)!=h)return false;
     DK2ML_Regs regs={.rcx=a};
     return action_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL;
 }
@@ -737,7 +705,7 @@ static int changed_action_pre(DK2ML_Regs *r,void *user) {
     r->scratch[0]=editing_action;
     if(managed(a)) {
         editing_action=a;
-        uintptr_t h=owner(a);if(h){report_startup(h,a,13,"restart: action edited");cancel_command(h,U32(a,0x10));}
+        uintptr_t h=owner(a);if(h)cancel_command(h,U32(a,0x10));
         U32(a,0x188)=0;
     } else if(U32(a,0x188)==LEGACY_STOP) {editing_action=a;U32(a,0x188)=0;}
     return DK2ML_CALL_ORIGINAL;
@@ -903,13 +871,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     normalize_settings();
     previous_all_firearms=all_firearms;
-    DK2ML_Option o={0};o.structSize=sizeof(o);o.type=DK2ML_OPTION_HEADER;o.label="Moving Suppression (experimental)";
+    DK2ML_Option o={0};o.structSize=sizeof(o);o.type=DK2ML_OPTION_HEADER;o.label="Moving Suppression";
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_BOOL;o.label="Allow suppressive fire with all firearms";o.value=&all_firearms;o.onChange=changed;
     o.tooltip="Offer suppression for the equipped primary or sidearm. Unsupported guns use repeated single shots; custom suppression attacks are preserved. Requires moving suppression enabled. Turning off stops active moving suppression.";
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_BOOL;o.label="Enable moving suppression";o.value=&enabled;o.onChange=changed;
-    o.tooltip="Walking with primary firearm: suppress until the next action waypoint; another suppression retargets. Turning off cancels active moving suppression. Start without sprint, crouch, or go codes.";
+    o.tooltip="Walking with the selected firearm: suppress until the next action waypoint; another suppression retargets. Turning off cancels active moving suppression. Start without sprint, crouch, or go codes.";
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_CHOICE;o.label="Minimum target distance (m)";o.tooltip="Minimum distance while placing a suppression target. New placements only; existing plan points stay fixed.";
     o.value=&minimum_distance_option;o.choices=distance_choices;o.choiceCount=sizeof distance_choices/sizeof *distance_choices;o.onChange=targeting_changed;

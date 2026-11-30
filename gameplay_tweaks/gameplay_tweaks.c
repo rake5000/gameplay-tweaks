@@ -5,7 +5,7 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.2.47-dev","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.3.0","Rake5000","",113);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -88,7 +88,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         return 1;
     }
     if(preview_113){
-        loader->Log("Gameplay Tweaks ready (1.13 preview): Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Throws, Moving Suppression, Pause On Contact, Pie Targeting.");
+        loader->Log("Gameplay Tweaks ready (1.13): Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Throws, Moving Suppression, Pause On Contact, Pie Targeting.");
         loader->Log("Gameplay Tweaks features pending 1.13 port: NPC Control.");
     }else{
         loader->Log("Gameplay Tweaks ready: ControlHVTs, Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Suppression, Pause On Contact, Pie Targeting, Moving Throws.");
