@@ -12,6 +12,8 @@
 
 DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
 static ResumeGuard resume_guard;
+static const float resume_lockout_min=0.0f,resume_lockout_max=5.0f,resume_lockout_default=1.0f;
+static float resume_lockout_seconds=1.0f;
 static int64_t pause_command,resume_command;
 static const DK2ML_API *api;
 static bool enabled=true, baseline=true, was_p;
@@ -22,7 +24,8 @@ static float coord_teammate_m=0.30f;
 static int coord_code=2;
 static const char *coord_names[]={"Alpha","Bravo","Charlie","Delta"};
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
-static bool (*imgui_combo)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
+static bool (*imgui_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
+static bool (*imgui_combo_array)(const char *,int *,const char *const *,int,int);
 static int64_t coord_float_type;
 static unsigned char chime[CONTACT_SOUND_BYTES];
 static unsigned char denied_sound[DENIED_SOUND_BYTES];
@@ -72,6 +75,7 @@ static void save(void) {
         if(!WritePrivateProfileStringW(L"AutoPause",keys[i],values[i]?L"1":L"0",settings))ok=false;
     if(settings[0]) {
         wchar_t value[40];
+        swprintf(value,40,L"%.3f",resume_lockout_seconds);ok=WritePrivateProfileStringW(L"AutoPause",L"ResumeLockoutSeconds",value,settings)&&ok;
         swprintf(value,40,L"%.3f",coord_radius);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationRadius",value,settings)&&ok;
         swprintf(value,40,L"%.3f",coord_extra);ok=WritePrivateProfileStringW(L"AutoPause",L"CoordinationExtra",value,settings)&&ok;
         // Keep the existing centimeters key compatible with older builds.
@@ -99,6 +103,7 @@ static float coordination_read(const wchar_t *key,float fallback,float low,float
 }
 static void draw_module_settings(void) {
     if(imgui_checkbox("Auto-pause on enemy contact (Ctrl+P)",&enabled))changed(NULL,NULL);
+    if(imgui_slider("Unpause delay",(int)coord_float_type,&resume_lockout_seconds,&resume_lockout_min,&resume_lockout_max,"%.1f s",0))save();
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
     if(imgui_checkbox("Pan camera to spotted enemy",&pan_enabled))save();
@@ -106,7 +111,11 @@ static void draw_module_settings(void) {
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
     if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.2f m",0))save();
-    if(imgui_combo("Coordination go code",&coord_code,coordination_item,NULL,4,-1))save();
+    const char *coordination_label="Coordination go code";
+    bool code_changed=imgui_combo_array
+        ? imgui_combo_array(coordination_label,&coord_code,coord_names,4,-1)
+        : imgui_combo_legacy(coordination_label,&coord_code,coordination_item,NULL,4,-1);
+    if(code_changed)save();
     if(imgui_slider("Spotter travel beyond Wait for clear",(int)coord_float_type,&coord_extra,&extra_min,&extra_max,"%.2f m",0))save();
     float teammate_min=0,teammate_max=3;
     if(imgui_slider("Nearby teammate travel distance",(int)coord_float_type,&coord_teammate_m,&teammate_min,&teammate_max,"%.2f m",0))save();
@@ -114,6 +123,7 @@ static void draw_module_settings(void) {
 }
 static void reset_module_settings(void){
  enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=true;
+ resume_lockout_seconds=resume_lockout_default;
  coord_radius=7.5f;coord_extra=coord_teammate_m=0.30f;coord_code=2;
  changed(NULL,NULL);
 }
@@ -143,9 +153,13 @@ static void pan_to_contact(void *client,ContactPoint enemy) {
     if(!rts)rts=GetModuleHandleW(L"DK2RTSCamera.addon64");
     if(rts) {
         bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(rts,"DK2RTSCamera_PanToContact");
-        if(pan && pan(enemy.x,enemy.z))return;
-        // Older RTS builds override native camera moves. Do not fight them.
-        api->Log("Camera pan unavailable: RTS Camera 2.12 integration is required");return;
+        if(!pan) {
+            // Older RTS builds provide no way to tell whether they own the camera.
+            api->Log("Camera pan unavailable: RTS Camera 2.12 integration is required");
+            return;
+        }
+        if(pan(enemy.x,enemy.z))return;
+        // RTS is inactive or failed to initialize. Use the native camera.
     }
     static ContactPoint target;
     ContactPoint ground;
@@ -183,7 +197,7 @@ static void command_post(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *server=(void *)(uintptr_t)regs->scratch[0];
     if(server && (int32_t)regs->scratch[1]==pause_command && resume_guard.pending)
-        resume_guard_confirm(&resume_guard,(uintptr_t)server,GetTickCount64(),is_paused(server));
+        resume_guard_confirm(&resume_guard,(uintptr_t)server,GetTickCount64(),is_paused(server),(uint64_t)(resume_lockout_seconds*1000.0f+0.5f));
 }
 static void frame(const DK2ML_Event *event,void *user) {
     (void)user;
@@ -293,8 +307,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
-    imgui_combo=(void *)api->ResolveSymbol("ImGui::Combo");
-    if(!imgui_slider || !imgui_combo || api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
+    bool modern=api->GetGameVersion()==113;
+    imgui_combo_array=modern?(void *)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z"):NULL;
+    imgui_combo_legacy=modern?NULL:(void *)api->ResolveSymbol("ImGui::Combo");
+    if(!imgui_slider || (!imgui_combo_array&&!imgui_combo_legacy) ||
+       api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
     imgui_context=api->ResolveSymbol("GImGui");
     imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
     off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
@@ -342,6 +359,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if (dir && dir[0] && wcslen(dir)+wcslen(L"settings.ini")<MAX_PATH) {
         wcscpy(settings,dir);wcscat(settings,L"settings.ini");
         enabled=GetPrivateProfileIntW(L"AutoPause",L"Enabled",1,settings)!=0;
+        resume_lockout_seconds=coordination_read(L"ResumeLockoutSeconds",resume_lockout_default,resume_lockout_min,resume_lockout_max);
         sound_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactSound",1,settings)!=0;
         text_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactText",1,settings)!=0;
         coord_enabled=GetPrivateProfileIntW(L"AutoPause",L"Coordination",1,settings)!=0;
@@ -384,11 +402,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding. Set 0 to hold at the current position.";option.value=&coord_teammate_m;option.min=0;option.max=3;option.format="%.2f m";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.label="Unpause delay";option.tooltip="How long you must wait before you can unpause after enemy contact. Set 0 to unpause as soon as the pause takes effect.";
+    option.value=&resume_lockout_seconds;option.min=resume_lockout_min;option.max=resume_lockout_max;option.format="%.1f s";
+    if(api->AddOption(&option)!=DK2ML_OK)return 6;
     contact_chime(chime);
     contact_denial_sound(denied_sound);
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
         api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
-    api->Log("Pause On Contact ready v0.4.4 by Rake5000; 1s contact resume guard; auto-pause %s; Ctrl+P toggles; sound=%d text=%d pan=%d",
-             enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
+    api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; Ctrl+P toggles; sound=%d text=%d pan=%d",
+             resume_lockout_seconds,enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
     return 0;
 }

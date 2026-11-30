@@ -58,29 +58,20 @@ static bool wall_breaks_buddy_los(unsigned char *shooter,const unsigned char *bu
     q.distance=length;q.flags=0x0a;q.ignore_entity=-1;q.filter=wall_filter;
     return native_raycast(collision,&q,&result)&&result.blocking&&!result.overlap;
 }
-// Author: Rake5000. Delay uses simulation time, shared by idle/engagement checks.
+// Author: Rake5000.
 static bool module_enabled=true;
 static void reset_runtime_holds(void);
-static uint32_t safe_zone_delay_ms=500;
 static float safe_zone_radius=1.0f,*native_close_radius;
 /* Live tunables: only extra lane margin and idle obstruction behavior. */
 static float additional_lane_clearance=0.40f;
 static float idle_obstruction_scan_range=10.0f;
-static uint32_t idle_release_delay_ms=150;
 static float valid_lane_clearance(float v) {if(!isfinite(v))return 0.40f;if(v<0.0f)return 0.0f;if(v>1.0f)return 1.0f;return v;}
 static float valid_scan_range(float v) {if(!isfinite(v))return 10.0f;if(v<1.0f)return 1.0f;if(v>30.0f)return 30.0f;return v;}
 
 static wchar_t settings_file[1024];
 static float valid_safe_radius(float value) {if(!isfinite(value))return 1.0f;if(value<0.25f)return 0.25f;if(value>3.0f)return 3.0f;return value;}
-typedef struct {void *shooter,*buddy;int shooter_id,buddy_id;uint32_t entered,last;bool inside;} ClosePair;
-static ClosePair close_pairs[1024];
-static void load_safe_zone_delay(const wchar_t *path) {
-    wchar_t text[32],*end=NULL;
-    GetPrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneDelayMs",L"500",text,32,path);
-    long value=wcstol(text,&end,10);
-    if(end==text||*end)value=500;
-    if(value<0)value=0;if(value>10000)value=10000;
-    safe_zone_delay_ms=(uint32_t)value;
+static void load_settings(const wchar_t *path) {
+    wchar_t text[32];
     module_enabled=GetPrivateProfileIntW(L"FriendlyFiringLanes",L"Enabled",1,path)!=0;
     if(wcslen(path)<1024)wcscpy(settings_file,path);
     GetPrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneRadiusMeters",L"1.0",text,32,path);
@@ -92,28 +83,6 @@ static void load_safe_zone_delay(const wchar_t *path) {
     GetPrivateProfileStringW(L"FriendlyFiringLanes",L"IdleObstructionScanRangeMeters",L"10.000",text,32,path);
     wchar_t *end_scan;float scan=(float)wcstod(text,&end_scan);
     idle_obstruction_scan_range=valid_scan_range(end_scan==text||*end_scan?10.0f:scan);
-    GetPrivateProfileStringW(L"FriendlyFiringLanes",L"IdleReleaseDelayMs",L"150",text,32,path);
-    wchar_t *end_release=NULL;long release=wcstol(text,&end_release,10);
-    if(end_release==text||*end_release)release=150;
-    if(release<0)release=0;if(release>1000)release=1000;
-    idle_release_delay_ms=(uint32_t)release;
-}
-static bool close_zone_ready(void *shooter,int shooter_id,void *buddy,int buddy_id,uint32_t now,bool inside) {
-    if(safe_zone_delay_ms==0)return inside;
-    size_t start=(((uintptr_t)shooter>>4)^((uintptr_t)buddy>>4)^(unsigned)buddy_id)%1024;
-    ClosePair *pair=NULL;
-    for(unsigned i=0;i<1024;i++) {
-        ClosePair *p=&close_pairs[(start+i)%1024];
-        if(!p->shooter||(p->shooter==shooter&&p->buddy==buddy&&p->shooter_id==shooter_id&&p->buddy_id==buddy_id)){pair=p;break;}
-    }
-    if(!pair)pair=&close_pairs[start];
-    if(pair->shooter!=shooter||pair->buddy!=buddy||pair->shooter_id!=shooter_id||pair->buddy_id!=buddy_id)
-        *pair=(ClosePair){.shooter=shooter,.buddy=buddy,.shooter_id=shooter_id,.buddy_id=buddy_id};
-    if(!inside){pair->inside=false;pair->last=now;return false;}
-    // Only a real exit or a simulation-clock reset restarts entry timing.
-    if(!pair->inside||now<pair->last){pair->entered=now;pair->inside=true;}
-    pair->last=now;
-    return (uint32_t)(now-pair->entered)>=safe_zone_delay_ms;
 }
 __declspec(dllexport) bool Rake5000FFP_GetEnabled(void) {return module_enabled;}
 __declspec(dllexport) bool Rake5000FFP_SetEnabled(bool value) {
@@ -158,20 +127,11 @@ __declspec(dllexport) bool Rake5000FFP_SetSafeZoneRadius(float value) {
     if(!WritePrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneRadiusMeters",text,settings_file))return false;
     if(value!=safe_zone_radius) {
         safe_zone_radius=value;if(native_close_radius)*native_close_radius=module_enabled?value:0.7f;
-        memset(close_pairs,0,sizeof(close_pairs));
     }
     return true;
 }
-__declspec(dllexport) float Rake5000FFP_GetSafeZoneDelay(void) {return (float)safe_zone_delay_ms/1000.0f;}
-__declspec(dllexport) bool Rake5000FFP_SetSafeZoneDelay(float seconds) {
-    if(!isfinite(seconds)||!settings_file[0])return false;
-    if(seconds<0)seconds=0;if(seconds>10)seconds=10;
-    uint32_t milliseconds=(uint32_t)floorf(seconds*1000.0f+0.5f);
-    wchar_t text[32];write_unsigned_decimal(text,(unsigned)milliseconds);
-    if(!WritePrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneDelayMs",text,settings_file))return false;
-    if(milliseconds!=safe_zone_delay_ms){safe_zone_delay_ms=milliseconds;memset(close_pairs,0,sizeof(close_pairs));}
-    return true;
-}
+__declspec(dllexport) float Rake5000FFP_GetSafeZoneDelay(void) {return 0.0f;}
+__declspec(dllexport) bool Rake5000FFP_SetSafeZoneDelay(float seconds) {return seconds==0.0f;}
 /* New options persist to the original INI and take effect on the next AI update.
  * They do not install, remove, or reorder any hooks. */
 __declspec(dllexport) float Rake5000FFP_GetAdditionalLaneClearance(void) {return additional_lane_clearance;}
@@ -192,16 +152,8 @@ __declspec(dllexport) bool Rake5000FFP_SetIdleObstructionScanRange(float meters)
     }
     return true;
 }
-__declspec(dllexport) float Rake5000FFP_GetIdleReleaseDelay(void) {return (float)idle_release_delay_ms/1000.0f;}
-__declspec(dllexport) bool Rake5000FFP_SetIdleReleaseDelay(float seconds) {
-    if(!isfinite(seconds)||!settings_file[0])return false;
-    if(seconds<0)seconds=0;if(seconds>1.0f)seconds=1.0f;
-    uint32_t milliseconds=(uint32_t)floorf(seconds*1000.0f+0.5f);
-    wchar_t text[32];write_unsigned_decimal(text,milliseconds);
-    if(!WritePrivateProfileStringW(L"FriendlyFiringLanes",L"IdleReleaseDelayMs",text,settings_file))return false;
-    idle_release_delay_ms=milliseconds;
-    return true;
-}
+__declspec(dllexport) float Rake5000FFP_GetIdleReleaseDelay(void) {return 0.0f;}
+__declspec(dllexport) bool Rake5000FFP_SetIdleReleaseDelay(float seconds) {return seconds==0.0f;}
 static float *allocate_radius_near(const void *site) {
     uintptr_t cursor=((uintptr_t)site+0xffff)&~(uintptr_t)0xffff;
     uintptr_t limit=(uintptr_t)site+0x70000000;
@@ -228,23 +180,6 @@ static void *ptr(const void *p,size_t o) {void *v;memcpy(&v,(const char *)p+o,8)
 static void putptr(void *p,size_t o,void *v) {memcpy((char *)p+o,&v,8);}
 static void putint(void *p,size_t o,int v) {memcpy((char *)p+o,&v,4);}
 
-// Independent of firearm state/target/idle branches. Called by the player AI update.
-static void observe_close_proximity(unsigned char *human) {
-    if(!module_enabled||!human||safe_zone_delay_ms==0||i32(human,0x138)!=0)return;
-    unsigned char *server=NULL,*node=NULL,*sentinel=NULL;
-    if(!read_at(server_slot,&server,8)||!server||!read_at(human_head_slot,&node,8)||!read_at(human_sentinel_slot,&sentinel,8))return;
-    uint32_t now=(uint32_t)i32(server,8);int own_id=i32(human,0x10);
-    for(unsigned count=0;node&&node!=sentinel&&count<65536;count++) {
-        unsigned char *other=NULL,row[0x200];
-        if(!read_at(node+0x18,&other,8)||!other||!read_at(other,row,sizeof(row)))break;
-        node=ptr(row,0x120);if(other==human||i32(row,0x138)!=0)continue;
-        int id=i32(row,0x10);unsigned char *indexed=NULL;
-        if(id<0||id>1000000||!read_at(server+0x2e8+(size_t)id*8,&indexed,8)||indexed!=other)continue;
-        float dx=f32(row,0x6c)-f32(human,0x6c),dy=f32(row,0x70)-f32(human,0x70),dz=f32(row,0x74)-f32(human,0x74);
-        bool inside=f32(row,0x28)>0&&dx*dx+dy*dy+dz*dz<safe_zone_radius*safe_zone_radius;
-        (void)close_zone_ready(human,own_id,other,id,now,inside);
-    }
-}
 // The existing native lane helper only reads these proxy fields. Give it one
 // eligible entity at a time, without modifying the real shooter's view list.
 // Enumerate the native human roster: m_entitiesInView excludes friendlies.
@@ -270,7 +205,7 @@ static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode
     memcpy(&endpoint,xy,8);
     float tx=xy[0]-f32(human,0x6c),tz=xy[1]-f32(human,0x74);
     float length_squared=tx*tx+tz*tz;
-    void *first_blocker=NULL;uint32_t now=(uint32_t)i32(server,8);
+    void *first_blocker=NULL;
     for (int j=0;node && node!=sentinel && j<65536;j++) {
         unsigned char *other=NULL;unsigned char row[0x200];
         if (!read_at(node+0x18,&other,8)||!other||!read_at(other,row,sizeof(row))) break;
@@ -293,7 +228,7 @@ static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode
         float dz=f32(row,0x74)-f32(human,0x74);
         float distance_squared=dx*dx+dy*dy+dz*dz;
         if(hvt) {if(distance_squared<0.7f*0.7f)continue;}
-        else if(close_zone_ready(human,i32(human,0x10),other,one,now,distance_squared<safe_zone_radius*safe_zone_radius))continue;
+        else if(distance_squared<safe_zone_radius*safe_zone_radius)continue;
         // Continue observing every pair even after finding the first blocker.
         if(first_blocker)continue;
         if (mode==LANE_IDLE && distance_squared>idle_obstruction_scan_range*idle_obstruction_scan_range) continue;
@@ -317,11 +252,11 @@ static void *find_blocker(unsigned char *human,unsigned char *shot) {return find
 typedef struct {
     void *human,*weapon;
     int id;
-    uint32_t last_scan,clear_since;
+    uint32_t last_scan;
     bool active,blocked;
 } IdleHold;
 static IdleHold idle_holds[256];
-static void reset_runtime_holds(void) {memset(close_pairs,0,sizeof(close_pairs));memset(idle_holds,0,sizeof(idle_holds));}
+static void reset_runtime_holds(void) {memset(idle_holds,0,sizeof(idle_holds));}
 static void map_loaded(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;reset_runtime_holds();
 }
@@ -343,22 +278,11 @@ static bool idle_hold_is_current(const IdleHold *hold,void *weapon) {
     return target==NULL;
 }
 static bool idle_hold_in_effect(const IdleHold *hold,uint32_t now) {
-    if(!hold->active)return false;
-    if(hold->blocked) {
-        // A missed idle update must not leave the weapon lowered indefinitely.
-        return (uint32_t)(now-hold->last_scan)<=idle_release_delay_ms+50u;
-    }
-    return (uint32_t)(now-hold->clear_since)<idle_release_delay_ms;
+    return hold->active && hold->blocked && (uint32_t)(now-hold->last_scan)<=50u;
 }
 static void update_idle_hold(IdleHold *hold,bool blocked,uint32_t now) {
-    if(blocked) {
-        hold->active=true;
-    } else if(hold->blocked) {
-        hold->clear_since=now;
-    }
-    hold->blocked=blocked;
+    hold->active=hold->blocked=blocked;
     hold->last_scan=now;
-    hold->active=idle_hold_in_effect(hold,now);
 }
 static bool suppress_idle_ready(void *weapon,uint32_t now) {
     if(!module_enabled)return false;
@@ -379,15 +303,15 @@ static bool ready_should_be_suppressed(void *weapon) {
     return module_enabled&&read_at(server_slot,&server,8)&&server&&
         read_at(server+8,&now,4)&&suppress_idle_ready(weapon,now);
 }
-static void idle_safety(unsigned char *human,unsigned char *brain,uint32_t now) {
-    if(!module_enabled)return;
-    if (!human || i32(human,0x138)!=0 || !(f32(human,0x28)>0) || ptr(brain,0x58)) return;
-    unsigned char *weapon=ptr(human,0x1398);
-    if (!weapon || i32(ptr(weapon,0x20),0x20)!=0) return;
+static bool refresh_idle_hold(unsigned char *human,unsigned char *brain,unsigned char *weapon,uint32_t now) {
+    if(!module_enabled || !human || !brain || !weapon ||
+       i32(human,0x138)!=0 || !(f32(human,0x28)>0) || ptr(brain,0x58)) return false;
+    const void *definition=ptr(weapon,0x20);
+    if(!definition || i32(definition,0x20)!=0)return false;
     int state=i32(weapon,0x2c);
-    if (state!=3&&state!=4&&state!=5&&state!=6&&state!=11) return;
+    if (state!=3&&state!=4&&state!=5&&state!=6&&state!=11) return false;
     float x=f32(human,0x240),z=f32(human,0x248),length=sqrtf(x*x+z*z);
-    if (!(length>0.0001f)) return;
+    if (!(length>0.0001f)) return false;
     unsigned char aim[0x80]={0},shot[0xd8]={0};
     float ax=f32(human,0x6c)+idle_obstruction_scan_range*x/length,az=f32(human,0x74)+idle_obstruction_scan_range*z/length;
     memcpy(aim+0x6c,&ax,4);memcpy(aim+0x74,&az,4);putptr(shot,0,aim);
@@ -395,10 +319,17 @@ static void idle_safety(unsigned char *human,unsigned char *brain,uint32_t now) 
     if(hold->human!=human||hold->id!=id||hold->weapon!=weapon)
         *hold=(IdleHold){.human=human,.weapon=weapon,.id=id};
     update_idle_hold(hold,find_blocker_mode(human,shot,LANE_IDLE)!=NULL,now);
-    if(hold->active&&state!=6&&state!=3)native_guard(weapon,true);
+    return hold->active;
 }
-static void ffp_before_shoot(void *h,void *s) {
-    if(!module_enabled)return;
+static void idle_safety(unsigned char *human,unsigned char *brain,uint32_t now) {
+    unsigned char *weapon=human?ptr(human,0x1398):NULL;
+    if(refresh_idle_hold(human,brain,weapon,now)) {
+        int state=i32(weapon,0x2c);
+        if(state!=6&&state!=3)native_guard(weapon,true);
+    }
+}
+static void *ffp_before_shoot(void *h,void *s) {
+    if(!module_enabled)return NULL;
     unsigned char *human=h,*shot=s,*weapon=ptr(human,0x1398);
     // Affect ordinary firearms only, preserving reloading and manual fire.
     if (weapon && i32(ptr(weapon,0x20),0x20)==0) {
@@ -411,9 +342,11 @@ static void ffp_before_shoot(void *h,void *s) {
                 if (state!=6 && (state!=3 || i32(blocker,0x138)!=1)) native_guard(weapon,true);
                 if (api && __atomic_exchange_n(&reported_block, 1, __ATOMIC_SEQ_CST)==0)
                     api->Log("FFP: first friendly obstruction detected; native blocked-fire handling applied");
+                return weapon;
             }
         }
     }
+    return NULL;
 }
 
 
@@ -428,55 +361,81 @@ DK2ML_PLUGIN_MANIFEST(3,"Friendly Fire Prevention","0.27.8","Rake5000","",112);
 #define RVA_READY 0x2bd3b0u
 #define RVA_THINK 0x2831e0u
 #define RVA_BULLET_FILTER 0x2bd5b0u
-#define RVA_RADIUS 0x271462u
 static unsigned char *game_image;
-static unsigned char *radius_site;
-static unsigned char original_radius[8];
-static unsigned char installed_radius[8];
-static bool radius_installed;
+static bool game_113;
+enum { SHOOT_113=0x290730, THINK_113=0x2a4380, IDLE_113=0x28e1f0,
+       IDLE_CALL_113=0x2a556e, READY_113=0x2c6d80, BULLET_FILTER_113=0x2e5c40 };
+typedef struct RadiusSite {
+    unsigned char *address;
+    unsigned char original[8], installed[8];
+    bool patched;
+} RadiusSite;
+static RadiusSite radius_sites[3];
 static bool ui_enabled;
-static float ui_radius,ui_delay,ui_lane_clearance,ui_scan_range,ui_release_delay;
+static float ui_radius,ui_lane_clearance,ui_scan_range;
 
-/* On game build 112 only, redirect a single RIP-relative movss operand to
- * a private RW float. This is not a function-entry detour and has no ModLoader
- * safe-hook equivalent. The original instruction is checked before patching. */
-static bool install_radius_instruction(void) {
-    static const unsigned char radius_expected[8]={0xf3,0x0f,0x10,0x05,0x2e,0x96,0x55,0x00};
-    radius_site=game_image+RVA_RADIUS;
-    if(!read_at(radius_site,original_radius,sizeof original_radius) ||
-       memcmp(original_radius,radius_expected,sizeof radius_expected))return false;
-    float close_value=0.0f;
-    if(!read_at(game_image+0x7530a4,&close_value,sizeof close_value)||close_value!=1.0f)return false;
-    native_close_radius=allocate_radius_near(radius_site+8);
-    if(!native_close_radius)return false;
-    *native_close_radius=module_enabled?safe_zone_radius:0.7f;
-    memcpy(installed_radius,original_radius,8);
-    int64_t d=(int64_t)(uintptr_t)native_close_radius-(int64_t)(uintptr_t)(radius_site+8);
-    if(d<INT32_MIN||d>INT32_MAX){VirtualFree(native_close_radius,0,MEM_RELEASE);native_close_radius=NULL;return false;}
-    int32_t delta=(int32_t)d;
-    memcpy(installed_radius+4,&delta,4);
+static bool write_radius_instruction(unsigned char *address,const unsigned char bytes[8]) {
     DWORD old,ignored;
-    if(!VirtualProtect(radius_site,8,PAGE_EXECUTE_READWRITE,&old))goto fail;
-    memcpy(radius_site,installed_radius,8);
-    VirtualProtect(radius_site,8,old,&ignored);
-    FlushInstructionCache(GetCurrentProcess(),radius_site,8);
-    radius_installed=true;
+    if(!VirtualProtect(address,8,PAGE_EXECUTE_READWRITE,&old))return false;
+    memcpy(address,bytes,8);
+    VirtualProtect(address,8,old,&ignored);
+    FlushInstructionCache(GetCurrentProcess(),address,8);
     return true;
-fail:
-    VirtualFree(native_close_radius,0,MEM_RELEASE);native_close_radius=NULL;
-    return false;
 }
+
 static void restore_radius_instruction(void) {
-    if(!radius_installed)return;
-    DWORD old,ignored;
-    if(!memcmp(radius_site,installed_radius,8) &&
-       VirtualProtect(radius_site,8,PAGE_EXECUTE_READWRITE,&old)) {
-        memcpy(radius_site,original_radius,8);
-        VirtualProtect(radius_site,8,old,&ignored);
-        FlushInstructionCache(GetCurrentProcess(),radius_site,8);
+    for(unsigned i=0;i<sizeof radius_sites/sizeof *radius_sites;i++) {
+        RadiusSite *site=&radius_sites[i];
+        if(site->patched && !memcmp(site->address,site->installed,8) &&
+           write_radius_instruction(site->address,site->original))site->patched=false;
     }
-    radius_installed=false;
-    /* Leave the data page allocated while game threads could still reference it. */
+    // Keep the allocation alive while game threads could still reference it.
+}
+
+static bool install_radius_instruction(void) {
+    static const uintptr_t old_sites[]={0x271462};
+    // 1.13 inlines the same close-range comparison into three callers.
+    static const uintptr_t new_sites[]={0x28fa37,0x298254,0x2a4a4b};
+    static const unsigned char load[]={0xf3,0x0f,0x10,0x05};
+    bool modern=api->GetGameVersion && api->GetGameVersion()==113;
+    const uintptr_t *rvas=modern?new_sites:old_sites;
+    unsigned count=modern?sizeof new_sites/sizeof *new_sites:sizeof old_sites/sizeof *old_sites;
+    uintptr_t stock_radius=modern?0x807ab8:0x7caa98;
+    float stock;
+    if(!read_at(game_image+stock_radius,&stock,sizeof stock)||stock!=0.7f)return false;
+    for(unsigned i=0;i<count;i++) {
+        RadiusSite *site=&radius_sites[i];
+        site->address=game_image+rvas[i];
+        if(site->patched || !read_at(site->address,site->original,8) ||
+           memcmp(site->original,load,sizeof load))return false;
+        int32_t displacement;
+        memcpy(&displacement,site->original+4,4);
+        if((int64_t)rvas[i]+8+displacement!=(int64_t)stock_radius)return false;
+    }
+    native_close_radius=allocate_radius_near(radius_sites[0].address+8);
+    if(!native_close_radius)return false;
+    *native_close_radius=module_enabled?safe_zone_radius:stock;
+    for(unsigned i=0;i<count;i++) {
+        RadiusSite *site=&radius_sites[i];
+        int64_t distance=(int64_t)(uintptr_t)native_close_radius-(int64_t)(uintptr_t)(site->address+8);
+        if(distance<INT32_MIN || distance>INT32_MAX) {
+            VirtualFree(native_close_radius,0,MEM_RELEASE);
+            native_close_radius=NULL;
+            return false;
+        }
+        int32_t displacement=(int32_t)distance;
+        memcpy(site->installed,site->original,8);
+        memcpy(site->installed+4,&displacement,4);
+    }
+    for(unsigned i=0;i<count;i++) {
+        RadiusSite *site=&radius_sites[i];
+        if(!write_radius_instruction(site->address,site->installed)) {
+            restore_radius_instruction();
+            return false;
+        }
+        site->patched=true;
+    }
+    return true;
 }
 
 static bool is_hvt_template(const unsigned char *definition) {
@@ -489,7 +448,7 @@ static int bullet_filter_pre(DK2ML_Regs *r,void *u) {
     if(!module_enabled || (uint32_t)r->r8!=0 || !r->rcx)return DK2ML_CALL_ORIGINAL;
     const unsigned char *hit=(const void *)(uintptr_t)r->rcx;
     const unsigned char *vtable=ptr(hit,0);
-    if(vtable && ptr(vtable,8)==game_image+0x292bd0 &&
+    if(vtable && ptr(vtable,8)==game_image+(game_113?0x2b77d0:0x292bd0) &&
        i32(hit,0x138)==1 && is_hvt_template(ptr(hit,0x20))) {
         r->rax=0; /* Ignore this hit and continue the raycast. */
         return DK2ML_SKIP_ORIGINAL;
@@ -499,6 +458,20 @@ static int bullet_filter_pre(DK2ML_Regs *r,void *u) {
 // ReadyAim only receives the firearm. Recover its shooter and target from
 // the enclosing AI call, with the exact shot taking precedence when available.
 static _Thread_local unsigned char *ready_brain,*ready_shooter,*ready_shot;
+static _Thread_local void *blocked_shot_weapon;
+static bool refresh_stale_idle_ready(unsigned char *human,unsigned char *weapon) {
+    if(!human||!weapon)return false;
+    int state=i32(weapon,0x2c);
+    if(state!=3&&state!=6)return false;
+    int id=i32(human,0x10);
+    IdleHold *hold=&idle_holds[(unsigned)id%256];
+    if(!hold->active||!hold->blocked||hold->human!=human||hold->id!=id||
+       hold->weapon!=weapon||!idle_hold_is_current(hold,weapon))return false;
+    unsigned char *server=NULL;
+    uint32_t now;
+    return read_at(server_slot,&server,8)&&server&&read_at(server+8,&now,4)&&
+           refresh_idle_hold(human,ptr(human,0x14c0),weapon,now);
+}
 static bool hvt_blocks_ready(void *weapon) {
     if(!module_enabled || !weapon)return false;
     unsigned char *human=ready_shot?ready_shooter:ready_brain?ptr(ready_brain,8):NULL;
@@ -523,27 +496,35 @@ static int shoot_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     r->scratch[0]=(uintptr_t)ready_shooter;
     r->scratch[1]=(uintptr_t)ready_shot;
+    r->scratch[2]=(uintptr_t)blocked_shot_weapon;
     ready_shooter=(void *)(uintptr_t)r->rcx;
     ready_shot=(void *)(uintptr_t)r->rdx;
-    if(ready_shooter && ready_shot)ffp_before_shoot(ready_shooter,ready_shot);
+    blocked_shot_weapon=ready_shooter&&ready_shot?ffp_before_shoot(ready_shooter,ready_shot):NULL;
     return DK2ML_CALL_ORIGINAL;
 }
 static void shoot_post(DK2ML_Regs *r,void *u) {
     (void)u;
     ready_shooter=(void *)(uintptr_t)r->scratch[0];
     ready_shot=(void *)(uintptr_t)r->scratch[1];
+    blocked_shot_weapon=(void *)(uintptr_t)r->scratch[2];
 }
 static int ready_pre(DK2ML_Regs *r,void *u) {
     (void)u;
-    void *weapon=(void *)(uintptr_t)r->rcx;
-    if(ready_should_be_suppressed(weapon)||hvt_blocks_ready(weapon))return DK2ML_SKIP_ORIGINAL;
+    if(!module_enabled||!r->rcx)return DK2ML_CALL_ORIGINAL;
+    void *weapon=game_113?ptr((void *)(uintptr_t)r->rcx,0x1398):(void *)(uintptr_t)r->rcx;
+    if(!weapon)return DK2ML_CALL_ORIGINAL;
+    if((game_113&&weapon==blocked_shot_weapon)||ready_should_be_suppressed(weapon)||hvt_blocks_ready(weapon))
+        return DK2ML_SKIP_ORIGINAL;
+    // A moving idle actor can request ReadyAim between scans. Revalidate an
+    // expired blocked hold before the native command can start raising again.
+    if(game_113&&refresh_stale_idle_ready((void *)(uintptr_t)r->rcx,weapon))
+        return DK2ML_SKIP_ORIGINAL;
     return DK2ML_CALL_ORIGINAL;
 }
 static int think_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     r->scratch[0]=(uintptr_t)ready_brain;
     ready_brain=(void *)(uintptr_t)r->rcx;
-    if(ready_brain)observe_close_proximity(ptr(ready_brain,8));
     return DK2ML_CALL_ORIGINAL;
 }
 static void think_post(DK2ML_Regs *r,void *u) {
@@ -561,6 +542,16 @@ static void idle_post(DK2ML_Regs *r,void *u) {
     if(brain && read_at(server_slot,&server,8)&&server)
         idle_safety(ptr(brain,8),brain,(uint32_t)i32(server,8));
 }
+static int idle_reload_pre(DK2ML_Regs *r,void *u) {
+    (void)u;
+    // The inlined DoIdle reaches the crouched-reload call with no look target.
+    r->scratch[0]=0;
+    if(ready_brain && r->stack && r->rdx==0 &&
+       r->stack[0]==(uintptr_t)game_image+IDLE_CALL_113+5 &&
+       ptr(ready_brain,8)==(void *)(uintptr_t)r->rcx)
+        r->scratch[0]=(uintptr_t)ready_brain;
+    return DK2ML_CALL_ORIGINAL;
+}
 static bool hook_at(uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn post) {
     void *at=game_image+rva;
     return api->CreateSafeHook(at,pre,post,NULL)==DK2ML_OK && api->EnableHook(at)==DK2ML_OK;
@@ -575,12 +566,6 @@ static void radius_changed(const DK2ML_Option *o,void *u) {
     if(!Rake5000FFP_SetSafeZoneRadius(ui_radius))api->Log("FFP: failed to save SafeZoneRadiusMeters");
     ui_radius=Rake5000FFP_GetSafeZoneRadius();
 }
-static void delay_changed(const DK2ML_Option *o,void *u) {
-    (void)o;(void)u;
-    if(!Rake5000FFP_SetSafeZoneDelay(ui_delay))api->Log("FFP: failed to save SafeZoneDelayMs");
-    ui_delay=Rake5000FFP_GetSafeZoneDelay();
-}
-
 static void clearance_changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
     if(!Rake5000FFP_SetAdditionalLaneClearance(ui_lane_clearance))api->Log("FFP: failed to save AdditionalLaneClearanceMeters");
@@ -590,11 +575,6 @@ static void scan_range_changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
     if(!Rake5000FFP_SetIdleObstructionScanRange(ui_scan_range))api->Log("FFP: failed to save IdleObstructionScanRangeMeters");
     ui_scan_range=Rake5000FFP_GetIdleObstructionScanRange();
-}
-static void release_delay_changed(const DK2ML_Option *o,void *u) {
-    (void)o;(void)u;
-    if(!Rake5000FFP_SetIdleReleaseDelay(ui_release_delay))api->Log("FFP: failed to save IdleReleaseDelayMs");
-    ui_release_delay=Rake5000FFP_GetIdleReleaseDelay();
 }
 static bool (*imgui_checkbox)(const char*,bool*);
 static void (*imgui_text)(const char*,...);
@@ -606,31 +586,24 @@ static void draw_shared_settings(void) {
     ui_enabled=module_enabled;
     if(imgui_checkbox("Enabled##ffp",&ui_enabled))ui_changed(NULL,NULL);
     ui_radius=safe_zone_radius;
-    const float low=0.25f,high=3.0f,zero=0.0f,ten=10.0f;
+    const float low=0.25f,high=3.0f;
     if(imgui_slider("Safe-to-shoot radius##ffp",imgui_float_type,&ui_radius,&low,&high,"%.2f m",0))
         radius_changed(NULL,NULL);
-    ui_delay=(float)safe_zone_delay_ms/1000.0f;
-    if(imgui_slider("Safe-zone activation delay##ffp",imgui_float_type,&ui_delay,&zero,&ten,"%.2f s",0))
-        delay_changed(NULL,NULL);
     const float margin_low=0.0f,margin_high=1.0f;
     ui_lane_clearance=additional_lane_clearance;
-    if(imgui_slider("Additional firing-lane clearance##ffp",imgui_float_type,&ui_lane_clearance,&margin_low,&margin_high,"%.2f m",0))
+    if(imgui_slider("Clearance around friendlies##ffp",imgui_float_type,&ui_lane_clearance,&margin_low,&margin_high,"%.2f m",0))
         clearance_changed(NULL,NULL);
     const float scan_low=1.0f,scan_high=30.0f;
     ui_scan_range=idle_obstruction_scan_range;
-    if(imgui_slider("Idle obstruction scan range##ffp",imgui_float_type,&ui_scan_range,&scan_low,&scan_high,"%.1f m",0))
+    if(imgui_slider("Weapon-lowering range##ffp",imgui_float_type,&ui_scan_range,&scan_low,&scan_high,"%.1f m",0))
         scan_range_changed(NULL,NULL);
-    const float release_low=0.0f,release_high=1.0f;
-    ui_release_delay=(float)idle_release_delay_ms/1000.0f;
-    if(imgui_slider("Weapon-lowering release delay##ffp",imgui_float_type,&ui_release_delay,&release_low,&release_high,"%.2f s",0))
-        release_delay_changed(NULL,NULL);
     imgui_text("Changes apply immediately. Disabled restores native behavior.");
 }
 static void reset_module_settings(void){
- ui_enabled=true;ui_radius=1.0f;ui_delay=0.50f;ui_lane_clearance=0.40f;
- ui_scan_range=10.0f;ui_release_delay=0.15f;
- ui_changed(NULL,NULL);radius_changed(NULL,NULL);delay_changed(NULL,NULL);
- clearance_changed(NULL,NULL);scan_range_changed(NULL,NULL);release_delay_changed(NULL,NULL);
+ ui_enabled=true;ui_radius=1.0f;ui_lane_clearance=0.40f;
+ ui_scan_range=10.0f;
+ ui_changed(NULL,NULL);radius_changed(NULL,NULL);
+ clearance_changed(NULL,NULL);scan_range_changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule settings_provider={
  {sizeof(R5K_ResettableSettingsModule),"Friendly Fire Prevention",draw_shared_settings},reset_module_settings
@@ -652,18 +625,60 @@ static void register_shared_settings(void) {
 static bool check_game_build(void) {
     /* Validate readable x64 image structure, not an exact release fingerprint.
      * The helpers and patch bytes actually used are checked below. */
-    unsigned char *im=(unsigned char *)GetModuleHandleW(NULL);
+    void *camera=api->ResolveSymbol("GameClient::UpdateCamera");
+    MEMORY_BASIC_INFORMATION region;
+    if(!camera||!VirtualQuery(camera,&region,sizeof region))return false;
+    unsigned char *im=region.AllocationBase;
     IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
     if(!im||!read_at(im,&dos,sizeof dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||
        !read_at(im+dos.e_lfanew,&nt,sizeof nt)||nt.Signature!=IMAGE_NT_SIGNATURE||
        nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
-    /* Our helpers use image-relative addresses. Establish the image against
-     * the loader before inspecting them; a separate validator is not the game. */
-    if(api->ResolveSymbol("GameClient::UpdateCamera")!=(void *)(im+0x187f70))return false;
+    /* The offline loader maps the game image separately from its own executable. */
+    unsigned version=api->GetGameVersion?api->GetGameVersion():112;
+    if(version!=112 && version!=113)return false;
+    if(camera!=(void *)(im+(version==113?0x1920e0:0x187f70)))return false;
+    game_113=version==113;
     game_image=im;
     return true;
 }
+static bool resolve_modern_helpers(void) {
+    static const struct {const char *name;uintptr_t rva;} symbols[]={
+        {"AI::Human_TryShootingFirearm",SHOOT_113},
+        {"AI::BrainPlayer::Think",THINK_113},
+        {"AI::Human_TryCrouchedReloadingIfEmpty",IDLE_113},
+        {"Human_Server::CmdFirearmReadyAim",READY_113},
+        {"FilterOutBulletCollisions",BULLET_FILTER_113},
+        {"AI::Human_HasFriendliesInLOF",0x28e740},
+        {"Firearm::Guard",0x2e5b40},
+        {"CollisionWorld::RaycastClosestHit",0x1fbbf0},
+        {"FilterOutHumans",0x2201b0},
+        {"Human_Server::GetType",0x2b77d0},
+        {"Human_Server::typeList",0x80be28},
+        {"g_pGameServer",0x105f398},
+        {"g_pGameCommon",0x105e550},
+    };
+    for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
+        if(api->ResolveSymbol(symbols[i].name)!=game_image+symbols[i].rva)return false;
+    static const unsigned char idle_call[]={0x33,0xd2,0x48,0x8b,0x4f,0x08,0xe8,0x7d,0x8c,0xfe,0xff};
+    if(memcmp(game_image+IDLE_CALL_113-6,idle_call,sizeof idle_call) ||
+       api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
+       api->GetFieldOffset("Human_Server","m_pBrain")!=0x14c0 ||
+       api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
+       api->GetFieldOffset("Equipment","m_state")!=0x2c ||
+       api->GetFieldOffset("AI::sFirearmTarget","state")!=0x10)return false;
+    native_lane=(lane_fn)(game_image+0x28e740);
+    native_guard=(guard_fn)(game_image+0x2e5b40);
+    native_raycast=(bool (*)(void *,WallQuery *,WallResult *))(game_image+0x1fbbf0);
+    native_filter_humans=(filter_fn)(game_image+0x2201b0);
+    server_slot=(unsigned char **)(game_image+0x105f398);
+    world_slot=(unsigned char **)(game_image+0x105e550);
+    human_head_slot=(unsigned char **)(game_image+0x80be30);
+    human_sentinel_slot=(unsigned char **)(game_image+0x80be28);
+    return true;
+}
+
 static bool resolve_game_helpers(void) {
+    if(game_113)return resolve_modern_helpers();
     static const unsigned char lane_head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x08};
     static const unsigned char guard_head[]={0x45,0x33,0xdb,0xc7,0x41,0x2c,0x06,0,0,0};
     static const unsigned char ray_head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x10};
@@ -702,7 +717,7 @@ static bool load_configuration(void) {
     if(count+wcslen(filename)+1>=1024)return false;
     wcscpy(settings_file,dir);
     wcscat(settings_file,filename);
-    load_safe_zone_delay(settings_file);
+    load_settings(settings_file);
     return true;
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
@@ -717,20 +732,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     ui_enabled=module_enabled;
     ui_radius=safe_zone_radius;
-    ui_delay=(float)safe_zone_delay_ms/1000.0f;
     ui_lane_clearance=additional_lane_clearance;
     ui_scan_range=idle_obstruction_scan_range;
-    ui_release_delay=(float)idle_release_delay_ms/1000.0f;
     if(!install_radius_instruction()){
         api->Log("FFP: native radius operand changed; refusing to patch");return 4;
     }
     /* The shared shoot hook MUST NOT check the original 15-byte prologue:
        Moving Suppression may already be installed by ModLoader here. */
-    if(!hook_at(RVA_SHOOT,shoot_pre,shoot_post) ||
-       !hook_at(RVA_IDLE,idle_pre,idle_post) ||
-       !hook_at(RVA_READY,ready_pre,NULL) ||
-       !hook_at(RVA_THINK,think_pre,think_post) ||
-       !hook_at(RVA_BULLET_FILTER,bullet_filter_pre,NULL)){
+    if(!hook_at(game_113?SHOOT_113:RVA_SHOOT,shoot_pre,shoot_post) ||
+       !hook_at(game_113?IDLE_113:RVA_IDLE,game_113?idle_reload_pre:idle_pre,idle_post) ||
+       !hook_at(game_113?READY_113:RVA_READY,ready_pre,NULL) ||
+       !hook_at(game_113?THINK_113:RVA_THINK,think_pre,think_post) ||
+       !hook_at(game_113?BULLET_FILTER_113:RVA_BULLET_FILTER,bullet_filter_pre,NULL)){
         restore_radius_instruction();
         api->Log("FFP: failed to install one or more safe hooks");return 5;
     }
@@ -741,27 +754,20 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     opt.value=&ui_enabled;opt.onChange=ui_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     opt.type=DK2ML_OPTION_FLOAT;opt.label="Safe-to-shoot radius (m)";
-    opt.tooltip="Native close-range exemption after activation delay. Original FFP INI is retained.";
+    opt.tooltip="Distance at which the close-range exemption applies immediately.";
     opt.value=&ui_radius;opt.min=0.25f;opt.max=3.0f;opt.format="%.2f m";opt.onChange=radius_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.label="Safe-zone activation delay (s)";opt.tooltip="Continuous simulation-time proximity required for exemption; 0 means immediate.";
-    opt.value=&ui_delay;opt.min=0.0f;opt.max=10.0f;opt.format="%.2f s";opt.onChange=delay_changed;
-    if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.label="Additional firing-lane clearance (m)";
-    opt.tooltip="Additional teammate clearance during ordinary fire; 0 keeps body-only obstruction.";
+    opt.label="Clearance around friendlies (m)";
+    opt.tooltip="Adds this much clearance around friendly troopers when checking the firing lane.";
     opt.value=&ui_lane_clearance;opt.min=0.0f;opt.max=1.0f;opt.format="%.2f m";opt.onChange=clearance_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.label="Idle obstruction scan range (m)";
-    opt.tooltip="How far ahead idle troopers check for teammate obstructions before lowering their weapons.";
+    opt.label="Weapon-lowering range (m)";
+    opt.tooltip="How far ahead idle troopers check for friendlies before lowering their weapons. The firing safety check uses its own range.";
     opt.value=&ui_scan_range;opt.min=1.0f;opt.max=30.0f;opt.format="%.1f m";opt.onChange=scan_range_changed;
-    if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.label="Weapon-lowering release delay (s)";
-    opt.tooltip="How long to keep weapons lowered after the idle firing lane becomes clear.";
-    opt.value=&ui_release_delay;opt.min=0.0f;opt.max=1.0f;opt.format="%.2f s";opt.onChange=release_delay_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK)goto options_fail;
     register_shared_settings();
-    api->Log("FFP 0.27.8: trooper bullets skip HVTs; five safe hooks and native radius patch installed, enabled=%u, radius=%.2f m, delay=%.2f s",module_enabled,safe_zone_radius,ui_delay);
+    api->Log("FFP 0.27.8: trooper bullets skip HVTs; five safe hooks and native radius patch installed, enabled=%u, radius=%.2f m",module_enabled,safe_zone_radius);
     return 0;
 options_fail:
     restore_radius_instruction();

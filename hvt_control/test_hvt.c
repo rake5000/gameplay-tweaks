@@ -50,10 +50,16 @@ static bool fake_slider(const char *label,int type,void *value,const void *low,c
 static DK2ML_Status fake_enum(const char *type,const char *name,int64_t *out){assert(!strcmp(type,"ImGuiDataType_")&&!strcmp(name,"ImGuiDataType_Float"));*out=4;return DK2ML_OK;}
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *table){assert(!strcmp(name,"Rake5000.Settings.ControlHVTs")&&version==1&&table==&settings_module);return DK2ML_OK;}
 static void fake_log(const char*fmt,...){(void)fmt;}
-static const char* hooked_names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","AI::BrainNPC::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
-static DK2ML_PreFn hooked_callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,brain_init_pre,receive_pre,inactive_pre,default_action_pre};
-static void* fake_resolve(const char*name){if(!strcmp(name,"ImGui::TextColored")||!strcmp(name,"ImGui::Spacing")||!strcmp(name,"ImGui::SeparatorEx"))return NULL;if(!strcmp(name,"ImGui::Checkbox"))return (void*)fake_checkbox;if(!strcmp(name,"ImGui::SliderScalar"))return (void*)fake_slider;if(!strcmp(name,"ImGui::Text"))return (void*)fake_text;for(unsigned i=0;i<8;i++)if(!strcmp(name,hooked_names[i]))return (void*)(uintptr_t)(1234+i);if(!strcmp(name,"Trigger_VipRescued"))return (void*)fake_vip_trigger;if(!strcmp(name,"Human_Server::typeList"))return (void*)7777;if(!strcmp(name,"AI::sGoto::StopMoving"))return (void*)fake_stop;if(!strcmp(name,"AI::BehaviorManager::FindBehavior"))return (void*)fake_find;if(!strcmp(name,"GameInput::ChangeSelection"))return (void*)fake_change_selection;if(!strcmp(name,"sEye::Fill"))return (void*)fake_eye;if(!strcmp(name,"CouldHumanSeeHuman"))return (void*)fake_could_see;if(!strcmp(name,"GameCommon::HasLineOfSight"))return (void*)fake_line_of_sight;assert(0);return NULL;}
-static DK2ML_Status fake_hook(void*target,DK2ML_PreFn pre,DK2ML_PostFn post,void*user){unsigned i=(unsigned)((uintptr_t)target-1234);assert(i<8&&pre==hooked_callbacks[i]&&!post&&!user);hook_created++;return DK2ML_OK;}
+static const char* hooked_names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
+static DK2ML_PreFn hooked_callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
+static void* fake_resolve(const char*name){
+ if(!strcmp(name,"g_pGameClient"))return (void*)client_slot;
+ if(!strcmp(name,"g_pGameServer"))return (void*)server_slot;
+ if(!strcmp(name,"g_pGameInput"))return (void*)input_slot;
+ if(!strcmp(name,"Human_Client::GetType"))return (void*)client_type;
+ if(!strcmp(name,"Human_Server::GetType"))return (void*)server_type;
+ if(!strcmp(name,"ImGui::TextColored")||!strcmp(name,"ImGui::Spacing")||!strcmp(name,"ImGui::SeparatorEx"))return NULL;if(!strcmp(name,"ImGui::Checkbox"))return (void*)fake_checkbox;if(!strcmp(name,"ImGui::SliderScalar"))return (void*)fake_slider;if(!strcmp(name,"ImGui::Text"))return (void*)fake_text;for(unsigned i=0;i<8;i++)if(!strcmp(name,hooked_names[i]))return (void*)(uintptr_t)(1234+i);if(!strcmp(name,"Trigger_VipRescued"))return (void*)fake_vip_trigger;if(!strcmp(name,"Human_Server::typeList"))return (void*)7777;if(!strcmp(name,"AI::sGoto::StopMoving"))return (void*)fake_stop;if(!strcmp(name,"AI::BehaviorManager::FindBehavior"))return (void*)fake_find;if(!strcmp(name,"GameInput::ChangeSelection"))return (void*)fake_change_selection;if(!strcmp(name,"sEye::Fill"))return (void*)fake_eye;if(!strcmp(name,"CouldHumanSeeHuman"))return (void*)fake_could_see;if(!strcmp(name,"GameCommon::HasLineOfSight"))return (void*)fake_line_of_sight;assert(0);return NULL;}
+static DK2ML_Status fake_hook(void*target,DK2ML_PreFn pre,DK2ML_PostFn post,void*user){unsigned i=(unsigned)((uintptr_t)target-1234);assert(i<8&&pre==hooked_callbacks[i]&&post==(i==4?human_init_post:NULL)&&!user);hook_created++;return DK2ML_OK;}
 static DK2ML_Status fake_enable(void*target){assert((uintptr_t)target>=1234&&(uintptr_t)target<1242);hook_enabled++;return DK2ML_OK;}
 static DK2ML_Status fake_option(const DK2ML_Option*o){if(o->type==DK2ML_OPTION_HEADER){const char *heading=options%12==0?"NPC Control":options%12==4?"NPC Selection and Cycling":options%12==8?"NPC Control Distance":NULL;assert(heading&&!strcmp(o->label,heading));options++;return DK2ML_OK;}assert((o->type==DK2ML_OPTION_BOOL||o->type==DK2ML_OPTION_FLOAT)&&(o->onChange==changed||o->onChange==range_changed||o->onChange==list_changed));if(o->type==DK2ML_OPTION_FLOAT)assert(o->value==&control_distance&&o->min==1&&o->max==100&&o->onChange==range_changed||o->onChange==list_changed);if(o->value==&enabled)saved_option=*o;options++;return DK2ML_OK;}
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void*user){assert(type==DK2ML_EVENT_FRAME&&fn==frame&&!user);subscribed++;return DK2ML_OK;}
@@ -106,6 +112,8 @@ static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t c
 }
 int main(void){
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
+ client_slot=image+0xff0ea8;server_slot=image+0xff2838;input_slot=image+0xfe8a68;
+ client_type=image+0xab830;server_type=image+0x292bd0;
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),ch=(uintptr_t)calloc(1,0x10c0),sh=(uintptr_t)calloc(1,0x1558),t=(uintptr_t)calloc(1,0x400),cv=(uintptr_t)calloc(1,32),sv=(uintptr_t)calloc(1,32);
  assert(c&&s&&ch&&sh&&t&&cv&&sv);
  setptr(image+0xff0ea8,c);setptr(image+0xff2838,s);setint(c+0x7e208,8);setint(c+0x290,1);setptr(c+0x28,1);setptr(s+0x28,1);
@@ -242,14 +250,22 @@ int main(void){
  // Older controlled saves must not record BeingControlled as their original HVT behavior.
  setbyte(s+0x7e218,3);setbyte(sh+0x151f,0);setbyte(sh+0x151e,1);setbyte(sh+0x1520,1);
  setptr(brain+0x30,0xcccc);setptr(brain+0x38,0xcccc);setptr(brain+0x40,0xcccc);
- DK2ML_Regs init_regs={0};init_regs.rcx=brain;init_regs.rdx=0xcccc;init_regs.r8=0xcccc;init_regs.r9=0xcccc;
- assert(brain_init_pre(&init_regs,NULL)==DK2ML_CALL_ORIGINAL);assert(!control_record(sh,false)->baseline);
+ DK2ML_Regs init_regs={.rcx=sh};
+ assert(human_init_pre(&init_regs,NULL)==DK2ML_CALL_ORIGINAL);
+ init_regs.rcx=0;human_init_post(&init_regs,NULL);assert(!control_record(sh,false)->baseline);
  fake_sight=true;update_hvt((void*)sh);assert(control_record(sh,false)->baseline&&control_record(sh,false)->normal==0x1111);
  fake_sight=false;setint(s+8,21000);update_hvt((void*)sh);setint(s+8,22001);update_hvt((void*)sh);
  assert(!byte(sh+0x1520)&&ptr(brain+0x38)==0x1111&&ptr(brain+0x40)==0x2222);
+ // The native initializer owns rcx after entry and may initialize a different brain.
+ setbyte(s+0x7e218,4);init_regs.rcx=sh;human_init_pre(&init_regs,NULL);init_regs.rcx=op1;
+ setptr(brain+8,op1);human_init_post(&init_regs,NULL);assert(!control_record(sh,false));
+ setptr(brain+8,sh);setptr(brain+0x30,0x1234);setptr(brain+0x38,0x2345);setptr(brain+0x40,0x3456);
+ human_init_post(&init_regs,NULL);
+ const ControlRecord *initialized=control_record(sh,false);
+ assert(initialized&&initialized->baseline&&initialized->current==0x1234&&initialized->normal==0x2345&&initialized->combat==0x3456);
  // Native rescue transitions the runtime type to 4. Preserve cuff/capture,
  // owner, fog and behaviors while dropping control; never reacquire after rescue.
- setbyte(s+0x7e218,4);fake_sight=true;setint(sh+0x138,1);setbyte(sh+0x151f,1);setbyte(sh+0x1520,1);
+ setbyte(s+0x7e218,5);fake_sight=true;setint(sh+0x138,1);setbyte(sh+0x151f,1);setbyte(sh+0x1520,1);
  setint(sh+0x110,4);setint(sh+0x13c,15);prepare_direct_order((void*)sh);assert(has_direct_order(sh));
  native_rescue_set_inactive((void*)sh);assert(integer(sh+0x138)==4);
  unsigned rescue_made=made,rescue_stopped=stopped;uintptr_t rescue_behavior=ptr(brain+0x38);
@@ -384,6 +400,15 @@ int main(void){
  setint(w,41);setbyte(sh+0x151f,1);assert(exercise_stub(waypoint,gates[27].stub)==6);
  setbyte(sh+0x151f,0);setint(c+0x290,2);assert(exercise_stub(waypoint,gates[27].stub)==6);setint(c+0x290,1);
  puts("HVT arrest duplicate gate: PASS (look pin exempt; duplicate arrest, other orders, cuffed and multiplayer retain native classification)");
+ setint(t+0x100,3);setint(sh+0x138,3);setbyte(sh+0x151e,0);
+ startup_civilians=true;
+ assert(exercise_stub(waypoint,gates[27].stub)==13);
+ setint(w+0x13c,41);assert(exercise_stub(waypoint,gates[27].stub)==41);
+ setint(w+0x13c,6);setbyte(sh+0x151f,1);assert(exercise_stub(waypoint,gates[27].stub)==6);
+ setbyte(sh+0x151f,0);setbyte(sh+0x1520,0);assert(exercise_stub(waypoint,gates[27].stub)==6);
+ setbyte(sh+0x1520,1);startup_civilians=false;assert(exercise_stub(waypoint,gates[27].stub)==6);
+ startup_civilians=true;
+ puts("Civilian arrest duplicate gate: PASS (controlled uncuffed civilian look pin exempt; duplicate cuff rejected)");
  setint(w,44);setint(t+0x100,2);setint(sh+0x138,2);setbyte(sh+0x1520,0);
  assert(exercise_stub(waypoint,gates[27].stub)==13);
  setint(w+0x13c,44);assert(exercise_stub(waypoint,gates[27].stub)==44);
@@ -392,6 +417,7 @@ int main(void){
  setbyte(sh+0x1520,0);setint(sh+0x138,4);assert(exercise_stub(waypoint,gates[27].stub)==6);
  setint(sh+0x138,2);setint(w,41);assert(exercise_stub(waypoint,gates[27].stub)==6);
  puts("Free Hostage duplicate gate: PASS (look pin exempt; duplicate freeing, different target, freed/extracted hostage, and wrong interaction retain native classification)");
+ *gates[30].resume=(void*)hvt_test_resume;
  // Native freedom gates command and roster admission. Staying out of sight
  // never revokes a freed hostage's control, and native extraction retires it.
  setbyte(s+0x7e218,100);setint(t+0x100,2);setint(sh+0x138,2);
@@ -399,10 +425,16 @@ int main(void){
  setbyte(sh+0x1520,0);setbyte(ch+0x333,0);setint(sh+0x13c,0);
  show_civilians_in_list=false;show_hvts_in_list=false;fake_sight=false;
  assert(hvt_gate((void*)ch,4)==0&&hvt_gate((void*)ch,0)==2);
+ assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
  unsigned hostage_made=made,hostage_stopped=stopped;
  update_hvt((void*)sh);assert(made==hostage_made&&integer(sh+0x13c)==0&&!direct_eligible(sh));
  setbyte(sh+0x1520,1);setbyte(ch+0x333,1);update_hvt((void*)sh);
  assert(integer(sh+0x13c)==1&&direct_eligible(sh)&&hvt_gate((void*)ch,0)==0);
+ assert(!(exercise_stub((void*)ch,gates[30].stub)&0x40));
+ setint(c+0x290,2);assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
+ setint(c+0x290,1);
+ startup_hostages=false;assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
+ startup_hostages=true;
  assert(exercise_stub((void*)ch,gates[18].stub)&0x40);
  assert(exercise_stub((void*)ch,gates[19].stub)&0x40);
  show_hostages_in_list=false;
@@ -416,6 +448,7 @@ int main(void){
  assert(byte(sh+0x1520)&&has_direct_order(sh)&&stopped==hostage_stopped);
  native_rescue_set_inactive((void*)sh);update_hvt((void*)sh);
  assert(!byte(sh+0x1520)&&!has_direct_order(sh)&&hvt_gate((void*)ch,0)==2);
+ assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
  startup_hostages=false;assert(hvt_gate((void*)ch,4)==2);startup_hostages=true;
  puts("Freed hostage regression: PASS (native freedom, roster, permanent control, extraction, independent setting)");
  DK2ML_API loader={0};loader.apiVersion=3;loader.GetEnumValue=fake_enum;loader.GetConfigDir=fake_dir;loader.Log=fake_log;loader.ResolveSymbol=fake_resolve;loader.CreateSafeHook=fake_hook;loader.EnableHook=fake_enable;loader.AddOption=fake_option;loader.Subscribe=fake_subscribe;loader.PublishInterface=fake_publish;

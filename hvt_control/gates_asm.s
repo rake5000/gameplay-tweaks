@@ -1322,3 +1322,47 @@ pop %rax
 popfq
 mov 0x6058(%rsp),%r14
 jmp *hvt_return_29(%rip)
+.globl hvt_stub_30
+hvt_stub_30:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov %r14,%rcx
+mov $14,%edx
+call hvt_gate
+cmp $2,%eax
+pushfq
+pop %rax
+mov %rax,64(%rbx)
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+jmp *hvt_return_30(%rip)

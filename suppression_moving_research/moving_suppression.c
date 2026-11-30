@@ -9,18 +9,26 @@
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.7.0","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.0","Rake5000","",112);
 __declspec(dllexport) const char *DESCRIPTION="Walking area fire until the next action waypoint. Another suppression waypoint retargets. Toggle under Rake5000 Modules / Movement & Combat.";
 static const DK2ML_API *api;
 static uintptr_t image,human_type,client_human_type,client_action_type,client_wall_type;
+static bool game_113;
 static bool enabled=true;
 static bool all_firearms=true,previous_all_firearms=true;
 static float minimum_distance=1.0f,aim_radius=0.15f;
-static float near_miss_suppression=12.0f,area_suppression_rate=100.0f;
+static float near_miss_suppression=4.0f,area_suppression_rate=50.0f;
+static int near_miss_option=4,buildup_option=5;
+static const char *const buildup_choices[]={
+    "25 /sec","30 /sec","35 /sec","40 /sec","45 /sec","50 /sec","55 /sec","60 /sec",
+    "65 /sec","70 /sec","75 /sec","80 /sec","85 /sec","90 /sec","95 /sec","100 /sec"
+};
 static float suppression_fire_rate=3.0f;
 static const float maximum_distance=1000.0f;
 static wchar_t config[MAX_PATH];
 static void *(*create_command)(void *,int,void *,void *);
+static void *(*create_priority_command)(void *,int,void *);
+static void *process_equip;
 static void (*remove_command)(void *,int);
 static void (*disable_action)(void *);
 static void (*move_origin)(void *);
@@ -30,7 +38,7 @@ static void *(*create_waypoint_button)(void *,void *,int,void *);
 static bool (*imgui_checkbox)(const char *,bool *);
 static void (*imgui_text)(const char *,...);
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
-static int float_type;
+static int float_type,int_type;
 static _Thread_local uintptr_t editing_action;
 static _Thread_local uintptr_t firing_human,preview_action;
 static _Thread_local uintptr_t drag_human;
@@ -40,8 +48,15 @@ static _Thread_local uintptr_t drag_human;
 #define ACTIVE 0x5355504du
 #define LEGACY_STOP 0x53555053u
 #define COMMAND_TAG 0x53555043u
+#define EQUIP_TAG 0x53555045u
 #define SUPPRESSION 17u
 #include "weapon_bindings.h"
+typedef struct SuppressionGlobals {
+    uintptr_t client,server,library,rate,highlight_radius;
+} SuppressionGlobals;
+static const SuppressionGlobals globals_112={0xff0ea8,0xff2838,OBJECT_LIBRARY_RVA,SUPPRESSION_RATE_RVA,0xff2570};
+static const SuppressionGlobals globals_113={0x105d3f0,0x105f398,0x105ebd8,0x105ebf0,0x105ec04};
+static const SuppressionGlobals *globals=&globals_112;
 typedef struct MenuScope {
     struct MenuScope *previous;
     uintptr_t action,button_template,buttons,count;
@@ -50,6 +65,7 @@ typedef struct MenuScope {
 } MenuScope;
 static _Thread_local MenuScope *menu_scope;
 #include "preview_code.h"
+#include "preview_code_113.h"
 static unsigned char *preview_copy;
 static void (*preview_function)(void *,void *,void *);
 
@@ -60,8 +76,10 @@ static float bounded(float value,float fallback,float low,float high) {
 static void normalize_settings(void) {
     minimum_distance=bounded(minimum_distance,1.0f,0.1f,2.5f);
     aim_radius=bounded(aim_radius,0.15f,0.05f,0.9f);
-    near_miss_suppression=bounded(near_miss_suppression,12.0f,0.0f,100.0f);
-    area_suppression_rate=bounded(area_suppression_rate,100.0f,0.0f,500.0f);
+    near_miss_suppression=roundf(bounded(near_miss_suppression,4.0f,1.0f,10.0f));
+    area_suppression_rate=5.0f*roundf(bounded(area_suppression_rate,50.0f,25.0f,100.0f)/5.0f);
+    near_miss_option=(int)near_miss_suppression;
+    buildup_option=((int)area_suppression_rate-25)/5;
     suppression_fire_rate=bounded(suppression_fire_rate,3.0f,0.0f,15.0f);
     if(suppression_fire_rate>0 && suppression_fire_rate<0.1f)suppression_fire_rate=0.1f;
 }
@@ -70,7 +88,15 @@ static void normalize_settings(void) {
    No shared game constant or installed EXE byte is changed. Code is RX and
    the distance floats live in a separate RW page. */
 static bool create_preview_copy(void) {
-    if(memcmp((void *)(image+PREVIEW_RVA),preview_original,PREVIEW_SIZE))return false;
+    const unsigned char *original=game_113?preview_original_113:preview_original;
+    const unsigned char *unwind=game_113?preview_unwind_113:preview_unwind;
+    const PreviewReloc *relocs=game_113?preview_relocs_113:preview_relocs;
+    const RUNTIME_FUNCTION *runtime=game_113?preview_runtime_113:preview_runtime;
+    size_t code_size=game_113?PREVIEW_SIZE_113:PREVIEW_SIZE;
+    size_t unwind_size=game_113?sizeof preview_unwind_113:sizeof preview_unwind;
+    size_t reloc_count=game_113?sizeof preview_relocs_113/sizeof *relocs:sizeof preview_relocs/sizeof *relocs;
+    size_t runtime_count=game_113?sizeof preview_runtime_113/sizeof *runtime:sizeof preview_runtime/sizeof *runtime;
+    if(memcmp((void *)(image+(game_113?PREVIEW_RVA_113:PREVIEW_RVA)),original,code_size))return false;
     uintptr_t anchor=image&~(uintptr_t)0xffff;
     for(unsigned i=0;i<1024 && !preview_copy;++i) {
         uintptr_t distance=0x2000000+(uintptr_t)i*0x10000;
@@ -79,9 +105,9 @@ static bool create_preview_copy(void) {
             if(candidates[j])preview_copy=VirtualAlloc((void *)candidates[j],8192,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     }
     if(!preview_copy)return false;
-    memcpy(preview_copy,preview_original,PREVIEW_SIZE);
-    for(unsigned i=0;i<sizeof preview_relocs/sizeof preview_relocs[0];++i) {
-        const PreviewReloc *r=&preview_relocs[i];
+    memcpy(preview_copy,original,code_size);
+    for(size_t i=0;i<reloc_count;++i) {
+        const PreviewReloc *r=&relocs[i];
         uintptr_t target=r->target_rva==UINT32_MAX?(uintptr_t)preview_copy+4096:
             (r->target_rva==UINT32_MAX-1?(uintptr_t)preview_copy+4100:image+r->target_rva);
         int64_t delta=(int64_t)target-(int64_t)((uintptr_t)preview_copy+r->end);
@@ -94,27 +120,27 @@ static bool create_preview_copy(void) {
        valid inside the copied non-leaf routine. The table and metadata live in
        its persistent data page rather than in unloadable plugin storage. */
     PRUNTIME_FUNCTION function_table=(PRUNTIME_FUNCTION)(preview_copy+4096+32);
-    memcpy(function_table,preview_runtime,sizeof preview_runtime);
-    memcpy(preview_copy+PREVIEW_UNWIND_OFFSET,preview_unwind,sizeof preview_unwind);
+    memcpy(function_table,runtime,runtime_count*sizeof *runtime);
+    memcpy(preview_copy+PREVIEW_UNWIND_OFFSET,unwind,unwind_size);
     DWORD protection=0;
     if(!VirtualProtect(preview_copy,4096,PAGE_EXECUTE_READ,&protection)) {
         VirtualFree(preview_copy,0,MEM_RELEASE);preview_copy=NULL;return false;
     }
-    if(!RtlAddFunctionTable(function_table,(DWORD)(sizeof preview_runtime/sizeof preview_runtime[0]),(DWORD64)(uintptr_t)preview_copy)) {
+    if(!RtlAddFunctionTable(function_table,(DWORD)runtime_count,(DWORD64)(uintptr_t)preview_copy)) {
         VirtualFree(preview_copy,0,MEM_RELEASE);preview_copy=NULL;return false;
     }
-    FlushInstructionCache(GetCurrentProcess(),preview_copy,PREVIEW_SIZE);
+    FlushInstructionCache(GetCurrentProcess(),preview_copy,code_size);
     preview_function=(void *)preview_copy;return true;
 }
 static bool preview_eligible(uintptr_t a) {
     if(!enabled || !a || U32(a,0x1f0)!=SUPPRESSION)return false;
-    uint32_t id=U32(a,0x220);uintptr_t client=PTR(image,0xff0ea8);
+    uint32_t id=U32(a,0x220);uintptr_t client=PTR(image,globals->client);
     if(!client || !id || id>=12000)return false;
     uintptr_t h=PTR(client,0x2e8+(uintptr_t)id*8);
     return h && U32(h,0x10)==id && PTR(h,0) && PTR(PTR(h,0),8)==client_human_type && U32(h,0x32c)!=0;
 }
 static uintptr_t client_entity(uint32_t id) {
-    uintptr_t client=PTR(image,0xff0ea8);
+    uintptr_t client=PTR(image,globals->client);
     uintptr_t p=client && id>0 && id<12000?PTR(client,0x2e8+(uintptr_t)id*8):0;
     return p && U32(p,0x10)==id?p:0;
 }
@@ -131,7 +157,7 @@ static uint32_t name_hash(const char *name) {
    reads a cached global populated by the XML loader. Override exactly those
    two values after merges and on changes, independent of the movement toggle. */
 static void apply_intensity(void) {
-    uintptr_t library=PTR(image,OBJECT_LIBRARY_RVA);if(!library)return;
+    uintptr_t library=PTR(image,globals->library);if(!library)return;
     uint32_t count=U32(library,0x1a0);uintptr_t values=PTR(library,0x198);
     if(!values || count>4096)return;
     uint32_t hash=name_hash("suppressionNearMiss");
@@ -139,7 +165,7 @@ static void apply_intensity(void) {
         uintptr_t entry=values+(uintptr_t)i*0x38;
         if(U32(entry,0x30)==hash){F32(entry,0x34)=near_miss_suppression;break;}
     }
-    F32(image,SUPPRESSION_RATE_RVA)=area_suppression_rate;
+    F32(image,globals->rate)=area_suppression_rate;
 }
 static void gameplay_settings_post(DK2ML_Regs *r,void *user) {
     (void)r;(void)user;apply_intensity();
@@ -239,14 +265,14 @@ static int cone_pre(DK2ML_Regs *r,void *user) {
 static int highlight_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;
     if(preview_action!=r->rcx || !preview_eligible(r->rcx))return DK2ML_CALL_ORIGINAL;
-    r->scratch[0]=image+0xff2570;r->scratch[1]=U32(image,0xff2570);
-    F32(image,0xff2570)=aim_radius;return DK2ML_CALL_ORIGINAL;
+    r->scratch[0]=image+globals->highlight_radius;r->scratch[1]=U32(image,globals->highlight_radius);
+    F32(image,globals->highlight_radius)=aim_radius;return DK2ML_CALL_ORIGINAL;
 }
 static void highlight_post(DK2ML_Regs *r,void *user) {
     (void)user;if(r->scratch[0])U32(r->scratch[0],0)=(uint32_t)r->scratch[1];
 }
 static void refresh_previews(void) {
-    uintptr_t client=PTR(image,0xff0ea8);if(!client)return;
+    uintptr_t client=PTR(image,globals->client);if(!client)return;
     for(uint32_t id=1;id<12000;++id) {
         uintptr_t a=PTR(client,0x2e8+(uintptr_t)id*8);
         if(a && PTR(a,0) && PTR(PTR(a,0),8)==client_action_type && preview_eligible(a))
@@ -255,7 +281,7 @@ static void refresh_previews(void) {
 }
 
 static uintptr_t entity(uint32_t id) {
-    uintptr_t server=PTR(image,0xff2838);
+    uintptr_t server=PTR(image,globals->server);
     return server && id>0 && id<12000?PTR(server,0x2e8+(uintptr_t)id*8):0;
 }
 static bool identity(uintptr_t p,uint32_t id) {
@@ -304,14 +330,23 @@ static int path_edit_pre(DK2ML_Regs *r,void *user) {
     }
     return DK2ML_CALL_ORIGINAL;
 }
-static bool walking_primary(uintptr_t h) {
+static bool walking_actor(uintptr_t h) {
     if(!h || U32(h,0x138)!=0 || !(F32(h,0x28)>0) ||
        U32(h,0x1230)!=0 || (U32(h,0x1fc)&0x60))return false;
+    return true;
+}
+static bool firearm(uintptr_t item) {
+    uintptr_t t=item?PTR(item,0x20):0;
+    return t && U32(t,0x20)==0 && !PTR(t,0x198);
+}
+static bool walking_primary(uintptr_t h) {
+    if(!walking_actor(h))return false;
     uintptr_t item=PTR(h,0x1398);
     if(!item || (item!=PTR(h,0x12c0+PRIMARY_SLOT*8) &&
        (!all_firearms || item!=PTR(h,0x12c0+SIDEARM_SLOT*8))))return false;
-    uintptr_t t=PTR(item,0x20);uint32_t state=U32(item,0x2c);
-    return t && U32(t,0x20)==0 && !PTR(t,0x198) && (state==3 || state==5 || state==9 || state==10);
+    uint32_t state=U32(item,0x2c);
+    /* All native firearm states, including ready/aim/reload transitions. */
+    return firearm(item) && state>=3 && state<=11;
 }
 static uint32_t firing_slot(uintptr_t h) {
     return all_firearms && PTR(h,0x1398)==PTR(h,0x12c0+SIDEARM_SLOT*8)?SIDEARM_SLOT:PRIMARY_SLOT;
@@ -336,6 +371,16 @@ static bool owned_command(uintptr_t c,uint32_t id) {
     return U32(c,0)==4 && U32(c,8)==COMMAND_TAG && U32(c,0x64)==id &&
         PTR(c,0x68)==(uintptr_t)process_area;
 }
+static bool owned_equip(uintptr_t c,uint32_t id) {
+    return U32(c,0)==0 && U32(c,8)==EQUIP_TAG && U32(c,0x64)==id &&
+        PTR(c,0x68)==(uintptr_t)process_equip;
+}
+static bool has_equip(uintptr_t h,uint32_t id) {
+    uint32_t head=U32(h,0x121c),n=U32(h,0x1218)-head;
+    if(n>32)return false;
+    for(uint32_t i=0;i<n;++i)if(owned_equip(h+0x318+((head+i)&31)*0x78,id))return true;
+    return false;
+}
 static uintptr_t find_command(uintptr_t h,uint32_t id) {
     uint32_t head=U32(h,0x121c),n=U32(h,0x1218)-head;
     if(n>32)return 0;
@@ -350,7 +395,7 @@ static void cancel_command(uintptr_t h,uint32_t id) {
     if(n>32)return;
     for(uint32_t i=n;i>0;--i) {
         uintptr_t c=h+0x318+((head+i-1)&31)*0x78;
-        if(owned_command(c,id))remove_command((void *)(h+0x310),(int)i-1);
+        if(owned_command(c,id) || owned_equip(c,id))remove_command((void *)(h+0x310),(int)i-1);
     }
 }
 static bool fixed_target(uintptr_t a) {
@@ -358,48 +403,75 @@ static bool fixed_target(uintptr_t a) {
 }
 /* Use the original native command callback and firearm state machine, but do
    not queue CmdSuppressArea's movement, posture, view-lock or weapon swaps. */
+/* Report a wait once per reason/action, not once per simulation tick. */
+static struct {uint32_t action,reason;} startup_trace[12000];
+static void report_startup(uintptr_t h,uintptr_t a,uint32_t reason,const char *message) {
+    uint32_t id=U32(h,0x10);if(id>=12000)return;
+    if(startup_trace[id].action==U32(a,0x10) && startup_trace[id].reason==reason)return;
+    startup_trace[id].action=U32(a,0x10);startup_trace[id].reason=reason;
+    uintptr_t item=PTR(h,0x1398);uint32_t n=U32(h,0x1218)-U32(h,0x121c);
+    if(api)api->Log("Moving Suppression %s owner=%u action=%u selected=%u weaponState=%u queue=%u headType=%u",message,id,U32(a,0x10),U32(a,0x168),item?U32(item,0x2c):UINT32_MAX,n,n && n<=32?U32(h,0x318+(U32(h,0x121c)&31)*0x78):UINT32_MAX);
+}
+static void stop_managed(uintptr_t h,uintptr_t a,uint32_t reason,const char *message) {
+    report_startup(h,a,reason,message);disable_action((void *)a);
+}
 static int action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;uint32_t stage=U32(a,0x188);
     if(U32(a,0x13c)!=SUPPRESSION || (U32(a,0x170)&3)!=2)return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     if(!h)return DK2ML_CALL_ORIGINAL;
-    uint32_t selected=U32(a,0x168);
-    if(enabled && all_firearms && (selected==PRIMARY_SLOT || selected==SIDEARM_SLOT) &&
-       U32(h,0x138)==0 && !U32(a,0x174) && first_action(h)==a) {
-        uintptr_t item=PTR(h,0x12c0+(uintptr_t)selected*8),t=item?PTR(item,0x20):0;
-        if(item && t && U32(t,0x20)==0 && !PTR(t,0x198)) {
-            /* The native stationary fallback hard-codes primary-weapon equip.
-               Wait through readiness/reload transitions without entering it. */
-            if(stage!=ACTIVE && (PTR(h,0x1398)!=item || !walking_primary(h) ||
-               U32(h,0x1218)!=U32(h,0x121c)))return DK2ML_SKIP_ORIGINAL;
-            if(stage==ACTIVE && PTR(h,0x1398)!=item) {
-                disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
-            }
-        }
-    }
     /* Old saved v0.1 plans must start/retarget rather than retain toggle semantics. */
     if(stage==LEGACY_STOP) {U32(a,0x188)=0;stage=0;}
-    if(stage!=ACTIVE) {
-        if(!enabled || U32(a,0x174) || stage!=0 || !walking_primary(h) ||
-           first_action(h)!=a || U32(h,0x1218)!=U32(h,0x121c) || !fixed_target(a))
-            return DK2ML_CALL_ORIGINAL;
+    if(stage!=0 && stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+    if(!enabled || !walking_actor(h) || U32(a,0x174) || first_action(h)!=a || !fixed_target(a)) {
+        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        const char *reason=!enabled?"cancel: disabled":!walking_actor(h)?"cancel: posture/health/mount":U32(a,0x174)?"cancel: go code":first_action(h)!=a?"cancel: action replaced":"cancel: invalid target";
+        stop_managed(h,a,10,reason);return DK2ML_SKIP_ORIGINAL;
+    }
+    uint32_t selected=U32(a,0x168);
+    if(selected!=PRIMARY_SLOT && selected!=SIDEARM_SLOT)selected=firing_slot(h);
+    uintptr_t item=PTR(h,0x12c0+(uintptr_t)selected*8);
+    if((selected==SIDEARM_SLOT && !all_firearms) || !firearm(item)) {
+        if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        stop_managed(h,a,11,"cancel: selected firearm unavailable");return DK2ML_SKIP_ORIGINAL;
+    }
+    uint32_t id=U32(a,0x10);
+    if(stage==0) {
+        U32(a,0x168)=selected;
         U32(a,0x188)=ACTIVE;
         *(uint8_t *)(a+0x139)=1;
-        if(api)api->Log("Moving Suppression start owner=%u action=%u",U32(h,0x10),U32(a,0x10));
-    }
-    if(!enabled || !walking_primary(h) || U32(a,0x174) || first_action(h)!=a) {
-        disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
+        report_startup(h,a,1,"accepted");
     }
     move_origin((void *)a);
-    if(!find_command(h,U32(a,0x10))) {
-        /* Defer around reloads and unrelated commands without erasing them.
-           A completed native burst/empty-magazine command may be restarted. */
-        if(U32(h,0x1218)==U32(h,0x121c) && U32(PTR(h,0x1398),0x2c)!=10) {
-            uintptr_t c=(uintptr_t)create_command((void *)h,4,process_area,NULL);
-            U32(c,8)=COMMAND_TAG;U32(c,0x58)=firing_slot(h);U32(c,0x64)=U32(a,0x10);
-            memcpy((void *)(c+0x10),(void *)(a+0x150),12);
-        }
+    uintptr_t command=find_command(h,id);
+    if(command && (PTR(h,0x1398)!=item || U32(item,0x2c)<3)) {
+        stop_managed(h,a,12,"cancel: weapon switched during fire");return DK2ML_SKIP_ORIGINAL;
     }
+    uint32_t n=U32(h,0x1218)-U32(h,0x121c);
+    if(n>=32){report_startup(h,a,2,"wait: command queue full");return DK2ML_SKIP_ORIGINAL;}
+    if(PTR(h,0x1398)!=item || U32(item,0x2c)<3) {
+        if(!has_equip(h,id)) {
+            uintptr_t c=(uintptr_t)create_priority_command((void *)h,0,process_equip);
+            if(c){U32(c,8)=EQUIP_TAG;U32(c,0x58)=selected;U32(c,0x64)=id;}
+        }
+        report_startup(h,a,3,"wait: equipping selected firearm");return DK2ML_SKIP_ORIGINAL;
+    }
+    uint32_t state=U32(item,0x2c);
+    if(state>11){report_startup(h,a,8,"wait: unknown weapon state");return DK2ML_SKIP_ORIGINAL;}
+    if(state==8 || state==10 || state==11) {
+        report_startup(h,a,4,"wait: reload transition");return DK2ML_SKIP_ORIGINAL;
+    }
+    if(!command) {
+        uintptr_t c=n?(uintptr_t)create_priority_command((void *)h,4,process_area):
+            (uintptr_t)create_command((void *)h,4,process_area,NULL);
+        if(!c){report_startup(h,a,5,"wait: native queue allocation");return DK2ML_SKIP_ORIGINAL;}
+        U32(c,8)=COMMAND_TAG;U32(c,0x58)=selected;U32(c,0x64)=id;
+        *(uint8_t *)(c+0x60)=0; /* Remain interruptible like the old area command. */
+        memcpy((void *)(c+0x10),(void *)(a+0x150),12);
+        command=c;
+    }
+    uintptr_t front=h+0x318+(U32(h,0x121c)&31)*0x78;
+    report_startup(h,a,command==front?6:7,command==front?"ready":"wait: protected native command");
     return DK2ML_SKIP_ORIGINAL;
 }
 /* Native deletion can be entered while collision logic briefly treats the
@@ -524,7 +596,7 @@ static int changed_action_pre(DK2ML_Regs *r,void *user) {
     r->scratch[0]=editing_action;
     if(managed(a)) {
         editing_action=a;
-        uintptr_t h=owner(a);if(h)cancel_command(h,U32(a,0x10));
+        uintptr_t h=owner(a);if(h){report_startup(h,a,13,"restart: action edited");cancel_command(h,U32(a,0x10));}
         U32(a,0x188)=0;
     } else if(U32(a,0x188)==LEGACY_STOP) {editing_action=a;U32(a,0x188)=0;}
     return DK2ML_CALL_ORIGINAL;
@@ -556,6 +628,12 @@ static void changed(const DK2ML_Option *o,void *user) {
         swprintf(value,32,L"%.3f",suppression_fire_rate);WritePrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",value,config);
     }
 }
+static void intensity_changed(const DK2ML_Option *o,void *user) {
+    (void)o;(void)user;
+    near_miss_suppression=(float)near_miss_option;
+    area_suppression_rate=25.0f+5.0f*buildup_option;
+    changed(NULL,NULL);
+}
 static void draw_settings(void) {
     r5k_settings_heading(api,imgui_text,"Moving Suppression",false);
     if(imgui_checkbox("Enable moving suppression",&enabled))changed(NULL,NULL);
@@ -567,16 +645,18 @@ static void draw_settings(void) {
     if(imgui_slider("Suppression fire-rate limit (rounds/sec)",float_type,&suppression_fire_rate,&rate_low,&rate_high,"%.1f",0))changed(NULL,NULL);
     imgui_text("0 = unlimited. Slower guns keep their natural rate; normal fire is unchanged.");
     imgui_text("Global suppression intensity (both sides)");
-    const float intensity_low=0,near_high=100,area_high=500;
-    if(imgui_slider("Near-miss suppression",float_type,&near_miss_suppression,&intensity_low,&near_high,"%.1f",0))changed(NULL,NULL);
-    if(imgui_slider("Suppressive-fire suppression per second",float_type,&area_suppression_rate,&intensity_low,&area_high,"%.1f /sec",0))changed(NULL,NULL);
+    const int near_min=1,near_max=10,buildup_min=0,buildup_max=15;
+    if(imgui_slider("Near-miss suppression (base game: 2)",int_type,&near_miss_option,&near_min,&near_max,"%d",0))
+        intensity_changed(NULL,NULL);
+    if(imgui_slider("Suppressive-fire buildup (base game: 25/sec)",int_type,&buildup_option,&buildup_min,&buildup_max,buildup_choices[buildup_option],0))
+        intensity_changed(NULL,NULL);
     imgui_text("Suppression fires until the next action waypoint. Another suppression retargets.");
     imgui_text("Equip the primary or sidearm first. Unsupported guns use repeated single shots.");
 }
 static void reset_module_settings(void){
  enabled=all_firearms=true;
  minimum_distance=1.0f;aim_radius=0.15f;
- near_miss_suppression=12.0f;area_suppression_rate=100.0f;suppression_fire_rate=3.0f;
+ near_miss_suppression=4.0f;area_suppression_rate=50.0f;suppression_fire_rate=3.0f;
  changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule settings_module={
@@ -588,19 +668,26 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
+    unsigned version=api->GetGameVersion();
+    if(version!=112 && version!=113)return 1;
+    game_113=version==113;
+    globals=game_113?&globals_113:&globals_112;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera)return 1;
-    image=camera-0x187f70;
+    image=camera-(game_113?0x1920e0:0x187f70);
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     client_human_type=(uintptr_t)api->ResolveSymbol("Human_Client::GetType");
     client_action_type=(uintptr_t)api->ResolveSymbol("ActionWP_Client::GetType");
     client_wall_type=(uintptr_t)api->ResolveSymbol("Wall_Client::GetType");
-    int64_t primary_slot=0,sidearm_slot=0;
+    int64_t primary_slot=0,sidearm_slot=0,raising_state=0,reload_finish_state=0;
     if(api->GetEnumValue("Inventory::eType","PRIMARY_WEAPON",&primary_slot)!=DK2ML_OK ||
        api->GetEnumValue("Inventory::eType","SECONDARY_WEAPON",&sidearm_slot)!=DK2ML_OK ||
+       api->GetEnumValue("eEquipmentState","FIREARM_STATE_GUARDED_TO_READIED",&raising_state)!=DK2ML_OK ||
+       api->GetEnumValue("eEquipmentState","FIREARM_STATE_RELOADING_TO_READIED",&reload_finish_state)!=DK2ML_OK ||
+       raising_state!=4 || reload_finish_state!=11 ||
        primary_slot!=PRIMARY_SLOT || sidearm_slot!=SIDEARM_SLOT ||
-       client_wall_type!=image+CLIENT_WALL_TYPE_RVA)return 1;
-    if(human_type!=image+0x292bd0 ||
+       client_wall_type!=image+(game_113?0xc9450:CLIENT_WALL_TYPE_RVA))return 1;
+    if(human_type!=image+(game_113?0x2b77d0:0x292bd0) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
@@ -619,6 +706,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetFieldOffset("AI::sFirearmTarget","state")!=0x10 ||
        api->GetFieldOffset("AI::sFirearmTarget::sState","radius")!=0x28)return 1;
     create_command=(void *)api->ResolveSymbol("Human_Server::CreateQueueCommand");
+    create_priority_command=(void *)api->ResolveSymbol("Human_Server::CreateQueueHighPrioCommand");
+    process_equip=api->ResolveSymbol("Human_Server::ProcessCmdItemEquip");
     remove_command=(void *)api->ResolveSymbol("StaticQueue<Human_Server::sCommand,32>::Remove");
     process_area=api->ResolveSymbol("Human_Server::ProcessCmdAreaSuppression");
     aim_in_direction=(void *)api->ResolveSymbol("Human_Server::CmdAimInDirection");
@@ -628,14 +717,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     int64_t enum_float=0;
     if(!imgui_slider || api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&enum_float)!=DK2ML_OK)return 1;
     float_type=(int)enum_float;
+    int64_t enum_int;
+    if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_S32",&enum_int)!=DK2ML_OK)return 1;
+    int_type=(int)enum_int;
     disable_action=(void *)api->ResolveSymbol("ActionWP_Server::Disable");
     move_origin=(void *)api->ResolveSymbol("ActionWP_Server::MoveToOwnerOrigin");
     create_waypoint_button=(void *)api->ResolveSymbol("CreateWaypointUIButton");
-    if((uintptr_t)create_command!=image+0x29f910 || (uintptr_t)remove_command!=image+0x2b0220 ||
-       (uintptr_t)process_area!=image+0x2a34c0 || (uintptr_t)disable_action!=image+0x285680 ||
-       (uintptr_t)move_origin!=image+0x289680 || (uintptr_t)aim_in_direction!=image+0x29f610 ||
-       !imgui_checkbox || !imgui_text || (uintptr_t)create_waypoint_button!=image+0xfb4b0 ||
-       client_human_type!=image+0xab830 || client_action_type!=image+0x98050)return 1;
+    if((uintptr_t)create_command!=image+(game_113?0x2c6ed0:0x29f910) || (uintptr_t)create_priority_command!=image+(game_113?0x2c7120:0x29fb30) ||
+       (uintptr_t)process_equip!=image+(game_113?0x2c9320:0x2a1910) || (uintptr_t)remove_command!=image+(game_113?0x2d6970:0x2b0220) ||
+       (uintptr_t)process_area!=image+(game_113?0x2cabd0:0x2a34c0) || (uintptr_t)disable_action!=image+(game_113?0x2a6f50:0x285680) ||
+       (uintptr_t)move_origin!=image+(game_113?0x2ac810:0x289680) || (uintptr_t)aim_in_direction!=image+(game_113?0x2c6a10:0x29f610) ||
+       !imgui_checkbox || !imgui_text || (uintptr_t)create_waypoint_button!=image+(game_113?0x1092f0:0xfb4b0) ||
+       client_human_type!=image+(game_113?0xaa980:0xab830) || client_action_type!=image+(game_113?0x933e0:0x98050))return 1;
     const wchar_t *dir=api->GetConfigDir();
     if(dir && wcslen(dir)+13<MAX_PATH) {
         swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
@@ -644,8 +737,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         wchar_t value[48];
         GetPrivateProfileStringW(L"Targeting",L"MinimumDistanceMeters",L"1.0",value,48,config);minimum_distance=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Targeting",L"AimRadiusMeters",L"0.15",value,48,config);aim_radius=wcstof(value,NULL);
-        GetPrivateProfileStringW(L"Intensity",L"SuppressionNearMiss",L"12.0",value,48,config);near_miss_suppression=wcstof(value,NULL);
-        GetPrivateProfileStringW(L"Intensity",L"SuppressiveFireSuppressionPerSecond",L"100.0",value,48,config);area_suppression_rate=wcstof(value,NULL);
+        GetPrivateProfileStringW(L"Intensity",L"SuppressionNearMiss",L"4.0",value,48,config);near_miss_suppression=wcstof(value,NULL);
+        GetPrivateProfileStringW(L"Intensity",L"SuppressiveFireSuppressionPerSecond",L"50.0",value,48,config);area_suppression_rate=wcstof(value,NULL);
         GetPrivateProfileStringW(L"Firing",L"SuppressionRoundsPerSecond",L"3.0",value,48,config);suppression_fire_rate=wcstof(value,NULL);
     }
     normalize_settings();
@@ -664,37 +757,40 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.label="Aiming-area radius (m)";o.tooltip="Radius used for the aiming preview and native area-fire shot spread. Does not change the suppression-effect radius.";
     o.value=&aim_radius;o.min=0.05f;o.max=0.9f;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
-    o.label="Near-miss suppression";o.tooltip="suppressionNearMiss: global suppression per near miss before native scaling; both sides. Applies immediately and overrides XML for this value.";
-    o.value=&near_miss_suppression;o.min=0;o.max=100;
+    o.type=DK2ML_OPTION_INT;o.label="Near-miss suppression (base game: 2)";
+    o.tooltip="Global suppression per near miss before native scaling. Applies to both sides.";
+    o.value=&near_miss_option;o.min=1;o.max=10;o.onChange=intensity_changed;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
-    o.label="Suppressive-fire suppression per second";o.tooltip="suppressiveFireSuppressionPerSecond: global area-fire buildup per second; both sides. Applies immediately, including native stationary suppression.";
-    o.value=&area_suppression_rate;o.min=0;o.max=500;
+    o.type=DK2ML_OPTION_CHOICE;o.label="Suppressive-fire buildup (base game: 25/sec)";
+    o.tooltip="Global area-fire buildup per second, including native stationary suppression. Applies to both sides.";
+    o.value=&buildup_option;o.choices=buildup_choices;o.choiceCount=sizeof buildup_choices/sizeof *buildup_choices;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
+    o.type=DK2ML_OPTION_FLOAT;o.choices=NULL;o.choiceCount=0;o.onChange=changed;
     o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip="Maximum firing rate during this module's suppression, including within bursts. 0 = unlimited. Slower guns and normal fire are unchanged. Applies to subsequent shots and saves automatically.";
     o.value=&suppression_fire_rate;o.min=0;o.max=15;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     if(api->PublishInterface("Rake5000.Settings.MovingSuppression",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
     if(!create_preview_copy())return 1;
-    if(!hook("ActionWP_Server::DoAction",0x285840,action_pre,NULL) ||
-       !hook("ActionWP_Server::Disable",0x285680,disable_pre,NULL) ||
-       !hook("ActionWP_Server::ActionSuppressionEnd",0x286910,end_pre,NULL) ||
-       !hook("Human_Server::OnActionWaypointCollision",0x2aee70,collision_pre,collision_post) ||
+    if(!hook("ActionWP_Server::DoAction",(game_113?0x2a70d0:0x285840),action_pre,NULL) ||
+       !hook("ActionWP_Server::Disable",(game_113?0x2a6f50:0x285680),disable_pre,NULL) ||
+       !hook("ActionWP_Server::ActionSuppressionEnd",(game_113?0x2a8bf0:0x286910),end_pre,NULL) ||
+       !hook("Human_Server::OnActionWaypointCollision",(game_113?0x2d52d0:0x2aee70),collision_pre,collision_post) ||
        !hook("Human_Server::UpdateOrientationOnWaypoints",0x299380,orientation_pre,NULL) ||
-       !hook("Human_Server::ProcessCmdAreaSuppression",0x2a34c0,area_pre,area_post) ||
-       !hook("AI::Human_TryShootingFirearm",0x272be0,shot_pre,shot_post) ||
-       !hook("Firearm::Fire",0x2bddc0,fire_rate_pre,fire_rate_post) ||
-       !hook("AI::sFirearmTarget::ResetAttackSequence",0x272430,sequence_pre,sequence_post) ||
+       !hook("Human_Server::ProcessCmdAreaSuppression",(game_113?0x2cabd0:0x2a34c0),area_pre,area_post) ||
+       !hook("AI::Human_TryShootingFirearm",(game_113?0x290730:0x272be0),shot_pre,shot_post) ||
+       !hook("Firearm::Fire",(game_113?0x2e63a0:0x2bddc0),fire_rate_pre,fire_rate_post) ||
+       !hook("AI::sFirearmTarget::ResetAttackSequence",(game_113?0x290400:0x272430),sequence_pre,sequence_post) ||
        !hook("FillUtilityOptions",0xfb7a0,utility_pre,utility_post) ||
-       !hook("CreateWaypointUIButton",0xfb4b0,button_pre,button_post) ||
-       !hook("ObjectLibrary::MergeGameplaySettings",0x23faa0,NULL,gameplay_settings_post) ||
-       !hook("sActionWP::GetLookAtDir",0x1e2a00,look_direction_pre,NULL) ||
-       !hook("GameInput::Button1_Drag",0x132c00,drag_pre,drag_post) ||
-       !hook("Human_Client::StartPathEdit",0xb9860,path_edit_pre,NULL) ||
-       !hook("ActionWP_Client::UpdateSuppressionTrajectory",0x9ffd0,preview_pre,NULL) ||
-       !hook("ActionWP_Client::GetSuppressiveFireConeAngle",0xa0fc0,cone_pre,NULL) ||
-       !hook("ActionWP_Client::UpdateGrenadeHighlight",0xa0610,highlight_pre,highlight_post) ||
+       !hook("CreateWaypointUIButton",(game_113?0x1092f0:0xfb4b0),button_pre,button_post) ||
+       !hook("ObjectLibrary::MergeGameplaySettings",(game_113?0x25a2d0:0x23faa0),NULL,gameplay_settings_post) ||
+       !hook("sActionWP::GetLookAtDir",(game_113?0x1f5430:0x1e2a00),look_direction_pre,NULL) ||
+       !hook("GameInput::Button1_Drag",(game_113?0x139980:0x132c00),drag_pre,drag_post) ||
+       !hook("Human_Client::StartPathEdit",(game_113?0xb8d70:0xb9860),path_edit_pre,NULL) ||
+       !hook("ActionWP_Client::UpdateSuppressionTrajectory",(game_113?0x9bec0:0x9ffd0),preview_pre,NULL) ||
+       !hook("ActionWP_Client::GetSuppressiveFireConeAngle",(game_113?0x9cff0:0xa0fc0),cone_pre,NULL) ||
+       !hook("ActionWP_Client::UpdateGrenadeHighlight",(game_113?0x9c4e0:0xa0610),highlight_pre,highlight_post) ||
        !hook("ActionWP_Server::OnClientChangedAction",0x285000,changed_action_pre,changed_action_post))return 1;
     apply_intensity();
-    api->Log("Moving Suppression 0.7.0 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
+    api->Log("Moving Suppression 0.8.0 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
     return 0;
 }

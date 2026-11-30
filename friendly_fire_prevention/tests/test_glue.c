@@ -5,7 +5,6 @@
 #include <wchar.h>
 #include <string.h>
 #define GetCurrentProcess test_GetCurrentProcess
-#define GetModuleHandleW test_GetModuleHandleW
 #define ReadProcessMemory test_ReadProcessMemory
 #define VirtualQuery test_VirtualQuery
 #define VirtualAlloc test_VirtualAlloc
@@ -21,14 +20,18 @@ HANDLE GetCurrentProcess(void) {return (HANDLE)1;}
 static unsigned char *fixture_image;
 static bool fixture_wrong_anchor;
 static const void *unreadable_address;
-HMODULE GetModuleHandleW(const wchar_t *name) {(void)name;return (HMODULE)fixture_image;}
 static void *fixture_resolve(const char *name){
  (void)name;return fixture_image+0x187f70+(fixture_wrong_anchor?1:0);
 }
 BOOL ReadProcessMemory(HANDLE p,const void *src,void *dst,SIZE_T n,SIZE_T *got) {
  (void)p;if(!src||!dst||src==unreadable_address)return 0;memcpy(dst,src,n);if(got)*got=n;return 1;
 }
-SIZE_T VirtualQuery(const void *p,MEMORY_BASIC_INFORMATION *out,SIZE_T n) {(void)p;(void)out;(void)n;return 0;}
+SIZE_T VirtualQuery(const void *p,MEMORY_BASIC_INFORMATION *out,SIZE_T n) {
+ if(p!=fixture_resolve("GameClient::UpdateCamera")||n<sizeof *out)return 0;
+ memset(out,0,sizeof *out);
+ out->AllocationBase=fixture_image;
+ return sizeof *out;
+}
 void *VirtualAlloc(void *p,SIZE_T n,DWORD a,DWORD prot) {(void)p;(void)n;(void)a;(void)prot;return NULL;}
 BOOL VirtualFree(void *p,SIZE_T n,DWORD mode) {(void)p;(void)n;(void)mode;return 1;}
 BOOL VirtualProtect(void *p,SIZE_T n,DWORD prot,DWORD *old) {(void)p;(void)n;(void)prot;if(old)*old=0;return 0;}
@@ -65,42 +68,56 @@ static void test_reload_lifetime(void) {
  idle_holds[0]=valid;assert(!suppress_idle_ready(weapon,999)); /* clock rewind */
  idle_holds[0]=valid;assert(!suppress_idle_ready(weapon,1201)); /* expiry */
  idle_holds[0]=valid;assert(suppress_idle_ready(weapon,1000));
- close_pairs[0].shooter=human;map_loaded(NULL,NULL);
- assert(!idle_holds[0].active&&!close_pairs[0].shooter);assert(!suppress_idle_ready(weapon,1000));
+ map_loaded(NULL,NULL);
+ assert(!idle_holds[0].active);assert(!suppress_idle_ready(weapon,1000));
  idle_holds[0]=valid;unreadable_address=weapon+0x2c;assert(!suppress_idle_ready(weapon,1000));unreadable_address=NULL;
  server_slot=NULL;assert(!ready_should_be_suppressed(weapon));
  puts("FFP reload lifetime regressions: PASS (current, removed, reused, unreadable AI/weapon, ownership, target, clock, expiry, map reset)");
-}
-static void test_idle_release_delay(void) {
- IdleHold hold={0};
- idle_release_delay_ms=1000;
- update_idle_hold(&hold,true,100);
- update_idle_hold(&hold,false,180);
- assert(idle_hold_in_effect(&hold,1179));
- update_idle_hold(&hold,false,1180);
- assert(!hold.active);
- update_idle_hold(&hold,false,1181);
- assert(!hold.active);
- update_idle_hold(&hold,true,1200);
- update_idle_hold(&hold,false,1250);
- update_idle_hold(&hold,true,1300);
- update_idle_hold(&hold,false,1350);
- assert(idle_hold_in_effect(&hold,2349)&&!idle_hold_in_effect(&hold,2350));
- idle_release_delay_ms=0;
- update_idle_hold(&hold,true,2400);
- assert(hold.active);
- update_idle_hold(&hold,false,2401);
- assert(!hold.active);
- idle_release_delay_ms=150;
- update_idle_hold(&hold,true,UINT32_MAX-10);
- update_idle_hold(&hold,false,UINT32_MAX-5);
- assert(idle_hold_in_effect(&hold,143)&&!idle_hold_in_effect(&hold,144));
- puts("FFP idle release: PASS (clear transition, full delay, reblock, zero delay, clock wrap).");
 }
 static bool fixture_lane(void *proxy,uint64_t endpoint,float margin,bool extra){
  (void)endpoint;(void)extra;
  assert(margin==0);
  return i32(proxy,0x138)==1;
+}
+static bool fixture_teammate_lane(void *proxy,uint64_t endpoint,float margin,bool extra){
+ (void)endpoint;(void)margin;(void)extra;
+ return i32(proxy,0x138)==0;
+}
+static void test_moving_ready_requests(void){
+ unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},weapon[0x60]={0},
+  teammate[0x200]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
+ unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
+ server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
+ native_lane=fixture_teammate_lane;
+ game_113=true;module_enabled=true;
+ reset_runtime_holds();
+ putint(human,0x10,2);putint(teammate,0x10,3);
+ putptr(server,0x2e8+2*8,human);putptr(server,0x2e8+3*8,teammate);
+ putptr(node,0x18,teammate);putptr(human,0x1398,weapon);
+ putptr(human,0x14c0,brain);putptr(brain,8,human);putptr(weapon,0x20,definition);
+ float health=100,forward=1,nearby=2,far=10;
+ memcpy(human+0x28,&health,4);memcpy(teammate+0x28,&health,4);
+ memcpy(human+0x240,&forward,4);memcpy(teammate+0x6c,&nearby,4);
+ memcpy(target+0x6c,&far,4);putptr(shot,0,target);
+ putint(weapon,0x2c,3);
+ DK2ML_Regs ready={.rcx=(uintptr_t)human};
+ assert(refresh_idle_hold(human,brain,weapon,1000));
+ for(int t=1100;t<=2100;t+=100){
+  putint(server,8,t);
+  assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL&&i32(weapon,0x2c)==3);
+ }
+ head=NULL;putint(server,8,2200);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ head=node;putint(weapon,0x2c,6);
+ DK2ML_Regs shoot={.rcx=(uintptr_t)human,.rdx=(uintptr_t)shot};
+ assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL&&ptr(shot,0x30)==teammate);
+ assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
+ shoot_post(&shoot,NULL);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ reset_runtime_holds();
+ game_113=false;native_lane=NULL;
+ server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;
+ puts("FFP 1.13 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
 }
 static void test_hvt_ready_hold(void){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},
@@ -123,6 +140,16 @@ static void test_hvt_ready_hold(void){
  assert(think_pre(&think,NULL)==DK2ML_CALL_ORIGINAL);
  assert(find_blocker_mode(human,shot,LANE_IDLE)==hvt);
  assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
+ game_113=true;ready.rcx=(uintptr_t)human;
+ assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
+ uint64_t stack[1]={(uintptr_t)game_image+IDLE_CALL_113+5};
+ DK2ML_Regs reload={.rcx=(uintptr_t)human,.stack=stack};
+ assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==(uintptr_t)brain);
+ reload.rdx=1;
+ assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
+ reload.rdx=0;stack[0]++;
+ assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
+ game_113=false;ready.rcx=(uintptr_t)weapon;
  putint(hvt,0x1fc,0x20);
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
  hvt[0x151e]=1;
@@ -171,9 +198,9 @@ static void test_hvt_bullet_filter(void) {
 }
 int main(void) {
  test_reload_lifetime();
- test_idle_release_delay();
  test_hvt_bullet_filter();
  test_hvt_ready_hold();
+ test_moving_ready_requests();
  unsigned char hvt[0x1558]={0};
  assert(!skip_crouched_hvt(hvt,0));
  assert(skip_crouched_hvt(hvt,0x20));
@@ -217,7 +244,6 @@ int main(void) {
  assert(valid_scan_range(100.0f)==30.0f);
  assert(additional_lane_clearance==0.40f);
  assert(idle_obstruction_scan_range==10.0f);
- assert(idle_release_delay_ms==150);
  wcscpy(settings_file,L"C:\\test.ini");
  assert(Rake5000FFP_SetAdditionalLaneClearance(0.75f));
  assert(additional_lane_clearance==0.75f);
@@ -229,24 +255,10 @@ int main(void) {
  assert(idle_obstruction_scan_range==18.5f);
  assert(wcscmp(saved_key,L"IdleObstructionScanRangeMeters")==0);
  assert(wcscmp(saved_value,L"18.500")==0);
- assert(Rake5000FFP_SetIdleReleaseDelay(0.35f));
- assert(idle_release_delay_ms==350);
- assert(wcscmp(saved_key,L"IdleReleaseDelayMs")==0);
- assert(wcscmp(saved_value,L"350")==0);
- assert(Rake5000FFP_SetIdleReleaseDelay(-1.0f));
- assert(idle_release_delay_ms==0);
- assert(Rake5000FFP_SetIdleReleaseDelay(3.0f));
- assert(idle_release_delay_ms==1000);
- additional_lane_clearance=0.4f;idle_obstruction_scan_range=10.0f;idle_release_delay_ms=150;
-
- safe_zone_delay_ms=500;
- reset_runtime_holds();
- void *shooter=(void *)(uintptr_t)0x10000,*buddy=(void *)(uintptr_t)0x20000;
- assert(!close_zone_ready(shooter,1,buddy,2,1000,true));
- assert(!close_zone_ready(shooter,1,buddy,2,1499,true));
- assert(close_zone_ready(shooter,1,buddy,2,1500,true));
- assert(!close_zone_ready(shooter,1,buddy,2,1501,false));
- assert(!close_zone_ready(shooter,1,buddy,2,1600,true));
+ assert(Rake5000FFP_GetIdleReleaseDelay()==0.0f && !Rake5000FFP_SetIdleReleaseDelay(0.35f));
+ assert(Rake5000FFP_GetSafeZoneDelay()==0.0f && !Rake5000FFP_SetSafeZoneDelay(0.5f));
+ additional_lane_clearance=0.4f;idle_obstruction_scan_range=10.0f;
+ unsigned char *shooter=(void *)(uintptr_t)0x10000,*buddy=(void *)(uintptr_t)0x20000;
  DK2ML_Regs r={0};
  r.rcx=0xdeadbeef;
  assert(idle_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);

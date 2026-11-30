@@ -3,8 +3,9 @@
 #include <wchar.h>
 #include <stdio.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
+#include "waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.2.30-dev","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.2.43-dev","Rake5000","",112);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -31,6 +32,9 @@ DK2ML_EXPORT void Rake5000GameplayTweaksWithoutOverlay(void){}
 
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(!loader||loader->apiVersion<3)return 1;
+    unsigned game_version=loader->GetGameVersion();
+    if(game_version!=112&&game_version!=113)return 1;
+    bool preview_113=game_version==113;
     const wchar_t *legacy[]={L"Rake5000ControlHVTs",L"Rake5000FriendlyFirePrevention",L"Rake5000SolidCharacters",L"Rake5000ReloadWhileMoving",L"Rake5000MovingSuppression",L"Rake5000PauseOnContact"};
     // Refuse before installing hooks if a legacy copy is already loaded.
     for(unsigned i=0;i<6;i++){
@@ -65,6 +69,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         feature_api[i]=*loader;feature_api[i].GetConfigDir=get_config[i];
     }
     for(unsigned i=0;i<6;i++){
+        if(preview_113&&(initialize[i]==gameplay_hvt_init ||
+                         initialize[i]==gameplay_suppression_init))continue;
         if(initialize[i](&feature_api[i],info) ||
            (initialize[i]==gameplay_reload_init && gameplay_moving_throws_add_option(loader))){
             gameplay_friendly_fire_rollback();
@@ -73,7 +79,20 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         }
     }
 
-    if(gameplay_pie_init(loader,info)||gameplay_moving_throws_init(loader)){gameplay_friendly_fire_rollback();return 1;}
-    loader->Log("Gameplay Tweaks ready: ControlHVTs, Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Suppression, Pause On Contact, Pie Targeting, Moving Throws.");
+    if(gameplay_pie_init(loader,info)||gameplay_moving_throws_init(loader)){
+        gameplay_friendly_fire_rollback();
+        return 1;
+    }
+    if(!gameplay_install_waypoint_movement(loader)){
+        gameplay_friendly_fire_rollback();
+        loader->Log("Gameplay Tweaks initialization failed at the waypoint movement boundary.");
+        return 1;
+    }
+    if(preview_113){
+        loader->Log("Gameplay Tweaks ready (1.13 preview): Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Throws, Pause On Contact, Pie Targeting.");
+        loader->Log("Gameplay Tweaks features pending 1.13 port: NPC Control, Moving Suppression.");
+    }else{
+        loader->Log("Gameplay Tweaks ready: ControlHVTs, Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Suppression, Pause On Contact, Pie Targeting, Moving Throws.");
+    }
     return 0;
 }

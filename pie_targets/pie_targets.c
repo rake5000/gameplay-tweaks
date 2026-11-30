@@ -10,21 +10,29 @@
 #include "native_site.h"
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
-static bool pie_enabled=true,pie_installed;
+static bool pie_enabled=true,pie_installed,pie_modern;
 static uintptr_t pie_brightness_site;
 static const unsigned char pie_brightness_original[]={
  0xf3,0x44,0x0f,0x5f,0xd9,                    // maxss xmm11, xmm1
  0xf3,0x44,0x0f,0x11,0x9d,0x18,0x02,0,0      // movss [rbp+0x218], xmm11
 };
+static const unsigned char pie_brightness_original_113[]={
+ 0x45,0x0f,0x57,0xe4,        // xorps xmm12, xmm12
+ 0xf3,0x0f,0x5e,0xc1,        // divss xmm0, xmm1
+ 0xf3,0x0f,0x5d,0xd0,        // minss xmm2, xmm0
+ 0xf3,0x44,0x0f,0x5f,0xe2   // maxss xmm12, xmm2
+};
 bool pie_full_brightness=true;
 void *pie_brightness_resume;
 extern void pie_brightness_bridge(void);
+extern void pie_brightness_bridge_113(void);
 static wchar_t pie_config[MAX_PATH];
 static bool (*pie_hidden)(void*);
 static bool (*pie_checkbox)(const char*,bool*);
 static void (*pie_text)(const char*,...);
 void *pie_accept,*pie_reject;
 extern void pie_target_bridge(void);
+extern void pie_target_bridge_113(void);
 static bool pie_read(uintptr_t p,void *out,size_t size){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,size,&got)&&got==size;}
 static uintptr_t pie_ptr(uintptr_t p){uintptr_t v=0;pie_read(p,&v,8);return v;}
 static unsigned pie_u32(uintptr_t p){unsigned v=0;pie_read(p,&v,4);return v;}
@@ -37,13 +45,16 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  if(native||!pie_enabled)return native;
  if(!(type==1||type==2||type==3||(type==0&&pie_byte(templ+0x37d))))return false;
  if(!pie_alive(human)||!pie_hidden||pie_hidden((void*)human))return false;
- uintptr_t client=pie_ptr(pie_image+0xff0ea8),server=pie_ptr(pie_image+0xff2838);
+ uintptr_t client=pie_ptr(pie_image+(pie_modern?0x105d3f0:0xff0ea8));
+ uintptr_t server=pie_ptr(pie_image+(pie_modern?0x105f398:0xff2838));
+ bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
-    pie_ptr(pie_image+0x137cdb8)||pie_ptr(client+0xfe2e0+0x18))return false;
- unsigned owner_id=pie_u32(waypoint+0x220),id=pie_u32(human+0x10),index=pie_u32(client+0x10581c);
+    replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
+ unsigned owner_id=pie_u32(waypoint+0x220),id=pie_u32(human+0x10);
+ unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
- if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+0xab830||!pie_alive(owner)||
+ if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?0xaa980:0xab830)||!pie_alive(owner)||
     pie_u32(pie_ptr(owner+0x20)+0x100)!=0||!pie_byte(owner+0x333)||
     !(pie_u32(owner+0x32c)&(1u<<index)))return false;
  if(pie_ptr(client+0x2e8+8*(uintptr_t)id)!=human)return false;
@@ -72,11 +83,14 @@ static const R5K_ResettableSettingsModule pie_settings={
 };
 static bool pie_install(void){
  unsigned char original[sizeof pie_original];
- if(!pie_read(pie_site,original,sizeof original)||memcmp(original,pie_original,sizeof original))return false;
+ _Static_assert(sizeof pie_original==sizeof pie_original_113,"Pie patch length");
+ const unsigned char *expected=pie_modern?pie_original_113:pie_original;
+ if(!pie_read(pie_site,original,sizeof original)||memcmp(original,expected,sizeof original))return false;
  unsigned char jump[sizeof pie_original];memset(jump,0x90,sizeof jump);
  const unsigned char prefix[]={0xff,0x25,0,0,0,0};memcpy(jump,prefix,6);
- void *bridge=(void*)pie_target_bridge;memcpy(jump+6,&bridge,8);
- pie_accept=(void*)(pie_site+31);pie_reject=(void*)(pie_site+41);
+ void *bridge=pie_modern?(void*)pie_target_bridge_113:(void*)pie_target_bridge;
+ memcpy(jump+6,&bridge,8);
+ pie_accept=(void*)(pie_site+31);pie_reject=(void*)(pie_site+(pie_modern?36:41));
  DWORD protection,ignored;
  if(!VirtualProtect((void*)pie_site,sizeof jump,PAGE_EXECUTE_READWRITE,&protection))return false;
  memcpy((void*)pie_site,jump,sizeof jump);
@@ -84,17 +98,20 @@ static bool pie_install(void){
  FlushInstructionCache(GetCurrentProcess(),(void*)pie_site,sizeof jump);return true;
 }
 static bool pie_install_brightness(void){
- unsigned char original[sizeof pie_brightness_original];
- if(!pie_read(pie_brightness_site,original,sizeof original)||
-    memcmp(original,pie_brightness_original,sizeof original))return false;
- unsigned char jump[sizeof pie_brightness_original]={0xff,0x25,0,0,0,0};
- void *bridge=(void*)pie_brightness_bridge;memcpy(jump+6,&bridge,8);
+ unsigned char original[sizeof pie_brightness_original_113];
+ const unsigned char *expected=pie_modern?pie_brightness_original_113:pie_brightness_original;
+ size_t size=pie_modern?sizeof pie_brightness_original_113:sizeof pie_brightness_original;
+ if(!pie_read(pie_brightness_site,original,size)||memcmp(original,expected,size))return false;
+ unsigned char jump[sizeof pie_brightness_original_113]={0xff,0x25,0,0,0,0};
+ void *bridge=pie_modern?(void*)pie_brightness_bridge_113:(void*)pie_brightness_bridge;
+ memcpy(jump+6,&bridge,8);
+ memset(jump+14,0x90,size-14);
  DWORD protection,ignored;
- if(!VirtualProtect((void*)pie_brightness_site,sizeof jump,PAGE_EXECUTE_READWRITE,&protection))return false;
- pie_brightness_resume=(void*)(pie_brightness_site+sizeof original);
- memcpy((void*)pie_brightness_site,jump,sizeof jump);
- VirtualProtect((void*)pie_brightness_site,sizeof jump,protection,&ignored);
- FlushInstructionCache(GetCurrentProcess(),(void*)pie_brightness_site,sizeof jump);
+ if(!VirtualProtect((void*)pie_brightness_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
+ pie_brightness_resume=(void*)(pie_brightness_site+size);
+ memcpy((void*)pie_brightness_site,jump,size);
+ VirtualProtect((void*)pie_brightness_site,size,protection,&ignored);
+ FlushInstructionCache(GetCurrentProcess(),(void*)pie_brightness_site,size);
  return true;
 }
 static void pie_frame(const DK2ML_Event *e,void *u){
@@ -105,13 +122,31 @@ static void pie_frame(const DK2ML_Event *e,void *u){
 }
 int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;pie_api=loader;
+ unsigned version=loader->GetGameVersion();
+ if(version!=112&&version!=113)return 1;
+ pie_modern=version==113;
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
- if(!capture||human!=capture-0x1349e0+0xab830)return 1;
- pie_image=capture-0x1349e0;pie_site=capture+0x245;
+ if(!capture)return 1;
+ pie_image=capture-(pie_modern?0x13b830:0x1349e0);
+ if(human!=pie_image+(pie_modern?0xaa980:0xab830))return 1;
+ if(pie_modern &&
+    (!loader->IsReplaying ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+0x105d3f0 ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+0x105f398 ||
+     loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
+     loader->GetFieldOffset("GameClient::Server","netAddr")!=0x18 ||
+     loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
+     loader->GetFieldOffset("ActionWP_Client","m_action")!=0x1f0 ||
+     loader->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
+     loader->GetFieldOffset("Human_Client","m_isSurrendered")!=0x332 ||
+     loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
+ pie_site=capture+(pie_modern?0x1c0:0x245);
  uintptr_t preview=(uintptr_t)pie_api->ResolveSymbol("GameRenderer::RenderPaths_HoverFOVPreview");
- pie_brightness_site=preview==pie_image+0x171160?preview+0x9dc:0;
- unsigned char original[sizeof pie_original];if(!pie_read(pie_site,original,sizeof original)||memcmp(original,pie_original,sizeof original))return 1;
+ pie_brightness_site=preview==pie_image+(pie_modern?0x17b400:0x171160)?preview+(pie_modern?0x72d:0x9dc):0;
+ unsigned char original[sizeof pie_original];
+ if(!pie_read(pie_site,original,sizeof original)||
+    memcmp(original,pie_modern?pie_original_113:pie_original,sizeof original))return 1;
  pie_hidden=(void*)pie_api->ResolveSymbol("Entity_Client::IsHiddenInFog");
  pie_checkbox=(void*)pie_api->ResolveSymbol("ImGui::Checkbox");pie_text=(void*)pie_api->ResolveSymbol("ImGui::Text");
  if(!pie_hidden||!pie_checkbox||!pie_text)return 1;

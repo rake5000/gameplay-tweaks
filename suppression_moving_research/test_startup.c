@@ -1,0 +1,107 @@
+#include <assert.h>
+#include "moving_suppression.c"
+
+static unsigned char human[0x1600],action[0x200],next_action[0x200],weapon[0x100],sidearm[0x100],template[0x300];
+static uintptr_t actions[2],human_vtable[2];
+static unsigned created,removed,disabled;
+static uintptr_t command_at(uintptr_t h,uint32_t i) {
+    return h+0x318+((U32(h,0x121c)+i)&31)*0x78;
+}
+static void *fake_create(void *hp,int type,void *callback,void *interrupted) {
+    uintptr_t h=(uintptr_t)hp;uint32_t n=U32(h,0x1218)-U32(h,0x121c);
+    if(n>=32)return NULL;
+    uintptr_t c=command_at(h,n);memset((void *)c,0,0x78);
+    U32(c,0)=type;PTR(c,0x68)=(uintptr_t)callback;PTR(c,0x70)=(uintptr_t)interrupted;
+    U32(h,0x1218)++;created++;return (void *)c;
+}
+static void *fake_priority(void *hp,int type,void *callback) {
+    uintptr_t h=(uintptr_t)hp;uint32_t n=U32(h,0x1218)-U32(h,0x121c),insert=0;
+    while(insert<n && *(uint8_t *)(command_at(h,insert)+0x60))insert++;
+    uintptr_t new_command=(uintptr_t)fake_create(hp,type,callback,NULL);if(!new_command)return NULL;
+    unsigned char saved[0x78];memcpy(saved,(void *)new_command,sizeof saved);
+    for(uint32_t i=n;i>insert;--i)memcpy((void *)command_at(h,i),(void *)command_at(h,i-1),0x78);
+    uintptr_t c=command_at(h,insert);memcpy((void *)c,saved,sizeof saved);*(uint8_t *)(c+0x60)=1;
+    return (void *)c;
+}
+static void fake_remove(void *qp,int index) {
+    uintptr_t h=(uintptr_t)qp-0x310;uint32_t n=U32(h,0x1218)-U32(h,0x121c);
+    assert(index>=0 && (uint32_t)index<n);
+    for(uint32_t i=(uint32_t)index;i+1<n;++i)memcpy((void *)command_at(h,i),(void *)command_at(h,i+1),0x78);
+    U32(h,0x1218)--;removed++;
+}
+static void fake_disable(void *a) {
+    DK2ML_Regs r={0};r.rcx=(uintptr_t)a;
+    assert(end_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL);U32(a,0x170)|=1;disabled++;
+}
+static void fake_move(void *a){(void)a;}
+static void setup(void) {
+    static unsigned char *memory,*server;
+    if(!memory){memory=calloc(1,0x1003ae0);server=calloc(1,0x2e8+12000*8);assert(memory&&server);}
+    image=(uintptr_t)memory;PTR(image,0xff2838)=(uintptr_t)server;
+    memset(server,0,0x2e8+12000*8);memset(human,0,sizeof human);memset(action,0,sizeof action);
+    memset(next_action,0,sizeof next_action);memset(weapon,0,sizeof weapon);memset(sidearm,0,sizeof sidearm);memset(template,0,sizeof template);
+    api=NULL;human_type=0x1234;human_vtable[1]=human_type;
+    PTR(human,0)=(uintptr_t)human_vtable;U32(human,0x10)=1;F32(human,0x28)=100;
+    PTR(server,0x2e8+8)=(uintptr_t)human;PTR(server,0x2e8+16)=(uintptr_t)action;
+    PTR(server,0x2e8+24)=(uintptr_t)next_action;
+    U32(action,0x10)=2;U32(action,0x13c)=SUPPRESSION;U32(action,0x16c)=1;U32(action,0x170)=2;U32(action,0x168)=PRIMARY_SLOT;
+    F32(action,0x150)=10;F32(action,0x158)=20;
+    U32(next_action,0x10)=3;U32(next_action,0x13c)=6;U32(next_action,0x16c)=1;
+    actions[0]=(uintptr_t)action;actions[1]=(uintptr_t)next_action;PTR(human,0x1530)=(uintptr_t)actions;U32(human,0x1538)=1;
+    PTR(human,0x1398)=PTR(human,0x12c8)=(uintptr_t)weapon;PTR(human,0x12e8)=(uintptr_t)sidearm;
+    PTR(weapon,0x20)=PTR(sidearm,0x20)=(uintptr_t)template;U32(weapon,0x2c)=3;U32(sidearm,0x2c)=3;
+    enabled=all_firearms=true;process_area=(void *)0x12345678;process_equip=(void *)0x23456789;
+    create_command=fake_create;create_priority_command=fake_priority;remove_command=fake_remove;disable_action=fake_disable;move_origin=fake_move;
+    created=removed=disabled=0;memset(startup_trace,0,sizeof startup_trace);
+}
+static void tick(void) {
+    DK2ML_Regs r={0};r.rcx=(uintptr_t)action;
+    assert(action_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL);
+}
+static void transitions_do_not_cancel(void) {
+    /* Guarded -> raise -> ready -> firing prep -> firing -> reload -> ready. */
+    const uint32_t states[]={3,4,5,7,9,8,10,11,5,6,4,5};
+    for(unsigned position=0;position<3;++position) {
+        setup();U32(human,0x180)=position;tick();assert(created==1);
+        for(unsigned i=0;i<sizeof states/sizeof *states;++i) {
+            U32(weapon,0x2c)=states[i];tick();
+            assert(!disabled && U32(action,0x188)==ACTIVE && find_command((uintptr_t)human,2));
+        }
+        assert(created==1);
+    }
+}
+static void pending_reload_and_priority_work(void) {
+    setup();U32(weapon,0x2c)=8;tick();assert(managed((uintptr_t)action) && !created);
+    U32(weapon,0x2c)=10;tick();U32(weapon,0x2c)=11;tick();assert(!created && !disabled);
+    U32(weapon,0x2c)=5;tick();assert(created==1 && find_command((uintptr_t)human,2));
+    /* Interruptible idle work is preserved behind suppression, not a deadlock. */
+    setup();uintptr_t idle=(uintptr_t)fake_create(human,18,(void *)0x3333,NULL);U32(idle,4)=77;
+    tick();assert(U32(command_at((uintptr_t)human,0),8)==COMMAND_TAG);
+    assert(U32(command_at((uintptr_t)human,1),4)==77 && created==2);
+    tick();assert(created==2);fake_disable(action);
+    assert(U32(command_at((uintptr_t)human,0),4)==77 && removed==1);
+    /* Native protected commands retain priority and finish normally. */
+    setup();uintptr_t reload=(uintptr_t)fake_create(human,19,(void *)0x4444,NULL);*(uint8_t *)(reload+0x60)=1;
+    tick();assert(U32(command_at((uintptr_t)human,0),0)==19 && U32(command_at((uintptr_t)human,1),8)==COMMAND_TAG);
+    fake_remove(human+0x310,0);tick();assert(created==2 && U32(command_at((uintptr_t)human,0),8)==COMMAND_TAG);
+}
+static void equip_progress_and_cancellation(void) {
+    setup();U32(action,0x168)=SIDEARM_SLOT;tick();assert(created==1 && has_equip((uintptr_t)human,2));
+    assert(U32(command_at((uintptr_t)human,0),0x58)==SIDEARM_SLOT);
+    tick();assert(created==1); /* No duplicate equip while changing out/in. */
+    PTR(human,0x1398)=(uintptr_t)sidearm;U32(sidearm,0x2c)=1;tick();assert(created==1 && !disabled);
+    U32(sidearm,0x2c)=3;fake_remove(human+0x310,0);tick();
+    uintptr_t fire=find_command((uintptr_t)human,2);assert(fire && U32(fire,0x58)==SIDEARM_SLOT);
+    PTR(human,0x1398)=(uintptr_t)weapon;tick();assert(disabled==1 && !find_command((uintptr_t)human,2));
+    /* Reaching the next explicit action still cancels even during equip. */
+    setup();U32(action,0x168)=SIDEARM_SLOT;tick();U32(human,0x1538)=2;
+    DK2ML_Regs collision={0};collision.rcx=(uintptr_t)human;collision.rdx=(uintptr_t)next_action;
+    collision_pre(&collision,NULL);assert(U32(action,0x13c)==6);disable_pre(&(DK2ML_Regs){.rcx=(uintptr_t)action},NULL);
+    fake_disable(action);collision_post(&collision,NULL);assert(!has_equip((uintptr_t)human,2));
+    setup();tick();U32(human,0x1fc)=0x40;tick();assert(disabled==1); /* Sprint is a real cancellation. */
+}
+int main(void) {
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();
+    puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
+    return 0;
+}

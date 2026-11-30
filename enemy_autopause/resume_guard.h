@@ -6,10 +6,10 @@ static void resume_guard_request(ResumeGuard *guard,uintptr_t server,uint64_t no
     // Protect the small gap while the game's own pause command is in flight.
     *guard=(ResumeGuard){server,now+2000,true};
 }
-static void resume_guard_confirm(ResumeGuard *guard,uintptr_t server,uint64_t now,bool paused) {
+static void resume_guard_confirm(ResumeGuard *guard,uintptr_t server,uint64_t now,bool paused,uint64_t lockout_ms) {
     if(!guard->pending || guard->server!=server)return;
     if(paused && now<guard->until) {
-        guard->pending=false;guard->until=now+1000;
+        guard->pending=false;guard->until=now+lockout_ms;
     } else *guard=(ResumeGuard){0};
 }
 static bool resume_guard_blocks(const ResumeGuard *guard,uintptr_t server,uint64_t now) {

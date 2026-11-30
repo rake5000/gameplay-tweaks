@@ -10,12 +10,15 @@ __declspec(dllexport) const char *DESCRIPTION = "Standing troops keep moving dur
 static const DK2ML_API *api;
 static uintptr_t image;
 static uintptr_t human_get_type;
+static const uintptr_t *server_slot;
+static const uintptr_t *input_slot;
 static bool enabled = true;
 static wchar_t config[MAX_PATH];
 static bool (*imgui_checkbox)(const char *,bool *);
 static void (*imgui_text)(const char *,...);
 typedef struct {float x,y;} RwmVec2;
-static bool (*imgui_button)(const char *,const RwmVec2 *,int);
+static bool (*imgui_button_ex)(const char *,const RwmVec2 *,int);
+static bool (*imgui_button)(const char *,const RwmVec2 *);
 static char recovery_message[144];
 static bool (*process_reload)(void *, void *);
 /* Scoped to a native waypoint transition, never retained across player orders. */
@@ -25,7 +28,7 @@ static _Thread_local uintptr_t running_transition_action;
 #define PTR(p,o) (*(uintptr_t *)((uintptr_t)(p)+(o)))
 #define CUSTOM_RELOAD 0x524c
 static uintptr_t owner(uintptr_t action) {
-    uintptr_t server=PTR(image,0xff2838); /* verified RIP-relative entity table singleton */
+    uintptr_t server=*server_slot;
     if (!server) return 0;
     uint32_t id=U32(action,0x16c);
     if (id>=65536) return 0;
@@ -62,7 +65,7 @@ static bool reloading(uintptr_t h) {
 static bool release_retired_pie_view(uintptr_t h) {
     if(!(U32(h,0x1fc)&8)) return false;
     uint32_t id=U32(h,0x200);
-    uintptr_t server=PTR(image,0xff2838);
+    uintptr_t server=*server_slot;
     if(!id || id>=12000 || !server) return false;
     uintptr_t a=PTR(server,0x2e8+(uintptr_t)id*8);
     if(!a || U32(a,0x10)!=id || U32(a,0x16c)!=U32(h,0x10)) return false;
@@ -119,7 +122,7 @@ static void recover_selected(void) {
     if(api->IsReplaying() || api->GetGameState()!=8) {
         strcpy(recovery_message,"Open a live mission and select the affected trooper.");return;
     }
-    uintptr_t input=PTR(image,0xfe8a68),server=PTR(image,0xff2838);
+    uintptr_t input=*input_slot,server=*server_slot;
     if(!input || !server) {strcpy(recovery_message,"No selected live trooper.");return;}
     uint32_t id=U32(input,8);uintptr_t h=id>0 && id<12000?PTR(server,0x2e8+(uintptr_t)id*8):0;
     bool repaired=h && PTR(PTR(h,0),8)==human_get_type && U32(h,0x10)==id && recover_idle_aim(h);
@@ -190,7 +193,8 @@ static void draw_module_settings(void) {
     RWM_DRAW_RELATED_SETTINGS();
 #endif
     const RwmVec2 size={0,0};
-    if(imgui_button("Fix stuck aim (selected trooper)",&size,0)) recover_selected();
+    const char *label="Fix stuck aim (selected trooper)";
+    if(imgui_button ? imgui_button(label,&size) : imgui_button_ex(label,&size,0)) recover_selected();
     if(recovery_message[0]) imgui_text("%s",recovery_message);
 }
 static void reset_module_settings(void){
@@ -309,25 +313,43 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
+    unsigned version=api->GetGameVersion();
+#ifdef INSTALL_WAYPOINT_MOVEMENT
+    if(version!=112 && version!=113)return 1;
+#else
+    if(version!=112)return 1;
+#endif
+    bool modern=version==113;
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
-    imgui_button=(bool (*)(const char *,const RwmVec2 *,int))api->ResolveSymbol("ImGui::ButtonEx");
-    if(!imgui_checkbox||!imgui_text||!imgui_button)return 1;
+    imgui_button=modern?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
+    imgui_button_ex=modern?NULL:(void *)api->ResolveSymbol("ImGui::ButtonEx");
+    if(!imgui_checkbox||!imgui_text||(!imgui_button&&!imgui_button_ex))return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-0x187f70;
+    image=camera-(modern?0x1920e0:0x187f70);
     human_get_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
-    if(human_get_type!=image+0x292bd0) return 1;
+    server_slot=api->ResolveSymbol("g_pGameServer");
+    input_slot=api->ResolveSymbol("g_pGameInput");
+    if(human_get_type!=image+(modern?0x2b77d0:0x292bd0) ||
+       (uintptr_t)server_slot!=image+(modern?0x105f398:0xff2838) ||
+       (uintptr_t)input_slot!=image+(modern?0x1032e90:0xfe8a68)) return 1;
     if(api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_humanType")!=0x138 ||
        api->GetFieldOffset("Human_Server","m_lookLockOwner")!=0x200 ||
+       api->GetFieldOffset("Human_Server","m_moveSpeed")!=0x290 ||
+       api->GetFieldOffset("Human_Server","m_targetMoveSpeed")!=0x298 ||
+       api->GetFieldOffset("Human_Server","m_inventory")!=0x12c0 ||
+       api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
+       api->GetFieldOffset("Human_Server","m_actionWaypoints")!=0x1528 ||
+       api->GetFieldOffset("Equipment","m_state")!=0x2c ||
        api->GetFieldOffset("GameInput","m_selectedEntityId")!=8 ||
        api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c ||
        api->GetFieldOffset("Firearm","m_shootsBullets")!=0x47 ||
        api->GetFieldOffset("Firearm","m_isCurrentlyCyclicReloading")!=0x44) return 1;
     process_reload=(void *)api->ResolveSymbol("Human_Server::ProcessCmdFirearmReload");
-    if((uintptr_t)process_reload!=image+0x2a0f90) return 1;
+    if((uintptr_t)process_reload!=image+(modern?0x2c8950:0x2a0f90)) return 1;
     const wchar_t *dir=api->GetConfigDir();
     if(dir && wcslen(dir)+13<MAX_PATH) {
         swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
@@ -338,14 +360,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip="Experimental: standing friendly troops reload magazines while moving. Running slows to walking until the reload ends. Reloads with go codes retain normal behavior.";o.value=&enabled;o.onChange=changed;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
     if(api->PublishInterface("Rake5000.Settings.ReloadWhileMoving",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",0x2aee70,collision_pre,collision_post) ||
-       !hook("ActionWP_Server::DoAction",0x285840,action_pre,action_post) ||
-       !hook("ActionWP_Server::ActionReload",0x288a00,reload_pre,NULL) ||
-       !hook("ActionWP_Server::ActionReloadEnd",0x288d60,end_pre,NULL) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",modern?0x2d52d0:0x2aee70,collision_pre,collision_post) ||
+       !hook("ActionWP_Server::DoAction",modern?0x2a70d0:0x285840,action_pre,action_post) ||
+       !hook("ActionWP_Server::ActionReload",modern?0x2abcb0:0x288a00,reload_pre,NULL) ||
+       !hook("ActionWP_Server::ActionReloadEnd",modern?0x2abf80:0x288d60,end_pre,NULL) ||
+#ifdef INSTALL_WAYPOINT_MOVEMENT
+       !INSTALL_WAYPOINT_MOVEMENT(api,move_pre,move_post) ||
+#else
        !hook("Human_Server::UpdateWaypointsMove",0x298580,move_pre,move_post) ||
-       !hook("Human_Server::ProcessCmdSprinting",0x2a6bd0,sprint_pre,NULL)) return 1;
-    void *snapshot=api->ResolveSymbol("Human_Server::Net_SerializeStateWrite");
-    if(!snapshot || api->CreateSafeHook(snapshot,snapshot_pre,snapshot_post,NULL)!=DK2ML_OK || api->EnableHook(snapshot)!=DK2ML_OK) return 1;
+#endif
+       !hook("Human_Server::ProcessCmdSprinting",modern?0x2cdfc0:0x2a6bd0,sprint_pre,NULL) ||
+       !hook("Human_Server::Net_SerializeStateWrite",modern?0x2bc2a0:0x2956a0,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
     api->Log("Reload While Moving 0.1.8 ready; enabled=%u",enabled);
     return 0;

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
+#include "waypoint_movement.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, SPRINT=0x40 };
 typedef struct Vec3 { float x,y,z; } Vec3;
@@ -18,6 +19,10 @@ typedef struct Throw {
 
 static const DK2ML_API *api;
 static uintptr_t image;
+static const uintptr_t *server_slot;
+static uintptr_t grenade_launch_return;
+static bool inline_clip_names;
+static int clip_mask_offset=0x18, clip_additive_offset=0x50;
 static uintptr_t grenade_target_type;
 static uintptr_t human_type;
 static bool (*checkbox)(const char *,bool *);
@@ -33,6 +38,7 @@ static wchar_t config[MAX_PATH];
 static Throw throws[64];
 /* A collision can replace the active running waypoint before the throw starts. */
 static _Thread_local uintptr_t entering_from_run;
+static _Thread_local uintptr_t entering_from_movement;
 static _Thread_local uintptr_t moving_throw_client;
 
 #define U(p,o) (*(uint32_t *)((p)+(o)))
@@ -44,7 +50,7 @@ static uintptr_t command(uintptr_t human,uint32_t index) {
 }
 
 static uintptr_t find_entity(uint32_t id) {
-    uintptr_t server=P(image,0xff2838);
+    uintptr_t server=*server_slot;
     return server && id && id<12000 ? P(server,0x2e8+(uintptr_t)id*8) : 0;
 }
 
@@ -92,24 +98,30 @@ static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
 static int collision_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=entering_from_run;
+    r->scratch[1]=entering_from_movement;
     entering_from_run=0;
+    entering_from_movement=0;
     uintptr_t h=r->rcx,a=r->rdx;
-    if(enabled && a && U(a,0x13c)==ACTION_THROW && (U(h,0x1fc)&SPRINT) &&
-       U(h,0x204)==70 && U(h,0x208)==0) entering_from_run=a;
+    if(enabled && h && a && U(a,0x13c)==ACTION_THROW) {
+        uint32_t flags=U(h,0x1fc);
+        if(!(flags&STAND)) entering_from_movement=a;
+        if((flags&SPRINT) && U(h,0x204)==70 && U(h,0x208)==0) entering_from_run=a;
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 static void collision_post(DK2ML_Regs *r,void *user) {
-    (void)user; entering_from_run=r->scratch[0];
+    (void)user;
+    entering_from_run=r->scratch[0];
+    entering_from_movement=r->scratch[1];
 }
 
-static int action_pre(DK2ML_Regs *r,void *user) {
-    (void)user;
+static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
     r->scratch[0]=0;
     if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=find_entity(U(a,0x16c));
     const char *why=throw_exclusion(h,a);
-    if(!why && (U(h,0x1fc)&STAND)) why="existing stop";
+    if(!why && (U(h,0x1fc)&STAND) && !(collision_start && entering_from_movement==a)) why="existing stop";
     if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
     if(why) {
         if(rejected_logs<6 && api) {
@@ -123,6 +135,11 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     r->scratch[2]=U(h,0x1218);
     r->scratch[3]=entering_from_run==a;
     return DK2ML_CALL_ORIGINAL;
+}
+
+static int action_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    return begin_throw(r,false);
 }
 
 static void action_post(DK2ML_Regs *r,void *user) {
@@ -207,11 +224,11 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
         return DK2ML_CALL_ORIGINAL;
     }
     uintptr_t walk=P(clips,0), throw_clip=P(clips,8);
-    if(!walk || !throw_clip || !P(walk,0x18) || P(throw_clip,0x18) ||
-       *(const uint8_t *)(walk+0x50) || *(const uint8_t *)(throw_clip+0x50))
+    if(!walk || !throw_clip || !P(walk,clip_mask_offset) || P(throw_clip,clip_mask_offset) ||
+       *(const uint8_t *)(walk+clip_additive_offset) || *(const uint8_t *)(throw_clip+clip_additive_offset))
         return DK2ML_CALL_ORIGINAL;
-    const char *walk_name=(const char *)P(walk,0);
-    const char *throw_name=(const char *)P(throw_clip,0);
+    const char *walk_name=(const char *)(inline_clip_names?walk:P(walk,0));
+    const char *throw_name=(const char *)(inline_clip_names?throw_clip:P(throw_clip,0));
     if(!walk_name || strcmp(walk_name,"walk_weaponless")!=0 || !throw_name ||
        (strcmp(throw_name,"grenade_throw_top_right")!=0 &&
         strcmp(throw_name,"grenade_throw_low_right")!=0 &&
@@ -297,9 +314,8 @@ static float throw_sample(uint32_t seed) {
     return (float)(seed>>8)*0x1p-24f;
 }
 
-static void apply_spread(DK2ML_Regs *r,bool moving) {
-    uintptr_t item=r->rcx;
-    if(max_miss<=0.0f || U(item,0x2c)!=5) return;
+static void apply_spread(DK2ML_Regs *r,uintptr_t item,bool moving) {
+    if(max_miss<=0.0f) return;
     uint32_t owner=U(item,0x28);
     uintptr_t human=find_entity(owner);
     if(!human || !human_type || !P(human,0) || P(P(human,0),8)!=human_type ||
@@ -325,7 +341,7 @@ static void apply_spread(DK2ML_Regs *r,bool moving) {
 
     float radius=miss_radius(hypotf(target.x-origin.x,target.z-origin.z));
     if(radius<=0.0f) return;
-    uint32_t seed=U(P(image,0xff2838),8) ^ owner*0x9e3779b9u ^ head*0x85ebca6bu;
+    uint32_t seed=U(*server_slot,8) ^ owner*0x9e3779b9u ^ head*0x85ebca6bu;
     float angle=6.283185307f*throw_sample(seed+0x9e3779b9u);
     float offset=radius*sqrtf(throw_sample(seed));
     r->scratch[0]=item;
@@ -335,13 +351,11 @@ static void apply_spread(DK2ML_Regs *r,bool moving) {
     V(item,0x50)=target;
 }
 
-static int release_pre(DK2ML_Regs *r,void *user) {
-    (void)user;
-    r->scratch[0]=0;
+static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
     bool moving=false;
     for(unsigned i=0;i<64;i++) {
         Throw *t=&throws[i];
-        if(t->item!=r->rcx || !t->windup_seen || !action_live(t) || !own_queue(t) ||
+        if(t->item!=item || !t->windup_seen || !action_live(t) || !own_queue(t) ||
            P(t->human,0x1398)!=t->item ||
            U(t->human,0x121c)!=t->first_command+2) continue;
         Vec3 pos=V(t->human,0x6c);
@@ -354,7 +368,28 @@ static int release_pre(DK2ML_Regs *r,void *user) {
         moving=true;
         break;
     }
-    apply_spread(r,moving);
+    if(allow_spread) apply_spread(r,item,moving);
+}
+
+static int release_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    r->scratch[0]=0;
+    release_for_item(r,r->rcx,U(r->rcx,0x2c)==5);
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static int projectile_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    r->scratch[0]=0;
+    if(r->stack[0]!=grenade_launch_return) return DK2ML_CALL_ORIGINAL;
+    uintptr_t origin=(uintptr_t)DK2ML_Arg(r,4);
+    uintptr_t target=(uintptr_t)DK2ML_Arg(r,6);
+    if(origin && target==origin+0x10) {
+        /* Grenade::Update passed pointers into the grenade after advancing
+           its release state. The projectile reads those vectors by reference. */
+        uintptr_t item=origin-0x40;
+        if(U(item,0x28)==(uint32_t)r->rdx) release_for_item(r,item,true);
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -369,12 +404,19 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     uintptr_t a=r->rcx,h=find_entity(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
-    if(!t || t->action!=a || U(a,0x188)!=1 || U(a,0x174)!=0 ||
-       U(h,0x121c)!=U(h,0x1218)) return DK2ML_CALL_ORIGINAL;
+    if(!t || t->action!=a || U(a,0x188)!=1 || U(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     /* Verify release through the native inventory decrement as well. The
        recovered command queue can be empty even after cancellation. */
     bool released=t->released || (P(h,0x12c0+t->slot*8)==t->item &&
                                   U(t->item,0x3c)==t->initial_count-1);
+    if(U(h,0x121c)!=U(h,0x1218)) {
+        // The grenade can be airborne while the native weapon-restore
+        // commands are still running. Leave those commands in charge and
+        // keep ActionGrenade from switching to a fuse-timed wait.
+        if(!enabled || !released || !own_queue(t)) return DK2ML_CALL_ORIGINAL;
+        DK2ML_SetResult(r,0);
+        return DK2ML_SKIP_ORIGINAL;
+    }
     bool resume_running=t->resume_running && U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
     *t=(Throw){0};
@@ -391,6 +433,14 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
         DK2ML_SetResult(r,0);
     }
     return DK2ML_SKIP_ORIGINAL;
+}
+
+static int grenade_action_pre(DK2ML_Regs *r,void *user) {
+    // 1.13 inlines DoAction at the collision site. ActionGrenade is still
+    // dispatched through the native action table and queues all five commands.
+    if(U(r->rcx,0x188)==0) return begin_throw(r,true);
+    r->scratch[0]=0;
+    return finish_pre(r,user);
 }
 
 static void reset(const DK2ML_Event *event,void *user) {
@@ -437,6 +487,15 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
     return (uintptr_t)p==image+rva &&
            api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK && api->EnableHook(p)==DK2ML_OK;
 }
+
+static bool hook_release(bool modern) {
+    if(!modern) return hook("Grenade::Throw",0x2bfd70,release_pre,release_post);
+    uintptr_t update=(uintptr_t)api->ResolveSymbol("Grenade::Update");
+    const unsigned char launch[]={0x48,0x89,0x7c,0x24,0x20,0xe8,0x2c,0xab,0x00,0x00};
+    if(update!=image+0x2e86f0 || memcmp((const void *)(update+0xba),launch,sizeof launch)) return false;
+    grenade_launch_return=update+0xc4;
+    return hook("GameServer::CreateProjectile",0x2f32e0,projectile_pre,release_post);
+}
 int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     const wchar_t *dir=loader->GetConfigDir();
     if(!dir || wcslen(dir)+13>=MAX_PATH) return 1;
@@ -449,6 +508,12 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.tooltip="Walk during ordinary hand throws, then resume running if already running. Applies to items using the standard throw action.";
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    const DK2ML_Option heading={
+        .structSize=sizeof(DK2ML_Option),
+        .type=DK2ML_OPTION_HEADER,
+        .label="Grenade Throw Inaccuracy"
+    };
+    if(loader->AddOption(&heading)!=DK2ML_OK) return 1;
     precise_distance=read_distance(L"PreciseDistance",L"3.0",range_limit);
     max_miss=read_distance(L"MaxMissAt20m",L"1.2",miss_limit);
     option.type=DK2ML_OPTION_FLOAT;option.min=0.0f;option.max=range_limit;
@@ -464,7 +529,13 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
 
 int gameplay_moving_throws_init(const DK2ML_API *loader) {
     api=loader;
-    image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f70;
+    unsigned version=api->GetGameVersion();
+    if(version!=112 && version!=113) return 1;
+    bool modern=version==113;
+    uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
+    if(!camera) return 1;
+    image=camera-(modern?0x1920e0:0x187f70);
+    server_slot=api->ResolveSymbol("g_pGameServer");
     checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
     int64_t slider_type=0;
@@ -472,19 +543,35 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     float_type=(int)slider_type;
     grenade_target_type=(uintptr_t)api->ResolveSymbol("GrenadeTarget_Server::GetType");
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
-    if(api->GetGameVersion()!=112 || !checkbox || !slider || !grenade_target_type || !human_type ||
+    if(!checkbox || !slider || !grenade_target_type || !human_type ||
+       (uintptr_t)server_slot!=image+(modern?0x105f398:0xff2838) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
+       api->GetFieldOffset("Human_Server","m_inventory")!=0x12c0 ||
+       api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
+       api->GetFieldOffset("Human_Server","m_actionWaypoints")!=0x1528 ||
        api->GetFieldOffset("Grenade","m_throwOrigin")!=0x40 ||
-       api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c ||
-       !hook("Human_Server::OnActionWaypointCollision",0x2aee70,collision_pre,collision_post) ||
-       !hook("ActionWP_Server::DoAction",0x285840,action_pre,action_post) ||
-       !hook("Human_Server::UpdateWaypointsMove",0x298580,movement_pre,movement_post) ||
-       !hook("Human_Server::Net_SerializeStateWrite",0x2956a0,snapshot_pre,movement_post) ||
-       !hook("Human_Server::ProcessCmdGrenadeThrow",0x2a3d10,throw_command_pre,NULL) ||
-       !hook("Grenade::Throw",0x2bfd70,release_pre,release_post) ||
-       !hook("ActionWP_Server::ActionGrenade",0x286010,finish_pre,NULL) ||
-       !hook("Human_Client::Update",0xb08a0,client_update_pre,client_update_post) ||
-       !hook("KHM::CAnimationManager::UpdateAnimation",0x21cb40,blend_pre,blend_post) ||
+       api->GetFieldOffset("Grenade","m_target")!=0x50 ||
+       api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c) return 1;
+    inline_clip_names=modern;
+    clip_mask_offset=modern?0x40:0x18;
+    clip_additive_offset=modern?0x78:0x50;
+    if(modern &&
+       (api->GetFieldOffset("Entity_Client","m_pAnimManager")!=0x178 ||
+        api->GetFieldOffset("Human_Client","m_prevAnims")!=0x100c ||
+        api->GetFieldOffset("KHM::CAnimationManager","m_lRunningAnimations")!=0x6c40 ||
+        api->GetFieldOffset("KHM::sRunningAnimation","name")!=0 ||
+        api->GetFieldOffset("KHM::sRunningAnimation","pMask")!=clip_mask_offset ||
+        api->GetFieldOffset("KHM::sRunningAnimation","bAdditive")!=clip_additive_offset)) return 1;
+    if(!hook("Human_Server::OnActionWaypointCollision",modern?0x2d52d0:0x2aee70,collision_pre,collision_post) ||
+       (!modern && !hook("ActionWP_Server::DoAction",0x285840,action_pre,action_post)) ||
+       !gameplay_hook_waypoint_movement(api,movement_pre,movement_post) ||
+       !hook("Human_Server::Net_SerializeStateWrite",modern?0x2bc2a0:0x2956a0,snapshot_pre,movement_post) ||
+       !hook("Human_Server::ProcessCmdGrenadeThrow",modern?0x2cb710:0x2a3d10,throw_command_pre,NULL) ||
+       !hook_release(modern) ||
+       !hook("ActionWP_Server::ActionGrenade",modern?0x2a78d0:0x286010,
+             modern?grenade_action_pre:finish_pre,modern?action_post:NULL) ||
+       !hook("Human_Client::Update",modern?0xaea10:0xb08a0,client_update_pre,client_update_post) ||
+       !hook("KHM::CAnimationManager::UpdateAnimation",modern?0x230570:0x21cb40,blend_pre,blend_post) ||
        api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset,NULL)!=DK2ML_OK) return 1;
     return 0;
 }

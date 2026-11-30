@@ -1,0 +1,125 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <string.h>
+#include "waypoint_movement.h"
+
+enum { FEATURE_COUNT = 2, MAX_MOVEMENT_DEPTH = 64 };
+static struct {
+    DK2ML_PreFn pre;
+    DK2ML_PostFn post;
+} callbacks[FEATURE_COUNT];
+static unsigned callback_count;
+
+static _Thread_local struct {
+    unsigned depth;
+    uint64_t scratch[MAX_MOVEMENT_DEPTH][FEATURE_COUNT][4];
+} movement;
+
+void *waypoint_movement_enter_resume;
+void *waypoint_movement_leave_resume;
+const float *waypoint_movement_constant;
+extern void waypoint_movement_enter_bridge(void);
+extern void waypoint_movement_leave_bridge(void);
+
+void waypoint_movement_enter(uintptr_t actor) {
+    unsigned depth = movement.depth++;
+    if (depth >= MAX_MOVEMENT_DEPTH) return;
+    for (unsigned i = 0; i < callback_count; ++i) {
+        DK2ML_Regs regs = {.rcx = actor};
+        callbacks[i].pre(&regs, NULL);
+        memcpy(movement.scratch[depth][i], regs.scratch, sizeof regs.scratch);
+    }
+}
+
+void waypoint_movement_leave(uintptr_t actor) {
+    if (!movement.depth) return;
+    unsigned depth = --movement.depth;
+    if (depth >= MAX_MOVEMENT_DEPTH) return;
+    for (unsigned i = callback_count; i > 0; --i) {
+        DK2ML_Regs regs = {.rcx = actor};
+        memcpy(regs.scratch, movement.scratch[depth][i - 1], sizeof regs.scratch);
+        callbacks[i - 1].post(&regs, NULL);
+    }
+}
+
+bool gameplay_hook_waypoint_movement(const DK2ML_API *api, DK2ML_PreFn pre, DK2ML_PostFn post) {
+    unsigned version = api->GetGameVersion();
+    if (version == 112) {
+        void *target = api->ResolveSymbol("Human_Server::UpdateWaypointsMove");
+        uintptr_t camera = (uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
+        return target && camera && (uintptr_t)target == camera - 0x187f70 + 0x298580 &&
+               api->CreateSafeHook(target, pre, post, NULL) == DK2ML_OK &&
+               api->EnableHook(target) == DK2ML_OK;
+    }
+    if (version != 113 || callback_count == FEATURE_COUNT) return false;
+    callbacks[callback_count].pre = pre;
+    callbacks[callback_count++].post = post;
+    return true;
+}
+
+/* The installed 1.13 executable inlines movement in Human_Server::Update.
+   Both incoming edges enter through the first block. Every movement path
+   joins the second block before the later waypoint orientation work. */
+enum { UPDATE_RVA = 0x2bdb40, ENTER_RVA = 0x2bdf3b, LEAVE_RVA = 0x2be828 };
+static const unsigned char enter_original[] = {
+    0x81,0xa7,0xfc,0x01,0,0,0x7f,0xff,0xff,0xff, // and [rdi+1fc], -129
+    0x44,0x8b,0xb7,0xfc,0x01,0,0,                 // mov r14d, [rdi+1fc]
+};
+static const unsigned char leave_original[] = {
+    0x8b,0x87,0x80,0x01,0,0,                       // mov eax, [rdi+180]
+    0xf3,0x44,0x0f,0x10,0x3d,0xd9,0x0f,0x4d,0,   // movss xmm15, [rip+4d0fd9]
+};
+
+static bool read_bytes(const void *address, void *buffer, size_t length) {
+    SIZE_T bytes = 0;
+    return ReadProcessMemory(GetCurrentProcess(), address, buffer, length, &bytes) && bytes == length;
+}
+
+static void write_jump(void *site, size_t length, void (*bridge)(void)) {
+    static const unsigned char indirect_jump[] = {0xff,0x25,0,0,0,0};
+    unsigned char patch[sizeof enter_original];
+    memset(patch, 0x90, length);
+    memcpy(patch, indirect_jump, sizeof indirect_jump);
+    memcpy(patch + sizeof indirect_jump, &bridge, sizeof bridge);
+    memcpy(site, patch, length);
+}
+
+bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
+    if (api->GetGameVersion() == 112 || !callback_count) return true;
+    void *update = api->ResolveSymbol("Human_Server::Update");
+    MEMORY_BASIC_INFORMATION region;
+    if (!update || !VirtualQuery(update, &region, sizeof region)) return false;
+    unsigned char *image = region.AllocationBase;
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS64 nt;
+    if ((uintptr_t)update != (uintptr_t)image + UPDATE_RVA ||
+        !read_bytes(image, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew <= 0 || !read_bytes(image + dos.e_lfanew, &nt, sizeof nt) ||
+        nt.Signature != IMAGE_NT_SIGNATURE || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt.FileHeader.TimeDateStamp != 0x6b0b39d0 || nt.OptionalHeader.SizeOfImage != 0x14c6000) return false;
+
+    unsigned char *enter = image + ENTER_RVA;
+    unsigned char *leave = image + LEAVE_RVA;
+    unsigned char enter_bytes[sizeof enter_original], leave_bytes[sizeof leave_original];
+    if (!read_bytes(enter, enter_bytes, sizeof enter_bytes) ||
+        !read_bytes(leave, leave_bytes, sizeof leave_bytes) ||
+        memcmp(enter_bytes, enter_original, sizeof enter_bytes) ||
+        memcmp(leave_bytes, leave_original, sizeof leave_bytes)) return false;
+
+    DWORD enter_protect, leave_protect, ignored;
+    if (!VirtualProtect(enter, sizeof enter_bytes, PAGE_EXECUTE_READWRITE, &enter_protect)) return false;
+    if (!VirtualProtect(leave, sizeof leave_bytes, PAGE_EXECUTE_READWRITE, &leave_protect)) {
+        VirtualProtect(enter, sizeof enter_bytes, enter_protect, &ignored);
+        return false;
+    }
+    waypoint_movement_enter_resume = enter + sizeof enter_bytes;
+    waypoint_movement_leave_resume = leave + sizeof leave_bytes;
+    waypoint_movement_constant = (const float *)(leave + sizeof leave_bytes + 0x4d0fd9);
+    write_jump(leave, sizeof leave_bytes, waypoint_movement_leave_bridge);
+    write_jump(enter, sizeof enter_bytes, waypoint_movement_enter_bridge);
+    VirtualProtect(leave, sizeof leave_bytes, leave_protect, &ignored);
+    VirtualProtect(enter, sizeof enter_bytes, enter_protect, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), enter, sizeof enter_bytes);
+    FlushInstructionCache(GetCurrentProcess(), leave, sizeof leave_bytes);
+    return true;
+}

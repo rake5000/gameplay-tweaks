@@ -5,6 +5,9 @@
 extern unsigned pie_native_predicate(void*);
 extern unsigned pie_exercise_bridge(void*,void*);
 extern void pie_test_accept(void),pie_test_reject(void);
+extern unsigned pie_exercise_bridge_113(void*,void*);
+extern void pie_test_accept_113(void),pie_test_reject_113(void);
+extern float pie_test_fade_113(int action);
 static void put64(uintptr_t p,uint64_t v){memcpy((void*)p,&v,8);}
 static void put32(uintptr_t p,uint32_t v){memcpy((void*)p,&v,4);}
 static void putfloat(uintptr_t p,float v){memcpy((void*)p,&v,4);}
@@ -18,6 +21,9 @@ static bool fake_checkbox(const char *s,bool *value){(void)s;(void)value;return 
 static void fake_text(const char *s,...){(void)s;}
 static void fake_log(const char *s,...){(void)s;}
 static const wchar_t *fake_config(void){return L"";}
+static uint32_t fake_game_version(void){return 112;}
+static int replaying;
+static int fake_replaying(void){return replaying;}
 static void *fake_resolve(const char *s){
  if(!strcmp(s,"GameInput::Captured_RClickDrag"))return (void*)(pie_image+0x1349e0);
  if(!strcmp(s,"GameRenderer::RenderPaths_HoverFOVPreview"))return (void*)(pie_image+0x171160);
@@ -69,7 +75,7 @@ int main(void){
  wchar_t temp_dir[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp_dir));assert(GetTempFileNameW(temp_dir,L"pie",0,pie_config));
  pie_enabled=false;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",1,pie_config)==0);
  pie_enabled=true;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",0,pie_config)==1);assert(DeleteFileW(pie_config));pie_config[0]=0;
- DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;
+ DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;api.GetGameVersion=fake_game_version;
  pie_site=pie_image+0x134c25;memcpy((void*)pie_site,pie_original,sizeof pie_original);
  assert(gameplay_pie_init(&api,NULL)==0&&options==3&&published==1&&subscribed==1);
  *(unsigned char*)pie_site=0xcc;assert(!pie_install()&&pie_byte(pie_site)==0xcc);
@@ -82,6 +88,22 @@ int main(void){
  assert(pie_install_brightness());
  assert(pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge);
  assert(pie_brightness_resume==(void*)(pie_brightness_site+sizeof pie_brightness_original));
+ pie_modern=true;api.IsReplaying=fake_replaying;
+ put64(pie_image+0x105d3f0,c);put64(pie_image+0x105f398,s);
+ put64(vt+8,pie_image+0xaa980);
+ pie_site=pie_image+0x13b9f0;memcpy((void*)pie_site,pie_original_113,sizeof pie_original_113);
+ assert(pie_install()&&pie_ptr(pie_site+6)==(uintptr_t)pie_target_bridge_113);
+ assert((uintptr_t)pie_accept==pie_site+31&&(uintptr_t)pie_reject==pie_site+36);
+ pie_accept=(void*)pie_test_accept_113;pie_reject=(void*)pie_test_reject_113;
+ assert(pie_exercise_bridge_113((void*)h,(void*)a)==2);
+ replaying=1;assert(pie_exercise_bridge_113((void*)h,(void*)a)==0);replaying=0;
+ put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_113((void*)h,(void*)a)==0);
+ put64(c+0xfe300+0x18,0);
+ pie_brightness_site=pie_image+0x17bb2d;
+ memcpy((void*)pie_brightness_site,pie_brightness_original_113,sizeof pie_brightness_original_113);
+ assert(pie_install_brightness()&&pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge_113);
+ pie_full_brightness=true;assert(pie_test_fade_113(4)==1.0f&&pie_test_fade_113(17)==0.5f);
+ pie_full_brightness=false;assert(pie_test_fade_113(4)==0.5f);
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/nonlocal/multiplayer exclusions; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;

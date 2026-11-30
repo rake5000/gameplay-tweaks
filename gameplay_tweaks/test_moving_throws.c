@@ -5,12 +5,11 @@
 #include <stdio.h>
 
 int main(void) {
-    image=(uintptr_t)calloc(1,0x1000000);
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);
-    assert(image && h && a && server && item);
+    assert(h && a && server && item);
     uintptr_t actions[2]={a,0};
-    P(image,0xff2838)=server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
+    server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
     U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
     U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
     U(h,0x180)=20;U(h,0x1538)=1;P(h,0x1530)=(uintptr_t)actions;
@@ -35,7 +34,19 @@ int main(void) {
     V(a,0x144)=(Vec3){0,1,0};assert(!throw_exclusion(h,a));
     V(a,0x144)=(Vec3){1,1,0};assert(!throw_exclusion(h,a));
     U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
-    U(h,0x1fc)=0;entering_from_run=a;action_pre(&action_regs,NULL);
+    // Modern collision dispatches ActionGrenade after setting the stop bit.
+    DK2ML_Regs collision={.rcx=h,.rdx=a};
+    grenade_action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
+    U(h,0x1fc)=0;collision_pre(&collision,NULL);
+    U(h,0x1fc)=STAND;grenade_action_pre(&action_regs,NULL);
+    assert(action_regs.scratch[0]==h && action_regs.scratch[2]==first);
+    collision_post(&collision,NULL);
+    grenade_action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
+    U(h,0x1fc)=SPRINT;U(h,0x204)=70;
+    collision_pre(&collision,NULL);
+    U(h,0x1fc)=STAND;U(h,0x204)=0;
+    grenade_action_pre(&action_regs,NULL);
+    collision_post(&collision,NULL);
     U(h,0x1218)=first+5;U(a,0x188)=1;U(h,0x1fc)=STAND;
     U(command(h,first),0)=17;U(command(h,first+2),0)=2;
     U(command(h,first+2),0x58)=1;U(command(h,first+4),0)=17;
@@ -50,7 +61,7 @@ int main(void) {
     ++U(h,0x1218);movement_pre(&move_regs,NULL);assert(U(h,0x1fc)&STAND);--U(h,0x1218);
     U(h,0x121c)=first+2;cmd_regs.rdx=command(h,first+2);
     uintptr_t client=(uintptr_t)calloc(1,0x1100),manager=(uintptr_t)calloc(1,0x6c58);
-    uintptr_t walk=(uintptr_t)calloc(1,0x58),throw_clip=(uintptr_t)calloc(1,0x58);
+    uintptr_t walk=(uintptr_t)calloc(1,0x80),throw_clip=(uintptr_t)calloc(1,0x80);
     assert(client && manager && walk && throw_clip);
     uintptr_t clips[]={walk,throw_clip};
     U(client,0x10)=1;P(client,0x178)=manager;
@@ -65,6 +76,14 @@ int main(void) {
     strcpy((char *)(client+0x100c),"walk_low");
     blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
     blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
+    inline_clip_names=true;clip_mask_offset=0x40;clip_additive_offset=0x78;
+    memset((void *)walk,0,0x80);memset((void *)throw_clip,0,0x80);
+    strcpy((char *)walk,"walk_weaponless");P(walk,0x40)=1;
+    strcpy((char *)throw_clip,"grenade_throw_top_right");
+    blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
+    blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
+    *(uint8_t *)(throw_clip+0x78)=1;
+    blend_pre(&blend_regs,NULL);assert(clips[0]==walk);
     client_update_post(&client_regs,NULL);
     blend_pre(&blend_regs,NULL);assert(clips[0]==walk);
     free((void *)client);free((void *)manager);free((void *)walk);free((void *)throw_clip);
@@ -77,7 +96,10 @@ int main(void) {
     release_pre(&release_regs,NULL);release_pre(&release_regs,NULL);
     assert(V(item,0x40).x==3 && V(item,0x40).y==1.75f &&
            V(item,0x40).z==0.5f && V(item,0x50).x==5);
-    assert(finish_pre(&finish_regs,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(grenade_action_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==0);
+    ++U(h,0x1218);
+    assert(grenade_action_pre(&finish_regs,NULL)==DK2ML_CALL_ORIGINAL);
+    --U(h,0x1218);
     Throw tracked=*find_throw(h);
     U(h,0x121c)=U(h,0x1218);
     assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL);
@@ -105,6 +127,18 @@ int main(void) {
     assert(miss>0.0f && miss<=1.2f && landing.y==0.0f);
     release_post(&release_regs,NULL);
     assert(V(item,0x50).x==20.0f && V(item,0x50).z==0.0f);
+    uint64_t stack[8]={0};
+    grenade_launch_return=0x1234;
+    stack[5]=item+0x40;stack[7]=item+0x50;
+    DK2ML_Regs projectile={.rdx=1,.stack=stack};
+    U(item,0x2c)=6;
+    projectile_pre(&projectile,NULL);assert(!projectile.scratch[0]);
+    stack[0]=grenade_launch_return;
+    projectile_pre(&projectile,NULL);assert(projectile.scratch[0]==item);
+    assert(memcmp(&landing,&V(item,0x50),sizeof landing)==0);
+    release_post(&projectile,NULL);
+    assert(V(item,0x50).x==20.0f && V(item,0x50).z==0.0f);
+    U(item,0x2c)=5;
     U(cmd_regs.rdx,0x64)=3;
     release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
     U(cmd_regs.rdx,0x64)=0;V(item,0x40)=(Vec3){0,1,1};

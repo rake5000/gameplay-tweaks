@@ -12,13 +12,15 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
-DK2ML_PLUGIN_MANIFEST(3,"Control HVTs","0.4.7","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Control HVTs","0.4.8","Rake5000","",112);
 typedef void (*update_fn)(void*,int);
 typedef void (*make_fn)(void*);
 
 typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub)(void);void**resume;unsigned char replacement[16];bool applied;} Patch;
 #include "gates.h"
 static uintptr_t image;
+static uintptr_t client_slot,server_slot,input_slot;
+static uintptr_t client_type,server_type;
 void *hvt_wheel_done;
 typedef void *(*create_button_fn)(void *,const void *,int,const void *);
 static create_button_fn native_create_button;
@@ -83,7 +85,7 @@ static unsigned char byte(uintptr_t p){unsigned char v=0;rd(p,&v,1);return v;}
 static float health(uintptr_t p){float v=0;rd(p+0x28,&v,4);return v;}
 static void log_message(const char*s){if(api)api->Log("%s",s);}
 static bool local_game(void){
- uintptr_t c=ptr(image+0xff0ea8),s=ptr(image+0xff2838);
+ uintptr_t c=ptr(client_slot),s=ptr(server_slot);
  return c&&s&&!ptr(image+0x137cdb8)&&integer(c+0x7e208)==8&&integer(c+0x290)==1&&ptr(c+0x28)&&ptr(s+0x28)&&!ptr(c+0xfe2e0+0x18);
 }
 static bool hvt_template(uintptr_t h){uintptr_t t=ptr(h+0x20);return t&&integer(t+0x100)==1&&byte(t+0x37d);}
@@ -91,11 +93,11 @@ static bool civilian_template(uintptr_t h){return startup_civilians&&integer(ptr
 static bool hostage_template(uintptr_t h){return startup_hostages&&integer(ptr(h+0x20)+0x100)==2;}
 static bool subject_template(uintptr_t h){return (startup_hvts&&hvt_template(h))||civilian_template(h)||hostage_template(h);}
 static int subject_type(uintptr_t h){return hostage_template(h)?2:civilian_template(h)?3:1;}
-static bool server_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==image+0x292bd0&&subject_template(h);}
-static bool client_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==image+0xab830&&subject_template(h);}
+static bool server_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==server_type&&subject_template(h);}
+static bool client_subject(uintptr_t h){return h&&ptr(ptr(h)+8)==client_type&&subject_template(h);}
 static bool client_hvt_rescued(uintptr_t h){
  if(!client_subject(h)||!local_game())return false;
- unsigned id=(unsigned)integer(h+0x10);uintptr_t server=ptr(image+0xff2838);
+ unsigned id=(unsigned)integer(h+0x10);uintptr_t server=ptr(server_slot);
  uintptr_t authoritative=id>0&&id<12000?ptr(server+0x2e8+8*(uintptr_t)id):0;
  return server_subject(authoritative)&&integer(authoritative+0x138)==4;
 }
@@ -106,9 +108,9 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  if(!context||!installed||!native_create_button||!client_command_subject(h))return false;
  enum { run=8, stance=9, stop_following=0x30 };
  unsigned leader_id=(unsigned)integer(h+0xf18);
- uintptr_t client=ptr(image+0xff0ea8);
+ uintptr_t client=ptr(client_slot);
  uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
- bool following_trooper=leader&&ptr(ptr(leader)+8)==image+0xab830&&
+ bool following_trooper=leader&&ptr(ptr(leader)+8)==client_type&&
                         ptr(leader+0x20)&&integer(ptr(leader+0x20)+0x100)==0&&health(leader)>0;
  uintptr_t table=ptr(image+0x1003ad0),run_row=0,stance_row=0,stop_row=0;
  int rows=integer(image+0x1003ad8);
@@ -134,14 +136,14 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
 static int default_action_pre(DK2ML_Regs *regs,void *user){
  (void)user;
  uintptr_t target=(uintptr_t)regs->rdx;
- if(installed&&target&&ptr(ptr(target)+8)==image+0xab830&&client_command_subject((uintptr_t)regs->rcx))
+ if(installed&&target&&ptr(ptr(target)+8)==client_type&&client_command_subject((uintptr_t)regs->rcx))
   regs->rdx=0;
  return DK2ML_CALL_ORIGINAL;
 }
 static uintptr_t arrest_entity(unsigned id){
- uintptr_t server=ptr(image+0xff2838);
+ uintptr_t server=ptr(server_slot);
  uintptr_t h=server&&id>0&&id<12000?ptr(server+0x2e8+8*(uintptr_t)id):0;
- return h&&(unsigned)integer(h+0x10)==id&&ptr(ptr(h)+8)==image+0x292bd0?h:0;
+ return h&&(unsigned)integer(h+0x10)==id&&ptr(ptr(h)+8)==server_type?h:0;
 }
 // A look pin can coexist with either native captive interaction. Return
 // the duplicate-scan exemption without changing the existing waypoint.
@@ -158,11 +160,13 @@ int hvt_arrest_duplicate_type(uintptr_t existing,uintptr_t request){
   bool bound=integer(ptr(h+0x20)+0x100)==2&&category==2&&!byte(h+0x1520);
   return bound?native_duplicate_exemption:type;
  }
- bool can_handcuff=hvt_template(h)&&category==1&&byte(h+0x151e)&&!byte(h+0x151f);
+ bool can_handcuff=!byte(h+0x151f)&&
+  ((hvt_template(h)&&category==1&&byte(h+0x151e))||
+   (civilian_template(h)&&category==3&&byte(h+0x1520)));
  return can_handcuff?native_duplicate_exemption:type;
 }
 static void refresh_direct_context(void){
- uintptr_t server=ptr(image+0xff2838),map=ptr(server+0x28);unsigned char load=byte(server+0x7e218);
+ uintptr_t server=ptr(server_slot),map=ptr(server+0x28);unsigned char load=byte(server+0x7e218);
  if(server!=direct_server||map!=direct_map||load!=direct_load){memset(direct_orders,0,sizeof direct_orders);memset(control_records,0,sizeof control_records);direct_server=server;direct_map=map;direct_load=load;}
 }
 static ControlRecord* control_record(uintptr_t h,bool create){
@@ -212,11 +216,11 @@ static bool operator_in_control_range(uintptr_t op,uintptr_t h){
  return isfinite(dx)&&isfinite(dz)&&dx*dx+dz*dz<=control_distance*control_distance;
 }
 static bool seen_by_operator(uintptr_t h,bool require_range){
- uintptr_t c=ptr(image+0xff0ea8);int index=integer(c+0x10581c);if(index<0||index>=4||!human_list)return false;
+ uintptr_t c=ptr(client_slot);int index=integer(c+0x10581c);if(index<0||index>=4||!human_list)return false;
  uintptr_t sentinel=ptr(human_list),node=ptr(human_list+8);
  for(unsigned n=0;node&&node!=sentinel&&n<12000;n++){
   uintptr_t op=ptr(node+0x18),next=ptr(node+8);if(next==node)break;
-  if(op&&ptr(ptr(op)+8)==image+0x292bd0&&integer(op+0x138)==0&&health(op)>0&&byte(op+0x1520)&&!byte(ptr(op+0x20)+0x37d)&&((unsigned)integer(op+0x13c)&(1u<<(unsigned)index))){
+  if(op&&ptr(ptr(op)+8)==server_type&&integer(op+0x138)==0&&health(op)>0&&byte(op+0x1520)&&!byte(ptr(op+0x20)+0x37d)&&((unsigned)integer(op+0x13c)&(1u<<(unsigned)index))){
    // One operator must satisfy BOTH requirements: nearby behind a wall plus
    // visible from across the map cannot combine into permission to control.
    if((!require_range||unlimited_distance||operator_in_control_range(op,h))&&operator_sees_hvt(op,h))return true;
@@ -239,7 +243,7 @@ static void set_direct_order(uintptr_t human,bool active){
   if(!p->active&&!free_slot)free_slot=p;
  }
  if(active&&free_slot){*free_slot=(DirectOrder){human,id,true};direct_orders_started++;
-  char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: player route active for subject id=%u; captive AI yields",id);log_message(msg);}
+  char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: player route active for subject id=%u; captive AI yields",id);log_message(msg);}
 }
 // MarkAsRescued sets runtime type 4 before calling CleanupForInactive. Let
 // native rescue finish all mission accounting and path cleanup; only release control.
@@ -248,11 +252,11 @@ static void release_rescued_hvt(uintptr_t h){
  bool was_controlled=byte(h+0x1520)!=0;
  *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
  ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;}
- if(was_controlled){char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: rescued subject id=%u released from player control",(unsigned)integer(h+0x10));log_message(msg);}
+ if(was_controlled){char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: rescued subject id=%u released from player control",(unsigned)integer(h+0x10));log_message(msg);}
 }
 static void deselect_rescued_hvt(void){
  if(!installed||!local_game()||!native_change_selection)return;
- uintptr_t input=ptr(image+0xfe8a68),client=ptr(image+0xff0ea8);unsigned id=(unsigned)integer(input+8);
+ uintptr_t input=ptr(input_slot),client=ptr(client_slot);unsigned id=(unsigned)integer(input+8);
  if(!input||id==0||id>=12000)return;
  uintptr_t h=ptr(client+0x2e8+8*(uintptr_t)id);
  if(client_hvt_rescued(h))native_change_selection((void*)input,NULL);
@@ -275,6 +279,12 @@ void hvt_finish_follow_handoff(uintptr_t h,int first,int count,int mode){
 // Return the effective value for a comparison against zero. No template or faction changes.
 int hvt_gate(void*human,int mode){
  uintptr_t h=(uintptr_t)human;
+ if(mode==14){
+  int type=integer(ptr(h+0x20)+0x100);
+  // Button2_Drag has already checked the owner's local player bit.
+  // Bypass only the hostage exclusion, leaving all command checks intact.
+  return type==2&&installed&&startup_hostages&&client_command_subject(h)?0:type;
+ }
  // These exceptions affect interaction routing only; template/runtime identity stays Civilian.
  if(mode==6){ // Arrest timer has completed, immediately before native MakeControllable.
   int type=integer(h+0x138);
@@ -312,7 +322,7 @@ int hvt_gate(void*human,int mode){
  }
  // The default interaction must still offer cuffs for a controlled, uncuffed HVT.
  if(local_game()&&client_subject(h)&&!hostage_template(h)){
-  unsigned id=(unsigned)integer(h+0x10);uintptr_t s=ptr(image+0xff2838);
+  unsigned id=(unsigned)integer(h+0x10);uintptr_t s=ptr(server_slot);
   uintptr_t sh=id>0&&id<12000?ptr(s+0x2e8+8*(uintptr_t)id):0;
   if(server_subject(sh))return !!byte(sh+0x151f);
  }
@@ -330,13 +340,13 @@ static void revoke_uncuffed(ControlRecord *r){
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
  int priority=-1;memcpy((void*)(brain+0x50),&priority,4);
  r->revoked=true;r->clock.missing=false;los_revocations++;
- char msg[150];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: subject id=%u lost control after >1s without qualifying operator sight/range; original AI restored",r->id);log_message(msg);
+ char msg[150];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: subject id=%u lost control after >1s without qualifying operator sight/range; original AI restored",r->id);log_message(msg);
 }
 static void update_hvt(void*human){
  uintptr_t h=(uintptr_t)human;
  release_rescued_hvt(h);
  if(!installed||!server_subject(h)||integer(h+0x138)!=subject_type(h)||!(health(h)>0)||!local_game())return;
- uintptr_t c=ptr(image+0xff0ea8);int local_index=integer(c+0x10581c);if(local_index<0||local_index>=4)return;
+ uintptr_t c=ptr(client_slot);int local_index=integer(c+0x10581c);if(local_index<0||local_index>=4)return;
  // Native release already grants controllability. Keep that bit as the
  // authority for freedom and add ownership without running the LOS policy.
  if(hostage_template(h)){
@@ -355,7 +365,7 @@ static void update_hvt(void*human){
  // Acquiring/reacquiring always checks range. Retention can opt out of range,
  // but not sight. Cuffs bypass both checks and keep native arrest semantics.
  bool visible=cuffed||visibility_probe(h,!controlled||limit_retention);
- uint32_t now=(uint32_t)integer(ptr(image+0xff2838)+8);
+ uint32_t now=(uint32_t)integer(ptr(server_slot)+8);
  if(hvt_los_expired(&r->clock,cuffed,visible,controlled,now)){revoke_uncuffed(r);return;}
  // No automatic control reacquisition out of sight, nor if vanilla AI has ended surrender.
  if(!cuffed&&(!visible||(!civilian_template(h)&&!surrendered)))return;
@@ -367,7 +377,7 @@ static void update_hvt(void*human){
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
  r->revoked=false;trace_id=(unsigned)integer(h+0x10);
- if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
+ if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
 }
 static bool matches(uintptr_t address,const void*expected,size_t n){unsigned char b[32];return n<=sizeof(b)&&rd(address,b,n)&&!memcmp(b,expected,n);}
 static bool write_code(uintptr_t address,const void*data,size_t n){DWORD old,ignored;if(!VirtualProtect((void*)address,n,PAGE_EXECUTE_READWRITE,&old))return false;memcpy((void*)address,data,n);VirtualProtect((void*)address,n,old,&ignored);FlushInstructionCache(GetCurrentProcess(),(void*)address,n);return true;}
@@ -435,10 +445,19 @@ static int follow_pre(DK2ML_Regs *regs,void *user){
 static int player_action_pre(DK2ML_Regs *regs,void *user){
  (void)user;prepare_direct_order((void*)(uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
 }
-static int brain_init_pre(DK2ML_Regs *regs,void *user){
- (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
- if(server_subject(h)&&!hostage_template(h)){ControlRecord *r=control_record(h,true);if(r)r->brain=brain;save_behavior(r,(uintptr_t)regs->rdx,(uintptr_t)regs->r8,(uintptr_t)regs->r9);}
+static int human_init_pre(DK2ML_Regs *regs,void *user){
+ (void)user;regs->scratch[0]=regs->rcx;
  return DK2ML_CALL_ORIGINAL;
+}
+static void human_init_post(DK2ML_Regs *regs,void *user){
+ (void)user;
+ uintptr_t h=(uintptr_t)regs->scratch[0];
+ if(!server_subject(h)||hostage_template(h))return;
+ uintptr_t brain=ptr(h+0x14c0);
+ if(!brain||ptr(brain+8)!=h||integer(brain+0x10)!=1)return;
+ // Both builds populate these fields inside Human_Server::Init; 1.13
+ // inlines the call that wrote them in 1.12.
+ save_behavior(control_record(h,true),ptr(brain+0x30),ptr(brain+0x38),ptr(brain+0x40));
 }
 static int receive_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;unsigned event=(unsigned)regs->r8;
@@ -452,18 +471,18 @@ static int receive_pre(DK2ML_Regs *regs,void *user){
 static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
 static void trace_client(void){
  ULONGLONG now=GetTickCount64();if(!trace_id||trace_id>=12000||now-trace_time<1000||!local_game())return;trace_time=now;
- uintptr_t c=ptr(image+0xff0ea8),h=ptr(c+0x2e8+8*(uintptr_t)trace_id);
+ uintptr_t c=ptr(client_slot),h=ptr(c+0x2e8+8*(uintptr_t)trace_id);
  if(!client_subject(h))return;
  uint64_t state=(uint64_t)(unsigned)integer(h+0x32c)|((uint64_t)byte(h+0x331)<<32)|((uint64_t)byte(h+0x332)<<40)|((uint64_t)byte(h+0x333)<<48);
-uintptr_t input=ptr(image+0xfe8a68);unsigned selected=(unsigned)integer(input+8),hover=(unsigned)integer(input+0xc);
+uintptr_t input=ptr(input_slot);unsigned selected=(unsigned)integer(input+8),hover=(unsigned)integer(input+0xc);
  state^=(uint64_t)selected*UINT64_C(0x9e3779b97f4a7c15)^client_gate_hits;
  if(state==trace_state)return;trace_state=state;
- char msg[320];snprintf(msg,sizeof msg,"ControlHVTs v0.4.7: client subject id=%u ownerMask=%x spotted=%u surrendered=%u controllable=%u selected=%u hover=%u gates=%llx directOrders=%u npcYields=%u pathMax=%d branchMax=%d",trace_id,(unsigned)integer(h+0x32c),byte(h+0x331),byte(h+0x332),byte(h+0x333),selected,hover,(unsigned long long)client_gate_hits,direct_orders_started,npc_passes_suppressed,integer(h+0xde8),integer(h+0xea0));log_message(msg);
+ char msg[320];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: client subject id=%u ownerMask=%x spotted=%u surrendered=%u controllable=%u selected=%u hover=%u gates=%llx directOrders=%u npcYields=%u pathMax=%d branchMax=%d",trace_id,(unsigned)integer(h+0x32c),byte(h+0x331),byte(h+0x332),byte(h+0x333),selected,hover,(unsigned long long)client_gate_hits,direct_orders_started,npc_passes_suppressed,integer(h+0xde8),integer(h+0xea0));log_message(msg);
 }
 static void frame(const DK2ML_Event *event,void *user){
  (void)event;(void)user;if(installed){deselect_rescued_hvt();trace_client();return;}if(!startup_enabled||rejected)return;
- if(!install()){rejected=true;log_message("ControlHVTs v0.4.7: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
- installed=true;log_message("ControlHVTs v0.4.7 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
+ if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
+ installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }
 static float parse_control_distance(const wchar_t *text){
  wchar_t *end=NULL;float value=wcstof(text,&end);
@@ -547,6 +566,19 @@ static const R5K_ResettableSettingsModule settings_module={
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;api=loader;
  if(!api||api->apiVersion<3)return 1;
+ if(api->GetGameVersion&&api->GetGameVersion()==113){
+  api->Log("NPC Control: the 1.13 command and selection patches still need a validated layout.");
+  return 7;
+ }
+ client_slot=(uintptr_t)api->ResolveSymbol("g_pGameClient");
+ server_slot=(uintptr_t)api->ResolveSymbol("g_pGameServer");
+ input_slot=(uintptr_t)api->ResolveSymbol("g_pGameInput");
+ client_type=(uintptr_t)api->ResolveSymbol("Human_Client::GetType");
+ server_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
+ if(!client_slot||!server_slot||!input_slot||!client_type||!server_type){
+  api->Log("NPC Control: missing game instance or human type bindings.");
+  return 6;
+ }
  imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
  imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
  imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
@@ -613,11 +645,16 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.value=&limit_retention;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  if(api->PublishInterface("Rake5000.Settings.ControlHVTs",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 2;
- const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","AI::BrainNPC::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
- DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,brain_init_pre,receive_pre,inactive_pre,default_action_pre};
+ const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
+ DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
+ DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL};
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
-  void *target=api->ResolveSymbol(names[i]);if(!target)return 3;
-  if(startup_enabled&&(api->CreateSafeHook(target,callbacks[i],NULL,NULL)!=DK2ML_OK||api->EnableHook(target)!=DK2ML_OK))return 4;
+  void *target=api->ResolveSymbol(names[i]);
+  if(!target){
+   api->Log("NPC Control: could not resolve %s.",names[i]);
+   return 3;
+  }
+  if(startup_enabled&&(api->CreateSafeHook(target,callbacks[i],posts[i],NULL)!=DK2ML_OK||api->EnableHook(target)!=DK2ML_OK))return 4;
  }
  native_vip_trigger=(void (*)(void))api->ResolveSymbol("Trigger_VipRescued");
  human_list=(uintptr_t)api->ResolveSymbol("Human_Server::typeList");
@@ -631,6 +668,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
- api->Log("ControlHVTs v0.4.7 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
+ api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
  return 0;
 }

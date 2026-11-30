@@ -44,3 +44,58 @@ ret
 pie_test_reject:
 xor %r14b,%r14b
 ret
+
+.globl pie_exercise_bridge_113
+pie_exercise_bridge_113:
+    push %rdi
+    push %rbx
+    sub $40,%rsp
+    mov %rcx,%rdi
+    mov %rdx,%rbx
+    mov $0x11223344,%r8d
+    movd %r8d,%xmm2
+    call pie_target_bridge_113
+    cmp $0x11223344,%r8d
+    jne pie_bad_register
+    movd %xmm2,%eax
+    cmp $0x11223344,%eax
+    jne pie_bad_register
+    mov %edi,%eax
+    add $40,%rsp
+    pop %rbx
+    pop %rdi
+    ret
+
+.globl pie_test_accept_113
+pie_test_accept_113:
+    mov 0x10(%rdi),%edi
+    ret
+.globl pie_test_reject_113
+pie_test_reject_113:
+    xor %edi,%edi
+    ret
+
+.globl pie_test_fade_113
+pie_test_fade_113:
+    push %rdi
+    sub $64,%rsp
+    movups %xmm11,32(%rsp)
+    movups %xmm12,48(%rsp)
+    lea .Lpie_test_fade_done(%rip),%rax
+    mov %rax,pie_brightness_resume(%rip)
+    mov %ecx,%edi
+    mov $0x3f800000,%eax
+    movd %eax,%xmm11
+    movaps %xmm11,%xmm1
+    movaps %xmm11,%xmm2
+    mov $0x3f000000,%eax
+    movd %eax,%xmm0
+    call pie_brightness_bridge_113
+    movaps %xmm12,%xmm0
+    movups 48(%rsp),%xmm12
+    movups 32(%rsp),%xmm11
+    add $64,%rsp
+    pop %rdi
+    ret
+.Lpie_test_fade_done:
+    ret

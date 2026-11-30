@@ -90,6 +90,9 @@ static const unsigned char sig_28[]={0x4c,0x8b,0x85,0x68,0x2,0x0,0x0};
 extern void hvt_stub_29(void);
 void *hvt_return_29;
 static const unsigned char sig_29[]={0x4c,0x8b,0xb4,0x24,0x58,0x60,0x0,0x0};
+extern void hvt_stub_30(void);
+void *hvt_return_30;
+static const unsigned char sig_30[]={0x83,0xb8,0x0,0x1,0x0,0x0,0x2};
 static Patch gates[]={
 {0x132de0,sizeof(sig_0),sig_0,hvt_stub_0,&hvt_return_0,{0},false},
 {0x1328b5,sizeof(sig_1),sig_1,hvt_stub_1,&hvt_return_1,{0},false},
@@ -121,6 +124,7 @@ static Patch gates[]={
 {0x2adadb,sizeof(sig_27),sig_27,hvt_stub_27,&hvt_return_27,{0},false},
 {0xfdd52,sizeof(sig_28),sig_28,hvt_stub_28,&hvt_return_28,{0},false},
 {0x2b017a,sizeof(sig_29),sig_29,hvt_stub_29,&hvt_return_29,{0},false},
+{0x1336d2,sizeof(sig_30),sig_30,hvt_stub_30,&hvt_return_30,{0},false},
 };
 #define RVA_UPDATE 0x296ba0
 static const unsigned char sig_update[]={0x48,0x8b,0xc4,0x55,0x53,0x57,0x48,0x8d,0x68,0xc8,0x48,0x81,0xec,0x20,0x1,0x0,0x0};

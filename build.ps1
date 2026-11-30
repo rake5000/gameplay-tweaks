@@ -16,7 +16,8 @@ $sources=@(
  'gameplay_tweaks/gameplay_tweaks.c','gameplay_tweaks/hvt.c','gameplay_tweaks/friendly_fire.c',
  'gameplay_tweaks/solid.c','gameplay_tweaks/reload.c','gameplay_tweaks/moving_throws.c',
  'gameplay_tweaks/suppression.c','gameplay_tweaks/contact.c','hvt_control/gates_asm.s',
- 'pie_targets/pie_targets.c','pie_targets/bridge.s'
+ 'pie_targets/pie_targets.c','pie_targets/bridge.s',
+ 'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s'
 ) | ForEach-Object {Join-Path $root $_}
 Invoke-Zig (@('cc','-shared','-target','x86_64-windows-gnu','-O2','-Wall','-Wextra','-Werror')+
  $sources+@('-o',(Join-Path $build 'Rake5000GameplayTweaks.dll'),'-luser32','-lwinmm','-lgdi32'))
@@ -31,8 +32,13 @@ function Invoke-SuiteTest {
     if($LASTEXITCODE -ne 0){throw "$Name failed with exit code $LASTEXITCODE"}
 }
 if($RunTests){
+    Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c')
     Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s')
-    Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c')
+    Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c',
+        'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
+    Invoke-SuiteTest 'test_waypoint_movement' @('gameplay_tweaks/test_waypoint_movement.c',
+        'gameplay_tweaks/test_waypoint_movement_bridge.s','gameplay_tweaks/waypoint_movement.c',
+        'gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_hvt' @('hvt_control/test_hvt.c','hvt_control/gates_asm.s','hvt_control/test_stubs.s',
         'hvt_control/native_owner_fixture.s','hvt_control/native_hold_fixture.s','hvt_control/native_path_capacity_fixture.s',
         'hvt_control/native_surrender_fixture.s','hvt_control/native_rescue_fixture.s') @('-luser32')
