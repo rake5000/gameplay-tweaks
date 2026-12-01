@@ -135,6 +135,9 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  }
  if(!run_row||!stance_row)return false;
  int initial_count=*count;
+ // 1.13 has 32 pointer slots between RBP+0x60 and RBP+0x160.
+ // Reserve space for every possible appended button before mutating the menu.
+ if(layout->version==113&&(initial_count<0||initial_count>29))return false;
  const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0};
  for(unsigned i=0;i<sizeof(action_rows)/sizeof(action_rows[0]);i++){
   if(!action_rows[i])continue;

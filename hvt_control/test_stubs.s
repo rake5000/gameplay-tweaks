@@ -226,3 +226,40 @@ hvt_test_resume_path_entry_113:
  mov $1,%eax
 1:
  ret
+
+# Recreate the live locals at the modern native wheel gate. 32 button slots,
+# subject, context, count, and original R11 load all occupy distinct locations.
+.globl exercise_wheel_113
+exercise_wheel_113:
+ push %rbp
+ push %rdi
+ sub $0x508,%rsp
+ lea 0x80(%rsp),%rbp
+ mov %rcx,-0x20(%rbp)
+ movq $1,0x38(%rsp)
+ mov %edx,0x40(%rsp)
+ mov %edx,%edi
+ movq $0x1234,0x358(%rbp)
+ movq $0,0x60(%rbp)
+ movq $0,0x68(%rbp)
+ call hvt_stub_113_28
+ add $0x508,%rsp
+ pop %rdi
+ pop %rbp
+ ret
+.globl hvt_test_resume_wheel_113
+hvt_test_resume_wheel_113:
+ mov %r11,%rax
+ ret
+.globl hvt_test_done_wheel_113
+hvt_test_done_wheel_113:
+ xor %eax,%eax
+ cmp 0x48(%rsp),%edi
+ jne 1f
+ cmpq $8,0x60(%rbp)
+ jne 1f
+ cmpq $9,0x68(%rbp)
+ jne 1f
+ mov %edi,%eax
+1:
+ ret

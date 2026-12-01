@@ -2405,6 +2405,7 @@ pop %rdx
 pop %rcx
 pop %rax
 popfq
+mov 0x48(%rsp),%edi
 jmp *hvt_wheel_done_113(%rip)
 .L113_wheel_native:
 movups 32(%rsp),%xmm0
