@@ -452,10 +452,48 @@ static void* near_page(uintptr_t target){
  }
  return NULL;
 }
+static Patch *active_gates(unsigned *count){
+ if(layout->version==113){*count=sizeof(gates_113)/sizeof(gates_113[0]);return gates_113;}
+ *count=sizeof(gates)/sizeof(gates[0]);return gates;
+}
 static void restore(void){
- for(unsigned i=0;i<sizeof(gates)/sizeof(gates[0]);i++){Patch*p=gates+i;if(p->applied&&matches(image+p->rva,p->replacement,p->size)){write_code(image+p->rva,p->original,p->size);p->applied=false;}}
-
+ unsigned count;Patch *table=active_gates(&count);
+ for(unsigned i=0;i<count;i++){Patch*p=table+i;if(p->applied&&matches(image+p->rva,p->replacement,p->size)){if(write_code(image+p->rva,p->original,p->size))p->applied=false;}}
  installed=false;
+}
+// Prepare every relay and recheck all guards before modifying game code.
+// Never free executable relays if a rollback could not restore every site.
+static bool install_113_patches(void){
+ unsigned count;Patch *table=active_gates(&count);
+ if(layout->version!=113||!image||!count||count>4096/16)return false;
+ for(unsigned i=0;i<count;i++){
+  Patch *p=table+i;
+  if(p->applied||p->size<5||p->size>sizeof p->replacement||!matches(image+p->rva,p->original,p->size))return false;
+ }
+ unsigned char *relay=near_page(image+table[0].rva);
+ if(!relay)return false;
+ for(unsigned i=0;i<count;i++){
+  Patch *p=table+i;unsigned char *dest=relay+i*16;
+  intptr_t displacement=(intptr_t)dest-(intptr_t)(image+p->rva+5);
+  if(displacement<INT32_MIN||displacement>INT32_MAX){VirtualFree(relay,0,MEM_RELEASE);return false;}
+  absolute_jump(dest,(void*)p->stub);*p->resume=(void*)(image+p->rva+p->size);
+  memset(p->replacement,0x90,p->size);p->replacement[0]=0xe9;
+  int32_t rel=(int32_t)displacement;memcpy(p->replacement+1,&rel,4);
+ }
+ DWORD old;
+ if(!VirtualProtect(relay,4096,PAGE_EXECUTE_READ,&old)){VirtualFree(relay,0,MEM_RELEASE);return false;}
+ FlushInstructionCache(GetCurrentProcess(),relay,4096);
+ for(unsigned i=0;i<count;i++){
+  Patch *p=table+i;
+  if(!matches(image+p->rva,p->original,p->size)||!write_code(image+p->rva,p->replacement,p->size)){
+   restore();
+   bool pending=false;for(unsigned j=0;j<count;j++)if(table[j].applied)pending=true;
+   if(!pending)VirtualFree(relay,0,MEM_RELEASE);
+   return false;
+  }
+  p->applied=true;
+ }
+ return true;
 }
 static bool validate_113_bindings(uintptr_t base){
  static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
@@ -482,15 +520,14 @@ static bool validate_113_bindings(uintptr_t base){
  return true;
 }
 static bool install(void){
- if(layout->version!=112){
-  // Validate the known modern site without installing any partial patches.
-  image=(uintptr_t)GetModuleHandleW(NULL);
-  if(!validate_113_bindings(image))return false;
-  return false;
- }
  image=(uintptr_t)GetModuleHandleW(NULL);
  IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
  if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
+ if(layout->version==113){
+  if(!validate_113_bindings(image))return false;
+  native_create_button=(create_button_fn)(image+layout->create_button);
+  return install_113_patches();
+ }
  if(!matches(image+RVA_MAKE,sig_make,sizeof(sig_make)))return false;
  const unsigned count=sizeof(gates)/sizeof(gates[0]);
  for(unsigned i=0;i<count;i++)if(!matches(image+gates[i].rva,gates[i].original,gates[i].size))return false;
@@ -524,6 +561,7 @@ static int inactive_pre(DK2ML_Regs *regs,void *user){
 // The same policy runs at the legacy function entry and both verified modern
 // inlined call sites. Returning true retires only the native follow operation.
 bool hvt_follow_block_113(void *human){
+ if(layout->version==113&&!installed)return false;
  uintptr_t h=(uintptr_t)human;
  if(server_subject(h)&&local_game()){
   if(integer(h+0x138)==4)return true;
@@ -558,6 +596,7 @@ static void human_init_post(DK2ML_Regs *regs,void *user){
 }
 static int receive_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;unsigned event=(unsigned)regs->r8;
+ if(layout->version==113&&!installed)return DK2ML_CALL_ORIGINAL;
  if(local_game()&&server_subject(h)&&event>=0x17&&event<=0x23){
   if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
   if(byte(h+0x151f)||byte(h+0x1520))return DK2ML_CALL_ORIGINAL;
@@ -664,14 +703,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  (void)info;api=loader;
  if(!api||api->apiVersion<3)return 1;
  layout=api->GetGameVersion&&api->GetGameVersion()==113?&layout_113:&layout_112;
+ // Symtest resolves symbols from the private executable but does not execute
+ // live frame callbacks. Check the relative symbol layout at initialization;
+ // verify the actual loaded PE and every instruction guard before patching.
  if(layout->version==113){
-  uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
-  if(!camera||!validate_113_bindings(camera-0x1920e0)){
-   api->Log("NPC Control: 1.13 preflight failed (native guards or activity bindings).");
+  uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
+  uintptr_t find=(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
+  uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
+  if(!stop||stop<0x295fd0||find!=stop-0x295fd0+0x292e80||update!=stop-0x295fd0+0x2bdb40){
+   api->Log("NPC Control: 1.13 symbol layout mismatch.");
    return 6;
   }
-  api->Log("NPC Control: 1.13 preflight passed; command and selection port remains gated.");
-  return 7;
+  native_stop_activity_113=(stop_activity_fn)stop;
  }
  client_slot=(uintptr_t)api->ResolveSymbol("g_pGameClient");
  server_slot=(uintptr_t)api->ResolveSymbol("g_pGameServer");
@@ -752,6 +795,9 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
  DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL};
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
+  // CleanupForInactive is inlined on 1.13; release is performed at the
+  // validated rescue type assignment and the existing Update callback.
+  if(layout->version==113&&i==6)continue;
   void *target=api->ResolveSymbol(names[i]);
   if(!target){
    api->Log("NPC Control: could not resolve %s.",names[i]);
@@ -772,5 +818,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
+ if(layout->version==113)api->Log("NPC Control: 1.13 symbol bindings and seven safe hooks ready; native guards deferred to frame.");
  return 0;
 }

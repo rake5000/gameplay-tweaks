@@ -292,7 +292,37 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  layout=&layout_112;
  puts("NPC 1.13 command, roster, arrest, rescue and duplicate bridges: PASS.");
 }
+static void check_modern_installer(void){
+ uintptr_t saved_image=image;const HvtLayout *saved_layout=layout;bool saved_installed=installed;
+ layout=&layout_113;installed=false;
+ unsigned count;Patch *table=active_gates(&count);assert(count==28);
+ unsigned char *mem=VirtualAlloc(NULL,0x400000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+ assert(mem);image=(uintptr_t)mem;
+ for(unsigned i=0;i<count;i++){assert(!table[i].applied);memcpy(mem+table[i].rva,table[i].original,table[i].size);}
+ Patch *last=table+count-1;
+ mem[last->rva]^=1;
+ assert(!install_113_patches());
+ for(unsigned i=0;i<count-1;i++)assert(matches(image+table[i].rva,table[i].original,table[i].size));
+ mem[last->rva]^=1;
+ assert(install_113_patches());
+ uintptr_t relay_page=0;
+ for(unsigned i=0;i<count;i++){
+  Patch *p=table+i;assert(p->applied&&mem[p->rva]==0xe9);
+  int32_t disp;memcpy(&disp,mem+p->rva+1,4);
+  uintptr_t relay=(uintptr_t)((intptr_t)(image+p->rva+5)+disp);
+  if(i==0)relay_page=relay;
+  assert(relay==relay_page+i*16&&*(unsigned char*)relay==0xff&&*(unsigned char*)(relay+1)==0x25);
+  uintptr_t destination;memcpy(&destination,(void*)(relay+6),8);
+  assert(destination==(uintptr_t)p->stub&&*p->resume==(void*)(image+p->rva+p->size));
+ }
+ restore();
+ for(unsigned i=0;i<count;i++)assert(!table[i].applied&&matches(image+table[i].rva,table[i].original,table[i].size));
+ assert(VirtualFree((void*)relay_page,0,MEM_RELEASE));assert(VirtualFree(mem,0,MEM_RELEASE));
+ image=saved_image;layout=saved_layout;installed=saved_installed;
+ puts("NPC 1.13 transactional patch installer: PASS (28 guards, no partial install, relays, resumes, rollback).");
+}
 int main(void){
+ check_modern_installer();
  check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
  client_slot=image+0xff0ea8;server_slot=image+0xff2838;input_slot=image+0xfe8a68;
