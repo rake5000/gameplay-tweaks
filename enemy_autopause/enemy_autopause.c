@@ -307,7 +307,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
-    bool modern=api->GetGameVersion()==113;
+    bool modern=api->GetGameVersion()>=113;
     imgui_combo_array=modern?(void *)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z"):NULL;
     imgui_combo_legacy=modern?NULL:(void *)api->ResolveSymbol("ImGui::Combo");
     if(!imgui_slider || (!imgui_combo_array&&!imgui_combo_legacy) ||

@@ -10,7 +10,7 @@
 #include "native_site.h"
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
-static bool pie_enabled=true,pie_installed,pie_modern;
+static bool pie_enabled=true,pie_installed,pie_modern,pie_114;
 static uintptr_t pie_brightness_site;
 static const unsigned char pie_brightness_original[]={
  0xf3,0x44,0x0f,0x5f,0xd9,                    // maxss xmm11, xmm1
@@ -45,8 +45,8 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  if(native||!pie_enabled)return native;
  if(!(type==1||type==2||type==3||(type==0&&pie_byte(templ+0x37d))))return false;
  if(!pie_alive(human)||!pie_hidden||pie_hidden((void*)human))return false;
- uintptr_t client=pie_ptr(pie_image+(pie_modern?0x105d3f0:0xff0ea8));
- uintptr_t server=pie_ptr(pie_image+(pie_modern?0x105f398:0xff2838));
+ uintptr_t client=pie_ptr(pie_image+(pie_modern?(pie_114?0x105d400:0x105d3f0):0xff0ea8));
+ uintptr_t server=pie_ptr(pie_image+(pie_modern?(pie_114?0x105f3b8:0x105f398):0xff2838));
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
     replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
@@ -54,7 +54,7 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
- if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?0xaa980:0xab830)||!pie_alive(owner)||
+ if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?(pie_114?0xaade0:0xaa980):0xab830)||!pie_alive(owner)||
     pie_u32(pie_ptr(owner+0x20)+0x100)!=0||!pie_byte(owner+0x333)||
     !(pie_u32(owner+0x32c)&(1u<<index)))return false;
  if(pie_ptr(client+0x2e8+8*(uintptr_t)id)!=human)return false;
@@ -123,17 +123,17 @@ static void pie_frame(const DK2ML_Event *e,void *u){
 int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;pie_api=loader;
  unsigned version=loader->GetGameVersion();
- if(version!=112&&version!=113)return 1;
- pie_modern=version==113;
+ if(version!=112&&version!=113&&version!=114)return 1;
+ pie_modern=version>=113;pie_114=version==114;
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
  if(!capture)return 1;
- pie_image=capture-(pie_modern?0x13b830:0x1349e0);
- if(human!=pie_image+(pie_modern?0xaa980:0xab830))return 1;
+ pie_image=capture-(pie_modern?(pie_114?0x13b950:0x13b830):0x1349e0);
+ if(human!=pie_image+(pie_modern?(pie_114?0xaade0:0xaa980):0xab830))return 1;
  if(pie_modern &&
     (!loader->IsReplaying ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+0x105d3f0 ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+0x105f398 ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_114?0x105d400:0x105d3f0) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_114?0x105f3b8:0x105f398) ||
      loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
      loader->GetFieldOffset("GameClient::Server","netAddr")!=0x18 ||
      loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
@@ -143,7 +143,7 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
      loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
  pie_site=capture+(pie_modern?0x1c0:0x245);
  uintptr_t preview=(uintptr_t)pie_api->ResolveSymbol("GameRenderer::RenderPaths_HoverFOVPreview");
- pie_brightness_site=preview==pie_image+(pie_modern?0x17b400:0x171160)?preview+(pie_modern?0x72d:0x9dc):0;
+ pie_brightness_site=preview==pie_image+(pie_modern?(pie_114?0x17b530:0x17b400):0x171160)?preview+(pie_modern?0x72d:0x9dc):0;
  unsigned char original[sizeof pie_original];
  if(!pie_read(pie_site,original,sizeof original)||
     memcmp(original,pie_modern?pie_original_113:pie_original,sizeof original))return 1;

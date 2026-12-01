@@ -5,7 +5,7 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.3.9-dev","Rake5000","",113);
+DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.3.10-dev","Rake5000","",113);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.

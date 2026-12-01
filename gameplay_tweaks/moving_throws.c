@@ -471,13 +471,13 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
            api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK && api->EnableHook(p)==DK2ML_OK;
 }
 
-static bool hook_release(bool modern) {
+static bool hook_release(bool modern,unsigned version) {
     if(!modern) return hook("Grenade::Throw",0x2bfd70,release_pre,release_post);
     uintptr_t update=(uintptr_t)api->ResolveSymbol("Grenade::Update");
     const unsigned char launch[]={0x48,0x89,0x7c,0x24,0x20,0xe8,0x2c,0xab,0x00,0x00};
-    if(update!=image+0x2e86f0 || memcmp((const void *)(update+0xba),launch,sizeof launch)) return false;
+    if(update!=image+(version==114?0x2e8ea0:0x2e86f0) || memcmp((const void *)(update+0xba),launch,sizeof launch)) return false;
     grenade_launch_return=update+0xc4;
-    return hook("GameServer::CreateProjectile",0x2f32e0,projectile_pre,release_post);
+    return hook("GameServer::CreateProjectile",version==114?0x2f3a90:0x2f32e0,projectile_pre,release_post);
 }
 int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     const wchar_t *dir=loader->GetConfigDir();
@@ -513,11 +513,11 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
 int gameplay_moving_throws_init(const DK2ML_API *loader) {
     api=loader;
     unsigned version=api->GetGameVersion();
-    if(version!=112 && version!=113) return 1;
-    bool modern=version==113;
+    if(version!=112 && version!=113 && version!=114) return 1;
+    bool modern=version>=113;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-(modern?0x1920e0:0x187f70);
+    image=camera-(modern?(version==114?0x1924d0:0x1920e0):0x187f70);
     server_slot=api->ResolveSymbol("g_pGameServer");
     checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
@@ -527,7 +527,7 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     grenade_target_type=(uintptr_t)api->ResolveSymbol("GrenadeTarget_Server::GetType");
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     if(!checkbox || !slider || !grenade_target_type || !human_type ||
-       (uintptr_t)server_slot!=image+(modern?0x105f398:0xff2838) ||
+       (uintptr_t)server_slot!=image+(modern?(version==114?0x105f3b8:0x105f398):0xff2838) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_inventory")!=0x12c0 ||
        api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
@@ -545,16 +545,16 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
         api->GetFieldOffset("KHM::sRunningAnimation","name")!=0 ||
         api->GetFieldOffset("KHM::sRunningAnimation","pMask")!=clip_mask_offset ||
         api->GetFieldOffset("KHM::sRunningAnimation","bAdditive")!=clip_additive_offset)) return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",modern?0x2d52d0:0x2aee70,collision_pre,collision_post) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",modern?(version==114?0x2d5a80:0x2d52d0):0x2aee70,collision_pre,collision_post) ||
        (!modern && !hook("ActionWP_Server::DoAction",0x285840,action_pre,action_post)) ||
        !gameplay_hook_waypoint_movement(api,movement_pre,movement_post) ||
-       !hook("Human_Server::Net_SerializeStateWrite",modern?0x2bc2a0:0x2956a0,snapshot_pre,movement_post) ||
-       !hook("Human_Server::ProcessCmdGrenadeThrow",modern?0x2cb710:0x2a3d10,throw_command_pre,NULL) ||
-       !hook_release(modern) ||
-       !hook("ActionWP_Server::ActionGrenade",modern?0x2a78d0:0x286010,
+       !hook("Human_Server::Net_SerializeStateWrite",modern?(version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,movement_post) ||
+       !hook("Human_Server::ProcessCmdGrenadeThrow",modern?(version==114?0x2cbec0:0x2cb710):0x2a3d10,throw_command_pre,NULL) ||
+       !hook_release(modern,version) ||
+       !hook("ActionWP_Server::ActionGrenade",modern?(version==114?0x2a8070:0x2a78d0):0x286010,
              modern?grenade_action_pre:finish_pre,modern?action_post:NULL) ||
-       !hook("Human_Client::Update",modern?0xaea10:0xb08a0,client_update_pre,client_update_post) ||
-       !hook("KHM::CAnimationManager::UpdateAnimation",modern?0x230570:0x21cb40,blend_pre,blend_post) ||
+       !hook("Human_Client::Update",modern?(version==114?0xaee80:0xaea10):0xb08a0,client_update_pre,client_update_post) ||
+       !hook("KHM::CAnimationManager::UpdateAnimation",modern?(version==114?0x230d40:0x230570):0x21cb40,blend_pre,blend_post) ||
        api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset,NULL)!=DK2ML_OK) return 1;
     return 0;
 }

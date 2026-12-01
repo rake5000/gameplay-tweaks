@@ -315,11 +315,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     (void)info;api=loader;
     unsigned version=api->GetGameVersion();
 #ifdef INSTALL_WAYPOINT_MOVEMENT
-    if(version!=112 && version!=113)return 1;
+    if(version!=112 && version!=113 && version!=114)return 1;
 #else
     if(version!=112)return 1;
 #endif
-    bool modern=version==113;
+    bool modern=version>=113;
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
     imgui_button=modern?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
@@ -327,13 +327,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(!imgui_checkbox||!imgui_text||(!imgui_button&&!imgui_button_ex))return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-(modern?0x1920e0:0x187f70);
+    image=camera-(modern?(version==114?0x1924d0:0x1920e0):0x187f70);
     human_get_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     server_slot=api->ResolveSymbol("g_pGameServer");
     input_slot=api->ResolveSymbol("g_pGameInput");
-    if(human_get_type!=image+(modern?0x2b77d0:0x292bd0) ||
-       (uintptr_t)server_slot!=image+(modern?0x105f398:0xff2838) ||
-       (uintptr_t)input_slot!=image+(modern?0x1032e90:0xfe8a68)) return 1;
+    if(human_get_type!=image+(modern?(version==114?0x2b7f70:0x2b77d0):0x292bd0) ||
+       (uintptr_t)server_slot!=image+(modern?(version==114?0x105f3b8:0x105f398):0xff2838) ||
+       (uintptr_t)input_slot!=image+(modern?(version==114?0x1032ea0:0x1032e90):0xfe8a68)) return 1;
     if(api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_humanType")!=0x138 ||
@@ -349,7 +349,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetFieldOffset("Firearm","m_shootsBullets")!=0x47 ||
        api->GetFieldOffset("Firearm","m_isCurrentlyCyclicReloading")!=0x44) return 1;
     process_reload=(void *)api->ResolveSymbol("Human_Server::ProcessCmdFirearmReload");
-    if((uintptr_t)process_reload!=image+(modern?0x2c8950:0x2a0f90)) return 1;
+    if((uintptr_t)process_reload!=image+(modern?(version==114?0x2c90f0:0x2c8950):0x2a0f90)) return 1;
     const wchar_t *dir=api->GetConfigDir();
     if(dir && wcslen(dir)+13<MAX_PATH) {
         swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
@@ -360,17 +360,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip="Experimental: standing friendly troops reload magazines while moving. Running slows to walking until the reload ends. Reloads with go codes retain normal behavior.";o.value=&enabled;o.onChange=changed;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
     if(api->PublishInterface("Rake5000.Settings.ReloadWhileMoving",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",modern?0x2d52d0:0x2aee70,collision_pre,collision_post) ||
-       !hook("ActionWP_Server::DoAction",modern?0x2a70d0:0x285840,action_pre,action_post) ||
-       !hook("ActionWP_Server::ActionReload",modern?0x2abcb0:0x288a00,reload_pre,NULL) ||
-       !hook("ActionWP_Server::ActionReloadEnd",modern?0x2abf80:0x288d60,end_pre,NULL) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",modern?(version==114?0x2d5a80:0x2d52d0):0x2aee70,collision_pre,collision_post) ||
+       !hook("ActionWP_Server::DoAction",modern?(version==114?0x2a7870:0x2a70d0):0x285840,action_pre,action_post) ||
+       !hook("ActionWP_Server::ActionReload",modern?(version==114?0x2ac450:0x2abcb0):0x288a00,reload_pre,NULL) ||
+       !hook("ActionWP_Server::ActionReloadEnd",modern?(version==114?0x2ac720:0x2abf80):0x288d60,end_pre,NULL) ||
 #ifdef INSTALL_WAYPOINT_MOVEMENT
        !INSTALL_WAYPOINT_MOVEMENT(api,move_pre,move_post) ||
 #else
        !hook("Human_Server::UpdateWaypointsMove",0x298580,move_pre,move_post) ||
 #endif
-       !hook("Human_Server::ProcessCmdSprinting",modern?0x2cdfc0:0x2a6bd0,sprint_pre,NULL) ||
-       !hook("Human_Server::Net_SerializeStateWrite",modern?0x2bc2a0:0x2956a0,snapshot_pre,snapshot_post)) return 1;
+       !hook("Human_Server::ProcessCmdSprinting",modern?(version==114?0x2ce770:0x2cdfc0):0x2a6bd0,sprint_pre,NULL) ||
+       !hook("Human_Server::Net_SerializeStateWrite",modern?(version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
     api->Log("Reload While Moving 0.1.8 ready; enabled=%u",enabled);
     return 0;

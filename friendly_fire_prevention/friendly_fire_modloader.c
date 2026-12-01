@@ -362,7 +362,7 @@ DK2ML_PLUGIN_MANIFEST(3,"Friendly Fire Prevention","0.27.8","Rake5000","",112);
 #define RVA_THINK 0x2831e0u
 #define RVA_BULLET_FILTER 0x2bd5b0u
 static unsigned char *game_image;
-static bool game_113;
+static bool game_113,game_114;
 enum { SHOOT_113=0x290730, THINK_113=0x2a4380, IDLE_113=0x28e1f0,
        IDLE_CALL_113=0x2a556e, READY_113=0x2c6d80, BULLET_FILTER_113=0x2e5c40 };
 typedef struct RadiusSite {
@@ -396,9 +396,10 @@ static bool install_radius_instruction(void) {
     static const uintptr_t old_sites[]={0x271462};
     // 1.13 inlines the same close-range comparison into three callers.
     static const uintptr_t new_sites[]={0x28fa37,0x298254,0x2a4a4b};
+    static const uintptr_t sites_114[]={0x29016e,0x2989e4,0x2a51eb};
     static const unsigned char load[]={0xf3,0x0f,0x10,0x05};
-    bool modern=api->GetGameVersion && api->GetGameVersion()==113;
-    const uintptr_t *rvas=modern?new_sites:old_sites;
+    bool modern=api->GetGameVersion && api->GetGameVersion()>=113;
+    const uintptr_t *rvas=modern?(game_114?sites_114:new_sites):old_sites;
     unsigned count=modern?sizeof new_sites/sizeof *new_sites:sizeof old_sites/sizeof *old_sites;
     uintptr_t stock_radius=modern?0x807ab8:0x7caa98;
     float stock;
@@ -448,7 +449,7 @@ static int bullet_filter_pre(DK2ML_Regs *r,void *u) {
     if(!module_enabled || (uint32_t)r->r8!=0 || !r->rcx)return DK2ML_CALL_ORIGINAL;
     const unsigned char *hit=(const void *)(uintptr_t)r->rcx;
     const unsigned char *vtable=ptr(hit,0);
-    if(vtable && ptr(vtable,8)==game_image+(game_113?0x2b77d0:0x292bd0) &&
+    if(vtable && ptr(vtable,8)==game_image+(game_113?(game_114?0x2b7f70:0x2b77d0):0x292bd0) &&
        i32(hit,0x138)==1 && is_hvt_template(ptr(hit,0x20))) {
         r->rax=0; /* Ignore this hit and continue the raycast. */
         return DK2ML_SKIP_ORIGINAL;
@@ -547,7 +548,7 @@ static int idle_reload_pre(DK2ML_Regs *r,void *u) {
     // The inlined DoIdle reaches the crouched-reload call with no look target.
     r->scratch[0]=0;
     if(ready_brain && r->stack && r->rdx==0 &&
-       r->stack[0]==(uintptr_t)game_image+IDLE_CALL_113+5 &&
+       r->stack[0]==(uintptr_t)game_image+(game_114?0x2a5d0e:IDLE_CALL_113)+5 &&
        ptr(ready_brain,8)==(void *)(uintptr_t)r->rcx)
         r->scratch[0]=(uintptr_t)ready_brain;
     return DK2ML_CALL_ORIGINAL;
@@ -635,45 +636,47 @@ static bool check_game_build(void) {
        nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
     /* The offline loader maps the game image separately from its own executable. */
     unsigned version=api->GetGameVersion?api->GetGameVersion():112;
-    if(version!=112 && version!=113)return false;
-    if(camera!=(void *)(im+(version==113?0x1920e0:0x187f70)))return false;
-    game_113=version==113;
+    if(version!=112 && version!=113 && version!=114)return false;
+    game_114=version==114;
+    if(camera!=(void *)(im+(version>=113?(game_114?0x1924d0:0x1920e0):0x187f70)))return false;
+    game_113=version>=113;
     game_image=im;
     return true;
 }
 static bool resolve_modern_helpers(void) {
-    static const struct {const char *name;uintptr_t rva;} symbols[]={
-        {"AI::Human_TryShootingFirearm",SHOOT_113},
-        {"AI::BrainPlayer::Think",THINK_113},
-        {"AI::Human_TryCrouchedReloadingIfEmpty",IDLE_113},
-        {"Human_Server::CmdFirearmReadyAim",READY_113},
-        {"FilterOutBulletCollisions",BULLET_FILTER_113},
-        {"AI::Human_HasFriendliesInLOF",0x28e740},
-        {"Firearm::Guard",0x2e5b40},
-        {"CollisionWorld::RaycastClosestHit",0x1fbbf0},
-        {"FilterOutHumans",0x2201b0},
-        {"Human_Server::GetType",0x2b77d0},
-        {"Human_Server::typeList",0x80be28},
-        {"g_pGameServer",0x105f398},
-        {"g_pGameCommon",0x105e550},
+    const struct {const char *name;uintptr_t rva;} symbols[]={
+        {"AI::Human_TryShootingFirearm",(game_114?0x290ec0:SHOOT_113)},
+        {"AI::BrainPlayer::Think",(game_114?0x2a4b20:THINK_113)},
+        {"AI::Human_TryCrouchedReloadingIfEmpty",(game_114?0x28e910:IDLE_113)},
+        {"Human_Server::CmdFirearmReadyAim",(game_114?0x2c7520:READY_113)},
+        {"FilterOutBulletCollisions",(game_114?0x2e63f0:BULLET_FILTER_113)},
+        {"AI::Human_HasFriendliesInLOF",(game_114?0x28ee60:0x28e740)},
+        {"Firearm::Guard",(game_114?0x2e62f0:0x2e5b40)},
+        {"CollisionWorld::RaycastClosestHit",(game_114?0x1fc3c0:0x1fbbf0)},
+        {"FilterOutHumans",(game_114?0x220980:0x2201b0)},
+        {"Human_Server::GetType",(game_114?0x2b7f70:0x2b77d0)},
+        {"Human_Server::typeList",(game_114?0x80be38:0x80be28)},
+        {"g_pGameServer",(game_114?0x105f3b8:0x105f398)},
+        {"g_pGameCommon",(game_114?0x105e570:0x105e550)},
     };
     for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
         if(api->ResolveSymbol(symbols[i].name)!=game_image+symbols[i].rva)return false;
     static const unsigned char idle_call[]={0x33,0xd2,0x48,0x8b,0x4f,0x08,0xe8,0x7d,0x8c,0xfe,0xff};
-    if(memcmp(game_image+IDLE_CALL_113-6,idle_call,sizeof idle_call) ||
+    static const unsigned char idle_call_114[]={0x33,0xd2,0x48,0x8b,0x4f,0x08,0xe8,0xfd,0x8b,0xfe,0xff};
+    if(memcmp(game_image+(game_114?0x2a5d0e:IDLE_CALL_113)-6,game_114?idle_call_114:idle_call,sizeof idle_call) ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_pBrain")!=0x14c0 ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Equipment","m_state")!=0x2c ||
        api->GetFieldOffset("AI::sFirearmTarget","state")!=0x10)return false;
-    native_lane=(lane_fn)(game_image+0x28e740);
-    native_guard=(guard_fn)(game_image+0x2e5b40);
-    native_raycast=(bool (*)(void *,WallQuery *,WallResult *))(game_image+0x1fbbf0);
-    native_filter_humans=(filter_fn)(game_image+0x2201b0);
-    server_slot=(unsigned char **)(game_image+0x105f398);
-    world_slot=(unsigned char **)(game_image+0x105e550);
-    human_head_slot=(unsigned char **)(game_image+0x80be30);
-    human_sentinel_slot=(unsigned char **)(game_image+0x80be28);
+    native_lane=(lane_fn)(game_image+(game_114?0x28ee60:0x28e740));
+    native_guard=(guard_fn)(game_image+(game_114?0x2e62f0:0x2e5b40));
+    native_raycast=(bool (*)(void *,WallQuery *,WallResult *))(game_image+(game_114?0x1fc3c0:0x1fbbf0));
+    native_filter_humans=(filter_fn)(game_image+(game_114?0x220980:0x2201b0));
+    server_slot=(unsigned char **)(game_image+(game_114?0x105f3b8:0x105f398));
+    world_slot=(unsigned char **)(game_image+(game_114?0x105e570:0x105e550));
+    human_head_slot=(unsigned char **)(game_image+(game_114?0x80be40:0x80be30));
+    human_sentinel_slot=(unsigned char **)(game_image+(game_114?0x80be38:0x80be28));
     return true;
 }
 
@@ -739,11 +742,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     /* The shared shoot hook MUST NOT check the original 15-byte prologue:
        Moving Suppression may already be installed by ModLoader here. */
-    if(!hook_at(game_113?SHOOT_113:RVA_SHOOT,shoot_pre,shoot_post) ||
-       !hook_at(game_113?IDLE_113:RVA_IDLE,game_113?idle_reload_pre:idle_pre,idle_post) ||
-       !hook_at(game_113?READY_113:RVA_READY,ready_pre,NULL) ||
-       !hook_at(game_113?THINK_113:RVA_THINK,think_pre,think_post) ||
-       !hook_at(game_113?BULLET_FILTER_113:RVA_BULLET_FILTER,bullet_filter_pre,NULL)){
+    if(!hook_at(game_113?(game_114?0x290ec0:SHOOT_113):RVA_SHOOT,shoot_pre,shoot_post) ||
+       !hook_at(game_113?(game_114?0x28e910:IDLE_113):RVA_IDLE,game_113?idle_reload_pre:idle_pre,idle_post) ||
+       !hook_at(game_113?(game_114?0x2c7520:READY_113):RVA_READY,ready_pre,NULL) ||
+       !hook_at(game_113?(game_114?0x2a4b20:THINK_113):RVA_THINK,think_pre,think_post) ||
+       !hook_at(game_113?(game_114?0x2e63f0:BULLET_FILTER_113):RVA_BULLET_FILTER,bullet_filter_pre,NULL)){
         restore_radius_instruction();
         api->Log("FFP: failed to install one or more safe hooks");return 5;
     }

@@ -51,7 +51,7 @@ bool gameplay_hook_waypoint_movement(const DK2ML_API *api, DK2ML_PreFn pre, DK2M
                api->CreateSafeHook(target, pre, post, NULL) == DK2ML_OK &&
                api->EnableHook(target) == DK2ML_OK;
     }
-    if (version != 113 || callback_count == FEATURE_COUNT) return false;
+    if ((version != 113 && version != 114) || callback_count == FEATURE_COUNT) return false;
     callbacks[callback_count].pre = pre;
     callbacks[callback_count++].post = post;
     return true;
@@ -70,6 +70,10 @@ static const unsigned char leave_original[] = {
     0xf3,0x44,0x0f,0x10,0x3d,0xd9,0x0f,0x4d,0,   // movss xmm15, [rip+4d0fd9]
 };
 
+static const unsigned char leave_original_114[] = {
+    0x8b,0x87,0x80,0x01,0,0,
+    0xf3,0x44,0x0f,0x10,0x3d,0x79,0x09,0x4d,0
+};
 static bool read_bytes(const void *address, void *buffer, size_t length) {
     SIZE_T bytes = 0;
     return ReadProcessMemory(GetCurrentProcess(), address, buffer, length, &bytes) && bytes == length;
@@ -85,26 +89,29 @@ static void write_jump(void *site, size_t length, void (*bridge)(void)) {
 }
 
 bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
-    if (api->GetGameVersion() == 112 || !callback_count) return true;
+    unsigned version=api->GetGameVersion();
+    if (version == 112 || !callback_count) return true;
+    if(version!=113&&version!=114)return false;
+    bool v114=version==114;
     void *update = api->ResolveSymbol("Human_Server::Update");
     MEMORY_BASIC_INFORMATION region;
     if (!update || !VirtualQuery(update, &region, sizeof region)) return false;
     unsigned char *image = region.AllocationBase;
     IMAGE_DOS_HEADER dos;
     IMAGE_NT_HEADERS64 nt;
-    if ((uintptr_t)update != (uintptr_t)image + UPDATE_RVA ||
+    if ((uintptr_t)update != (uintptr_t)image +(v114?0x2be2e0:UPDATE_RVA) ||
         !read_bytes(image, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
         dos.e_lfanew <= 0 || !read_bytes(image + dos.e_lfanew, &nt, sizeof nt) ||
         nt.Signature != IMAGE_NT_SIGNATURE || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-        nt.FileHeader.TimeDateStamp != 0x6b0b39d0 || nt.OptionalHeader.SizeOfImage != 0x14c6000) return false;
+        nt.FileHeader.TimeDateStamp != (v114?0x6b0f18c3:0x6b0b39d0) || nt.OptionalHeader.SizeOfImage != 0x14c6000) return false;
 
-    unsigned char *enter = image + ENTER_RVA;
-    unsigned char *leave = image + LEAVE_RVA;
+    unsigned char *enter = image + (v114?0x2be6db:ENTER_RVA);
+    unsigned char *leave = image + (v114?0x2befc8:LEAVE_RVA);
     unsigned char enter_bytes[sizeof enter_original], leave_bytes[sizeof leave_original];
     if (!read_bytes(enter, enter_bytes, sizeof enter_bytes) ||
         !read_bytes(leave, leave_bytes, sizeof leave_bytes) ||
         memcmp(enter_bytes, enter_original, sizeof enter_bytes) ||
-        memcmp(leave_bytes, leave_original, sizeof leave_bytes)) return false;
+        memcmp(leave_bytes, v114?leave_original_114:leave_original, sizeof leave_bytes)) return false;
 
     DWORD enter_protect, leave_protect, ignored;
     if (!VirtualProtect(enter, sizeof enter_bytes, PAGE_EXECUTE_READWRITE, &enter_protect)) return false;
@@ -114,7 +121,7 @@ bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
     }
     waypoint_movement_enter_resume = enter + sizeof enter_bytes;
     waypoint_movement_leave_resume = leave + sizeof leave_bytes;
-    waypoint_movement_constant = (const float *)(leave + sizeof leave_bytes + 0x4d0fd9);
+    waypoint_movement_constant = (const float *)(leave + sizeof leave_bytes + (v114?0x4d0979:0x4d0fd9));
     write_jump(leave, sizeof leave_bytes, waypoint_movement_leave_bridge);
     write_jump(enter, sizeof enter_bytes, waypoint_movement_enter_bridge);
     VirtualProtect(leave, sizeof leave_bytes, leave_protect, &ignored);
