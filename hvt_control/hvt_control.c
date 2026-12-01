@@ -19,12 +19,14 @@ typedef void (*make_fn)(void*);
 typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub)(void);void**resume;unsigned char replacement[16];bool applied;} Patch;
 #include "gates.h"
 #include "gates_113.h"
+#include "gates_114.h"
 // Verified image-relative globals and GameClient fields from the two native builds.
 typedef struct {
  unsigned version,replay,dark_range,waypoint_rows,waypoint_count,client_index,net_server,create_button;
 } HvtLayout;
 static const HvtLayout layout_112={112,0x137cdb8,0x7caa68,0x1003ad0,0x1003ad8,0x10581c,0xfe2e0,0xfb4b0};
 static const HvtLayout layout_113={113,0x13cf630,0x807a84,0x1065888,0x1065890,0x10583c,0xfe300,0x1092f0};
+static const HvtLayout layout_114={114,0x13cf650,0x807a84,0x10658a8,0x10658b0,0x10583c,0xfe300,0x109820};
 static const HvtLayout *layout=&layout_112;
 static uintptr_t image;
 static uintptr_t client_slot,server_slot,input_slot;
@@ -139,7 +141,7 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  int initial_count=*count;
  // 1.13 has 32 pointer slots between RBP+0x60 and RBP+0x160.
  // Reserve space for every possible appended button before mutating the menu.
- if(layout->version==113&&(initial_count<0||initial_count>28))return false;
+ if(layout->version>=113&&(initial_count<0||initial_count>28))return false;
  // The native hostage-only menu selects action 0x2d on both builds.
  // Let the game execute the original evacuation command, rather than a synthetic route.
  const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0,hostage_template(h)?exit_row:0};
@@ -230,7 +232,7 @@ static void make_controllable_113(void *human){
 // The native grant helper is shared by direct orders and control transitions;
 // only acquisition and revocation perform explicit path synchronization.
 static void make_controllable(void *human){
- if(layout->version==113)make_controllable_113(human);
+ if(layout->version>=113)make_controllable_113(human);
  else native_make(human);
 }
 static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
@@ -382,15 +384,22 @@ int hvt_gate(void*human,int mode){
 // Unknown callers and ordinary troopers retain native classification.
 int hvt_playable_113(void *human,uintptr_t caller){
  uintptr_t h=(uintptr_t)human;
- if(!installed||layout->version!=113||caller<image)return integer(ptr(h+0x20)+0x100);
+ if(!installed||layout->version<113||caller<image)return integer(ptr(h+0x20)+0x100);
  switch(caller-image){
- case 0x139d87: return hvt_gate(human,32); // Button1_Drag
- case 0x139093: return hvt_gate(human,33); // Button1_Click
- case 0x136116: return hvt_gate(human,34); // RayVsEntities
- case 0x136a9a: return hvt_gate(human,35); // RayVsEntities
- case 0x13832b: return hvt_gate(human,36); // UpdatePotentialActionWaypoint
- case 0x135c39: return hvt_gate(human,48); // GetHumanPathIntersection
- case 0x13e09d: return hvt_gate(human,51); // CycleTrooperSelection
+ case 0x139ea7: if(layout->version!=114)break; goto playable_0x139d87;
+  case 0x139d87: if(layout->version!=113)break; playable_0x139d87: return hvt_gate(human,32); // Button1_Drag
+ case 0x1391b3: if(layout->version!=114)break; goto playable_0x139093;
+  case 0x139093: if(layout->version!=113)break; playable_0x139093: return hvt_gate(human,33); // Button1_Click
+ case 0x136236: if(layout->version!=114)break; goto playable_0x136116;
+  case 0x136116: if(layout->version!=113)break; playable_0x136116: return hvt_gate(human,34); // RayVsEntities
+ case 0x136bba: if(layout->version!=114)break; goto playable_0x136a9a;
+  case 0x136a9a: if(layout->version!=113)break; playable_0x136a9a: return hvt_gate(human,35); // RayVsEntities
+ case 0x13844b: if(layout->version!=114)break; goto playable_0x13832b;
+  case 0x13832b: if(layout->version!=113)break; playable_0x13832b: return hvt_gate(human,36); // UpdatePotentialActionWaypoint
+ case 0x135d59: if(layout->version!=114)break; goto playable_0x135c39;
+  case 0x135c39: if(layout->version!=113)break; playable_0x135c39: return hvt_gate(human,48); // GetHumanPathIntersection
+ case 0x13e1bd: if(layout->version!=114)break; goto playable_0x13e09d;
+  case 0x13e09d: if(layout->version!=113)break; playable_0x13e09d: return hvt_gate(human,51); // CycleTrooperSelection
  default: return integer(ptr(h+0x20)+0x100);
  }
 }
@@ -400,7 +409,7 @@ int hvt_playable_113(void *human,uintptr_t caller){
 // an empty route in that case, while the subject is still locally controlled.
 // Do not use this on ordinary path edits, freed hostages, or persistent control.
 static void clear_transition_path_113(uintptr_t h){
- if(layout->version!=113||!native_stop||!native_send_waypoints_113)return;
+ if(layout->version<113||!native_stop||!native_send_waypoints_113)return;
  uintptr_t brain=ptr(h+0x14c0);
  if(!brain||integer(brain+0x10)!=1||ptr(brain+0x78)!=h)return;
  bool had_path=integer(h+0x180)!=0;
@@ -414,7 +423,7 @@ static void revoke_uncuffed(ControlRecord *r){
  set_direct_order(h,false);
  if(layout->version==112)native_stop((void*)(brain+0x78),false); // Preserve legacy order.
  make_controllable((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
- if(layout->version==113)clear_transition_path_113(h);
+ if(layout->version>=113)clear_transition_path_113(h);
  *(unsigned char*)(h+0x1520)=0;
  memcpy((void*)(h+0x13c),&r->owner,4);memcpy((void*)(h+0x110),&r->fog,4);
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
@@ -456,7 +465,7 @@ static void update_hvt(void*human){
   make_controllable(human);++unlocks;if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
- if(!controlled&&layout->version==113)clear_transition_path_113(h);
+ if(!controlled&&layout->version>=113)clear_transition_path_113(h);
  r->revoked=false;trace_id=(unsigned)integer(h+0x10);
  if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
 }
@@ -472,7 +481,8 @@ static void* near_page(uintptr_t target){
  return NULL;
 }
 static Patch *active_gates(unsigned *count){
- if(layout->version==113){*count=sizeof(gates_113)/sizeof(gates_113[0]);return gates_113;}
+ if(layout->version==114){*count=sizeof(gates_114)/sizeof(gates_114[0]);return gates_114;}
+ if(layout->version>=113){*count=sizeof(gates_113)/sizeof(gates_113[0]);return gates_113;}
  *count=sizeof(gates)/sizeof(gates[0]);return gates;
 }
 static void restore(void){
@@ -484,7 +494,7 @@ static void restore(void){
 // Never free executable relays if a rollback could not restore every site.
 static bool install_113_patches(void){
  unsigned count;Patch *table=active_gates(&count);
- if(layout->version!=113||!image||!count||count>4096/16)return false;
+ if(layout->version<113||!image||!count||count>4096/16)return false;
  for(unsigned i=0;i<count;i++){
   Patch *p=table+i;
   if(p->applied||p->size<5||p->size>sizeof p->replacement||!matches(image+p->rva,p->original,p->size))return false;
@@ -540,12 +550,40 @@ static bool validate_113_bindings(uintptr_t base){
  hvt_skip_113_stop_follow=(void*)(base+0x2ab9f2);
  return true;
 }
+static bool validate_114_bindings(uintptr_t base){
+ static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
+ static const unsigned char vip_skip_signature[]={0x48,0x8b,0x1d,0x97,0xfd,0xd8,0x00};
+ static const unsigned char follow_skip_signature[]={0x41,0x0f,0xb6,0xc0};
+ static const unsigned char stop_follow_skip_signature[]={0xb0,0x01};
+ static const unsigned char wheel_done_signature[]={0x41,0xbc,0xc5,0x9d,0x1c,0x81};
+ if(!base||!matches(base+0x296760,stop_activity_signature,sizeof(stop_activity_signature))||
+    !matches(base+0x2cf61a,vip_skip_signature,sizeof(vip_skip_signature))||
+    !matches(base+0x10bf14,wheel_done_signature,sizeof(wheel_done_signature))||
+    !matches(base+0x2abbbf,follow_skip_signature,sizeof(follow_skip_signature))||
+    !matches(base+0x2ac192,stop_follow_skip_signature,sizeof(stop_follow_skip_signature)))return false;
+ for(unsigned i=0;i<sizeof(gates_114)/sizeof(gates_114[0]);i++){
+  Patch *p=gates_114+i;if(!matches(base+p->rva,p->original,p->size))return false;
+ }
+ if((uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity")!=base+0x296760||
+    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x293610||
+    (uintptr_t)api->ResolveSymbol("AI::sGoto::StopMoving")!=base+0x2859e0||
+    (uintptr_t)native_send_waypoints_113!=base+0x2c5080)return false;
+ native_stop_activity_113=(stop_activity_fn)(base+0x296760);
+ hvt_trigger_list_head_113=base+0x80bfc0;
+ hvt_skip_113_26=(void*)(base+0x2cf61a);
+ hvt_wheel_done_113=(void*)(base+0x10bf14);
+ hvt_skip_113_follow=(void*)(base+0x2abbbf);
+ hvt_skip_113_stop_follow=(void*)(base+0x2ac192);
+ return true;
+}
 static bool install(void){
  image=(uintptr_t)GetModuleHandleW(NULL);
  IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
  if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
- if(layout->version==113){
-  if(!validate_113_bindings(image))return false;
+ if(layout->version>=113){
+  if(layout->version==114){
+   if(nt.FileHeader.TimeDateStamp!=0x6b0f18c3||nt.OptionalHeader.SizeOfImage!=0x14c6000||!validate_114_bindings(image))return false;
+  }else if(!validate_113_bindings(image))return false;
   native_create_button=(create_button_fn)(image+layout->create_button);
   return install_113_patches();
  }
@@ -582,7 +620,7 @@ static int inactive_pre(DK2ML_Regs *regs,void *user){
 // The same policy runs at the legacy function entry and both verified modern
 // inlined call sites. Returning true retires only the native follow operation.
 bool hvt_follow_block_113(void *human){
- if(layout->version==113&&!installed)return false;
+ if(layout->version>=113&&!installed)return false;
  uintptr_t h=(uintptr_t)human;
  if(server_subject(h)&&local_game()){
   if(integer(h+0x138)==4)return true;
@@ -617,7 +655,7 @@ static void human_init_post(DK2ML_Regs *regs,void *user){
 }
 static int receive_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;unsigned event=(unsigned)regs->r8;
- if(layout->version==113&&!installed)return DK2ML_CALL_ORIGINAL;
+ if(layout->version>=113&&!installed)return DK2ML_CALL_ORIGINAL;
  if(local_game()&&server_subject(h)&&event>=0x17&&event<=0x23){
   if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
   if(byte(h+0x151f)||byte(h+0x1520))return DK2ML_CALL_ORIGINAL;
@@ -727,17 +765,20 @@ static const R5K_ResettableSettingsModule settings_module={
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;api=loader;
  if(!api||api->apiVersion<3)return 1;
- layout=api->GetGameVersion&&api->GetGameVersion()==113?&layout_113:&layout_112;
+ unsigned version=api->GetGameVersion?api->GetGameVersion():112;
+ if(version!=112&&version!=113&&version!=114)return 1;
+ layout=version==114?&layout_114:version==113?&layout_113:&layout_112;
  // Symtest resolves symbols from the private executable but does not execute
  // live frame callbacks. Check the relative symbol layout at initialization;
  // verify the actual loaded PE and every instruction guard before patching.
- if(layout->version==113){
+ if(layout->version>=113){
   uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
   uintptr_t find=(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
   uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
   uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
-  if(!stop||stop<0x295fd0||find!=stop-0x295fd0+0x292e80||update!=stop-0x295fd0+0x2bdb40||send!=stop-0x295fd0+0x2c48e0){
-   api->Log("NPC Control: 1.13 symbol layout mismatch.");
+  unsigned stop_rva=version==114?0x296760:0x295fd0;
+  if(!stop||stop<stop_rva||find!=stop-stop_rva+(version==114?0x293610:0x292e80)||update!=stop-stop_rva+(version==114?0x2be2e0:0x2bdb40)||send!=stop-stop_rva+(version==114?0x2c5080:0x2c48e0)){
+   api->Log("NPC Control: 1.%u symbol layout mismatch.",version-100);
    return 6;
   }
   native_stop_activity_113=(stop_activity_fn)stop;
@@ -824,7 +865,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
   // CleanupForInactive is inlined on 1.13; release is performed at the
   // validated rescue type assignment and the existing Update callback.
-  if(layout->version==113&&i==6)continue;
+  if(layout->version>=113&&i==6)continue;
   void *target=api->ResolveSymbol(names[i]);
   if(!target){
    api->Log("NPC Control: could not resolve %s.",names[i]);
@@ -845,6 +886,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
- if(layout->version==113)api->Log("NPC Control: 1.13 symbol bindings and seven safe hooks ready; native guards deferred to frame.");
+ if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
  return 0;
 }

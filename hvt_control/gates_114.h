@@ -1,0 +1,33 @@
+// DK2 1.14: identical native register contracts at all 28 mapped sites.
+// RIP-relative trigger-list displacement is build-specific; all other guards are shared.
+static const unsigned char sig_114_26[]={0x4c,0x8b,0x05,0x37,0xca,0x53,0x00};
+static Patch gates_114[]={
+{0x13ac43,sizeof(sig_113_hostage_drag),sig_113_hostage_drag,hvt_stub_113_30,&hvt_return_113_30,{0},false},
+{0xbcbfd,sizeof(sig_113_playable),sig_113_playable,hvt_stub_113_playable,&hvt_return_113_playable,{0},false},
+{0xf5d49,sizeof(sig_113_18),sig_113_18,hvt_stub_113_18,&hvt_return_113_18,{0},false},
+{0x2f4ada,sizeof(sig_113_6),sig_113_6,hvt_stub_113_6,&hvt_return_113_6,{0},false},
+{0x2f4aee,sizeof(sig_113_7),sig_113_7,hvt_stub_113_7,&hvt_return_113_7,{0},false},
+{0x2ddd40,sizeof(sig_113_8),sig_113_8,hvt_stub_113_8,&hvt_return_113_8,{0},false},
+{0x2dddcb,sizeof(sig_113_9),sig_113_9,hvt_stub_113_9,&hvt_return_113_9,{0},false},
+{0x2dded9,sizeof(sig_113_10),sig_113_10,hvt_stub_113_10,&hvt_return_113_10,{0},false},
+{0x2ab9a3,sizeof(sig_113_11),sig_113_11,hvt_stub_113_11,&hvt_return_113_11,{0},false},
+{0x2cf65f,sizeof(sig_113_12),sig_113_12,hvt_stub_113_12,&hvt_return_113_12,{0},false},
+{0x95f66,sizeof(sig_113_13),sig_113_13,hvt_stub_113_13,&hvt_return_113_13,{0},false},
+{0x2cf791,sizeof(sig_113_21),sig_113_21,hvt_stub_113_21,&hvt_return_113_21,{0},false},
+{0x95f58,sizeof(sig_113_22),sig_113_22,hvt_stub_113_22,&hvt_return_113_22,{0},false},
+{0x95f48,sizeof(sig_113_23),sig_113_23,hvt_stub_113_23,&hvt_return_113_23,{0},false},
+{0x2d4a93,sizeof(sig_113_27),sig_113_27,hvt_stub_113_27,&hvt_return_113_27,{0},false},
+{0x9d608,sizeof(sig_113_5),sig_113_5,hvt_stub_113_5,&hvt_return_113_5,{0},false},
+{0x10b524,sizeof(sig_113_15),sig_113_15,hvt_stub_113_15,&hvt_return_113_15,{0},false},
+{0x10b49a,sizeof(sig_113_24),sig_113_24,hvt_stub_113_24,&hvt_return_113_24,{0},false},
+{0x10b4aa,sizeof(sig_113_25),sig_113_25,hvt_stub_113_25,&hvt_return_113_25,{0},false},
+{0x2d7081,sizeof(sig_113_29),sig_113_29,hvt_stub_113_29,&hvt_return_113_29,{0},false},
+{0x2de0d0,sizeof(sig_113_release),sig_113_release,hvt_stub_113_release,&hvt_return_113_release,{0},false},
+{0x2cf582,sizeof(sig_114_26),sig_114_26,hvt_stub_113_26,&hvt_return_113_26,{0},false},
+{0x10b019,sizeof(sig_113_28),sig_113_28,hvt_stub_113_28,&hvt_return_113_28,{0},false},
+{0x2d6efc,sizeof(sig_113_14),sig_113_14,hvt_stub_113_14,&hvt_return_113_14,{0},false},
+{0x157fb4,sizeof(sig_113_17),sig_113_17,hvt_stub_113_17,&hvt_return_113_17,{0},false},
+{0xaed81,sizeof(sig_113_20),sig_113_20,hvt_stub_113_20,&hvt_return_113_20,{0},false},
+{0x2abba9,sizeof(sig_113_follow),sig_113_follow,hvt_stub_113_follow,&hvt_return_113_follow,{0},false},
+{0x2ac180,sizeof(sig_113_stop_follow),sig_113_stop_follow,hvt_stub_113_stop_follow,&hvt_return_113_stop_follow,{0},false},
+};
