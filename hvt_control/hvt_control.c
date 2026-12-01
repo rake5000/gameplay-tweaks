@@ -385,23 +385,13 @@ int hvt_gate(void*human,int mode){
 int hvt_playable_113(void *human,uintptr_t caller){
  uintptr_t h=(uintptr_t)human;
  if(!installed||layout->version<113||caller<image)return integer(ptr(h+0x20)+0x100);
- switch(caller-image){
- case 0x139ea7: if(layout->version!=114)break; goto playable_0x139d87;
-  case 0x139d87: if(layout->version!=113)break; playable_0x139d87: return hvt_gate(human,32); // Button1_Drag
- case 0x1391b3: if(layout->version!=114)break; goto playable_0x139093;
-  case 0x139093: if(layout->version!=113)break; playable_0x139093: return hvt_gate(human,33); // Button1_Click
- case 0x136236: if(layout->version!=114)break; goto playable_0x136116;
-  case 0x136116: if(layout->version!=113)break; playable_0x136116: return hvt_gate(human,34); // RayVsEntities
- case 0x136bba: if(layout->version!=114)break; goto playable_0x136a9a;
-  case 0x136a9a: if(layout->version!=113)break; playable_0x136a9a: return hvt_gate(human,35); // RayVsEntities
- case 0x13844b: if(layout->version!=114)break; goto playable_0x13832b;
-  case 0x13832b: if(layout->version!=113)break; playable_0x13832b: return hvt_gate(human,36); // UpdatePotentialActionWaypoint
- case 0x135d59: if(layout->version!=114)break; goto playable_0x135c39;
-  case 0x135c39: if(layout->version!=113)break; playable_0x135c39: return hvt_gate(human,48); // GetHumanPathIntersection
- case 0x13e1bd: if(layout->version!=114)break; goto playable_0x13e09d;
-  case 0x13e09d: if(layout->version!=113)break; playable_0x13e09d: return hvt_gate(human,51); // CycleTrooperSelection
- default: return integer(ptr(h+0x20)+0x100);
- }
+ static const unsigned callers_113[]={0x139d87,0x139093,0x136116,0x136a9a,0x13832b,0x135c39,0x13e09d};
+ static const unsigned callers_114[]={0x139ea7,0x1391b3,0x136236,0x136bba,0x13844b,0x135d59,0x13e1bd};
+ static const int modes[]={32,33,34,35,36,48,51};
+ const unsigned *callers=layout->version==114?callers_114:callers_113;
+ for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
+  if(caller-image==callers[i])return hvt_gate(human,modes[i]);
+ return integer(ptr(h+0x20)+0x100);
 }
 // The native sGoto::StopMoving uses brain+0x78 on both builds and
 // sends Net_SendSetWaypointsEvent only when its server path count was nonzero.

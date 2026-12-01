@@ -211,6 +211,12 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  for(unsigned i=0;i<sizeof(map_sites)/sizeof(*map_sites);i++)assert(exercise_playable_113((void*)ch,image+map_sites[i])&0x40);
  assert(!(exercise_playable_113((void*)ch,image+0x13e09d)&0x40));
  assert(!(exercise_playable_113((void*)ch,image+0xf4a6e)&0x40));
+ layout=&layout_114;
+ const unsigned map_sites_114[]={0x139ea7,0x1391b3,0x136236,0x136bba,0x13844b,0x135d59};
+ for(unsigned i=0;i<sizeof(map_sites_114)/sizeof(*map_sites_114);i++)assert(exercise_playable_113((void*)ch,image+map_sites_114[i])&0x40);
+ assert(!(exercise_playable_113((void*)ch,image+0x13e1bd)&0x40));
+ assert(!(exercise_playable_113((void*)ch,image+map_sites[0])&0x40));
+ layout=&layout_113;
  assert(!(exercise_stub((void*)ch,hvt_stub_113_18)&0x40));
  assert(exercise_stub((void*)ch,hvt_stub_113_17)&0x40);
  assert(exercise_stub((void*)ch,hvt_stub_113_20)&0x40);
