@@ -5,7 +5,7 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.3.10-dev","Rake5000","",113);
+DK2ML_PLUGIN_MANIFEST(3,"Gameplay Tweaks","0.3.11-dev","Rake5000","",114);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -33,7 +33,7 @@ DK2ML_EXPORT void Rake5000GameplayTweaksWithoutOverlay(void){}
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(!loader||loader->apiVersion<3)return 1;
     unsigned game_version=loader->GetGameVersion();
-    if(game_version!=112&&game_version!=113)return 1;
+    if(game_version!=112&&game_version!=113&&game_version!=114)return 1;
     const wchar_t *legacy[]={L"Rake5000ControlHVTs",L"Rake5000FriendlyFirePrevention",L"Rake5000SolidCharacters",L"Rake5000ReloadWhileMoving",L"Rake5000MovingSuppression",L"Rake5000PauseOnContact"};
     // Refuse before installing hooks if a legacy copy is already loaded.
     for(unsigned i=0;i<6;i++){
