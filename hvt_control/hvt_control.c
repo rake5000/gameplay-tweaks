@@ -53,6 +53,7 @@ static stop_activity_fn native_stop_activity_113;
 typedef void (*stop_fn)(void*,bool);
 typedef void* (*find_behavior_fn)(const void*);
 static stop_fn native_stop;
+static void (*native_send_waypoints_113)(void*);
 static find_behavior_fn native_find_behavior;
 static uintptr_t human_list;
 typedef struct {float x,z;} SightVec2;
@@ -116,13 +117,13 @@ static bool client_command_subject(uintptr_t h){
 }
 bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  if(!context||!installed||!native_create_button||!client_command_subject(h))return false;
- enum { run=8, stance=9, stop_following=0x30 };
+ enum { run=8, stance=9, run_to_exit=0x2d, stop_following=0x30 };
  unsigned leader_id=(unsigned)integer(h+0xf18);
  uintptr_t client=ptr(client_slot);
  uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
  bool following_trooper=leader&&ptr(ptr(leader)+8)==client_type&&
                         ptr(leader+0x20)&&integer(ptr(leader+0x20)+0x100)==0&&health(leader)>0;
- uintptr_t table=ptr(image+layout->waypoint_rows),run_row=0,stance_row=0,stop_row=0;
+ uintptr_t table=ptr(image+layout->waypoint_rows),run_row=0,stance_row=0,stop_row=0,exit_row=0;
  int rows=integer(image+layout->waypoint_count);
  if(!table||rows<=0||rows>4096)return false;
  for(int i=0;i<rows;i++){
@@ -132,13 +133,16 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
   if(action==run&&!run_row)run_row=row;
   if(action==stance&&!stance_row)stance_row=row;
   if(action==stop_following&&!stop_row)stop_row=row;
+  if(action==run_to_exit&&!exit_row)exit_row=row;
  }
  if(!run_row||!stance_row)return false;
  int initial_count=*count;
  // 1.13 has 32 pointer slots between RBP+0x60 and RBP+0x160.
  // Reserve space for every possible appended button before mutating the menu.
- if(layout->version==113&&(initial_count<0||initial_count>29))return false;
- const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0};
+ if(layout->version==113&&(initial_count<0||initial_count>28))return false;
+ // The native hostage-only menu selects action 0x2d on both builds.
+ // Let the game execute the original evacuation command, rather than a synthetic route.
+ const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0,hostage_template(h)?exit_row:0};
  for(unsigned i=0;i<sizeof(action_rows)/sizeof(action_rows[0]);i++){
   if(!action_rows[i])continue;
   void *button=native_create_button(context,(void*)action_rows[i],0,NULL);
@@ -223,8 +227,8 @@ static void make_controllable_113(void *human){
  }
  native_stop_activity_113((void*)brain,true);
 }
-// The modern branch is exercised by regression fixtures but is not yet
-// reachable in-game: initialization and native installation remain gated.
+// The native grant helper is shared by direct orders and control transitions;
+// only acquisition and revocation perform explicit path synchronization.
 static void make_controllable(void *human){
  if(layout->version==113)make_controllable_113(human);
  else native_make(human);
@@ -390,13 +394,27 @@ int hvt_playable_113(void *human,uintptr_t caller){
  default: return integer(ptr(h+0x20)+0x100);
  }
 }
+// The native sGoto::StopMoving uses brain+0x78 on both builds and
+// sends Net_SendSetWaypointsEvent only when its server path count was nonzero.
+// Activity cleanup can already have emptied the server path; explicitly send
+// an empty route in that case, while the subject is still locally controlled.
+// Do not use this on ordinary path edits, freed hostages, or persistent control.
+static void clear_transition_path_113(uintptr_t h){
+ if(layout->version!=113||!native_stop||!native_send_waypoints_113)return;
+ uintptr_t brain=ptr(h+0x14c0);
+ if(!brain||integer(brain+0x10)!=1||ptr(brain+0x78)!=h)return;
+ bool had_path=integer(h+0x180)!=0;
+ native_stop((void*)(brain+0x78),false);
+ if(!had_path)native_send_waypoints_113((void*)h);
+}
 static void revoke_uncuffed(ControlRecord *r){
  r->follow_handoff=false;
  uintptr_t h=r->human,brain=r->brain;
  if(byte(h+0x151f)||integer(brain+0x10)!=1||!r->baseline||!native_stop)return;
  set_direct_order(h,false);
- native_stop((void*)(brain+0x78),false); // Native removal broadcasts the cleared path to the client.
+ if(layout->version==112)native_stop((void*)(brain+0x78),false); // Preserve legacy order.
  make_controllable((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
+ if(layout->version==113)clear_transition_path_113(h);
  *(unsigned char*)(h+0x1520)=0;
  memcpy((void*)(h+0x13c),&r->owner,4);memcpy((void*)(h+0x110),&r->fog,4);
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
@@ -438,6 +456,7 @@ static void update_hvt(void*human){
   make_controllable(human);++unlocks;if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
+ if(!controlled&&layout->version==113)clear_transition_path_113(h);
  r->revoked=false;trace_id=(unsigned)integer(h+0x10);
  if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
 }
@@ -510,7 +529,9 @@ static bool validate_113_bindings(uintptr_t base){
   Patch *p=gates_113+i;if(!matches(base+p->rva,p->original,p->size))return false;
  }
  if((uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity")!=base+0x295fd0||
-    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x292e80)return false;
+    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x292e80||
+    (uintptr_t)api->ResolveSymbol("AI::sGoto::StopMoving")!=base+0x2852c0||
+    (uintptr_t)native_send_waypoints_113!=base+0x2c48e0)return false;
  native_stop_activity_113=(stop_activity_fn)(base+0x295fd0);
  hvt_trigger_list_head_113=base+0x80bfb0;
  hvt_skip_113_26=(void*)(base+0x2cee6a);
@@ -714,11 +735,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
   uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
   uintptr_t find=(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
   uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
-  if(!stop||stop<0x295fd0||find!=stop-0x295fd0+0x292e80||update!=stop-0x295fd0+0x2bdb40){
+  uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
+  if(!stop||stop<0x295fd0||find!=stop-0x295fd0+0x292e80||update!=stop-0x295fd0+0x2bdb40||send!=stop-0x295fd0+0x2c48e0){
    api->Log("NPC Control: 1.13 symbol layout mismatch.");
    return 6;
   }
   native_stop_activity_113=(stop_activity_fn)stop;
+  native_send_waypoints_113=(void(*)(void*))send;
  }
  client_slot=(uintptr_t)api->ResolveSymbol("g_pGameClient");
  server_slot=(uintptr_t)api->ResolveSymbol("g_pGameServer");

@@ -91,7 +91,7 @@ static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void*us
 static void *fake_create_waypoint_button(void *context,const void *row,int variant,const void *custom){
  assert(context==(void*)1&&!custom);
  int action=integer((uintptr_t)row);
- assert(action==8||action==9||action==0x30);
+ assert(action==8||action==9||action==0x30||action==0x2d);
  assert(variant==0);
  return (void*)(uintptr_t)action;
 }
@@ -142,14 +142,15 @@ static void check_session_layout_113(uintptr_t c){
  puts("NPC 1.13 session layout: PASS (replay, network, player count, player index).");
 }
 static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t cv){
- unsigned char rows[3*0x10c]={0},trooper[0x30]={0},trooper_template[0x104]={0};
- void *buttons[3]={0};
+ unsigned char rows[4*0x10c]={0},trooper[0x30]={0},trooper_template[0x104]={0};
+ void *buttons[4]={0};
  int count=0;
  setptr(image+0x1003ad0,(uintptr_t)rows);
- setint(image+0x1003ad8,3);
+ setint(image+0x1003ad8,4);
  setint((uintptr_t)rows,8);
  setint((uintptr_t)rows+0x10c,9);
  setint((uintptr_t)rows+2*0x10c,0x30);
+ setint((uintptr_t)rows+3*0x10c,0x2d);
  setptr((uintptr_t)trooper,cv);
  setptr((uintptr_t)trooper+0x20,(uintptr_t)trooper_template);
  healthy((uintptr_t)trooper);
@@ -159,14 +160,16 @@ static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t c
   setint(t+0x100,category);
   count=0;
   assert(hvt_subject_wheel(ch,(void*)1,buttons,&count));
-  assert(count==2&&buttons[0]==(void*)8&&buttons[1]==(void*)9);
+  assert(count==(category==2?3:2)&&buttons[0]==(void*)8&&buttons[1]==(void*)9);
+  if(category==2)assert(buttons[2]==(void*)0x2d);
   setint(ch+0xf18,43);
   count=0;
   assert(hvt_subject_wheel(ch,(void*)1,buttons,&count));
-  assert(count==3&&buttons[2]==(void*)0x30);
+  assert(count==(category==2?4:3)&&buttons[2]==(void*)0x30);
+  if(category==2)assert(buttons[3]==(void*)0x2d);
   setint(ch+0xf18,44);
   count=0;
-  assert(hvt_subject_wheel(ch,(void*)1,buttons,&count)&&count==2);
+  assert(hvt_subject_wheel(ch,(void*)1,buttons,&count)&&count==(category==2?3:2));
   setint(ch+0xf18,0);
   DK2ML_Regs regs={0};regs.rcx=ch;regs.rdx=ch;
   assert(default_action_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL&&!regs.rdx);
@@ -220,14 +223,17 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(exercise_playable_113((void*)ch,image+0x13e09d)&0x40);
  assert(exercise_stub((void*)ch,hvt_stub_113_18)&0x40);
  assert(exercise_closest_target_113((void*)ch)&0x40);
- unsigned char wheel_rows[3*0x10c]={0};
+ unsigned char wheel_rows[4*0x10c]={0};
  setint((uintptr_t)wheel_rows,8);
  setint((uintptr_t)wheel_rows+0x10c,9);
  setint((uintptr_t)wheel_rows+2*0x10c,0x30);
+ setint((uintptr_t)wheel_rows+3*0x10c,0x2d);
  setptr(image+layout->waypoint_rows,(uintptr_t)wheel_rows);
- setint(image+layout->waypoint_count,3);
+ setint(image+layout->waypoint_count,4);
  native_create_button=fake_create_waypoint_button;
  assert(exercise_wheel_113((void*)ch,0)==2);
+ setint(t+0x100,2);assert(exercise_wheel_113((void*)ch,0)==3);
+ setint(t+0x100,1);
  assert(exercise_wheel_113((void*)ch,30)==0x1234);
  setint(c+0x290,2);
  assert(exercise_wheel_113((void*)ch,0)==0x1234);
@@ -321,7 +327,40 @@ static void check_modern_installer(void){
  image=saved_image;layout=saved_layout;installed=saved_installed;
  puts("NPC 1.13 transactional patch installer: PASS (28 guards, no partial install, relays, resumes, rollback).");
 }
+static unsigned transition_sends,transition_stops;
+static void fake_send_transition(void *h){
+ assert(h&&integer((uintptr_t)h+0x180)==0&&byte((uintptr_t)h+0x1520));
+ ++transition_sends;
+}
+static void fake_stop_transition(void *movement,bool preserve){
+ assert(!preserve);
+ uintptr_t h=ptr((uintptr_t)movement);
+ assert(h);
+ bool had=integer(h+0x180)!=0;
+ native_clear_route((void*)h);++transition_stops;
+ if(had)fake_send_transition((void*)h);
+}
+static void check_transition_path_113(void){
+ const HvtLayout *old_layout=layout;stop_fn old_stop=native_stop;
+ unsigned char human[0x1558]={0},brain_data[0x178]={0};
+ uintptr_t h=(uintptr_t)human,b=(uintptr_t)brain_data;
+ setptr(h+0x14c0,b);setptr(b+0x78,h);setint(b+0x10,1);
+ setbyte(h+0x1520,1);setint(h+0x180,4);setint(h+0x198,2);setint(h+0x15c,1);
+ layout=&layout_113;native_stop=fake_stop_transition;native_send_waypoints_113=fake_send_transition;
+ clear_transition_path_113(h);
+ assert(transition_stops==1&&transition_sends==1&&!integer(h+0x180)&&!integer(h+0x198)&&!integer(h+0x15c));
+ // The native conditional send does nothing for an already empty server route.
+ clear_transition_path_113(h);
+ assert(transition_stops==2&&transition_sends==2);
+ setptr(b+0x78,0);clear_transition_path_113(h);
+ assert(transition_stops==2&&transition_sends==2);
+ setptr(b+0x78,h);layout=&layout_112;clear_transition_path_113(h);
+ assert(transition_stops==2&&transition_sends==2);
+ native_stop=old_stop;native_send_waypoints_113=NULL;layout=old_layout;
+ puts("NPC 1.13 path transition: PASS (native clearing, empty-route sync, invalid brain and legacy fallback).");
+}
 int main(void){
+ check_transition_path_113();
  check_modern_installer();
  check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
