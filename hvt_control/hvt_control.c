@@ -620,10 +620,16 @@ static void frame(const DK2ML_Event *event,void *user){
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
  installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }
+static float normalize_control_distance(float value){
+ if(!isfinite(value))return 10.0f;
+ if(value<1.0f)return 1.0f;
+ if(value>30.0f)return 30.0f;
+ return roundf(value*10.0f)/10.0f;
+}
 static float parse_control_distance(const wchar_t *text){
  wchar_t *end=NULL;float value=wcstof(text,&end);
  if(end==text||*end||!isfinite(value))return 10.0f;
- return value<1.0f?1.0f:value>100.0f?100.0f:value;
+ return normalize_control_distance(value);
 }
 static void load_range_settings(void){
  wchar_t value[64];
@@ -634,11 +640,9 @@ static void load_range_settings(void){
 }
 static void range_changed(const DK2ML_Option *option,void *user){
  (void)option;(void)user;
- if(!isfinite(control_distance))control_distance=10.0f;
- if(control_distance<1.0f)control_distance=1.0f;
- if(control_distance>100.0f)control_distance=100.0f;
+ control_distance=normalize_control_distance(control_distance);
  if(settings[0]){
-  wchar_t value[64];swprintf(value,64,L"%.2f",(double)control_distance);
+  wchar_t value[64];swprintf(value,64,L"%.1f",(double)control_distance);
   WritePrivateProfileStringW(L"ControlRange",L"DistanceMeters",value,settings);
   WritePrivateProfileStringW(L"ControlRange",L"LimitRetention",limit_retention?L"1":L"0",settings);
   WritePrivateProfileStringW(L"ControlRange",L"UnlimitedDistance",unlimited_distance?L"1":L"0",settings);
@@ -678,7 +682,7 @@ static void draw_module_settings(void){
  r5k_settings_heading(api,imgui_text,"Control distance",true);
  imgui_text("Applies to HVTs and civilians. Changes apply immediately.");
  if(imgui_checkbox("Unlimited control distance",&unlimited_distance))range_changed(NULL,NULL);
- const float low=1.0f,high=100.0f;
+ const float low=1.0f,high=30.0f;
  if(imgui_slider&&imgui_slider("Control distance",imgui_float_type,&control_distance,&low,&high,"%.1f m",0))range_changed(NULL,NULL);
  if(imgui_checkbox("Apply distance limit while retaining uncuffed control",&limit_retention))range_changed(NULL,NULL);
  imgui_text("Sight and range must come from the same operator. Cuffed control is permanent.");
@@ -780,7 +784,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  option.type=DK2ML_OPTION_FLOAT;option.label="Control distance";
  option.tooltip="Shared HVT/civilian acquisition distance in metres. One operator must satisfy both sight and range. Cuffed subjects are exempt. Applies immediately.";
- option.value=&control_distance;option.min=1.0f;option.max=100.0f;option.format="%.1f m";option.onChange=range_changed;
+ option.value=&control_distance;option.min=1.0f;option.max=30.0f;option.format="%.1f m";option.onChange=range_changed;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  option.type=DK2ML_OPTION_BOOL;option.label="Unlimited control distance";
  option.tooltip="Disable distance limits for acquisition and retention. Sight is still required for uncuffed subjects. Applies immediately.";

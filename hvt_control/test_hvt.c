@@ -71,7 +71,7 @@ static const wchar_t* fake_dir(void){return L"";}
 static bool fake_checkbox(const char *label,bool *value){assert(label&&value);return false;}
 static void fake_text(const char *format,...){assert(format);}
 static unsigned range_sliders;
-static bool fake_slider(const char *label,int type,void *value,const void *low,const void *high,const char *format,int flags){assert(label&&type==4&&value==&control_distance&&*(const float*)low==1&&*(const float*)high==100&&format&&!flags);range_sliders++;return false;}
+static bool fake_slider(const char *label,int type,void *value,const void *low,const void *high,const char *format,int flags){assert(label&&type==4&&value==&control_distance&&*(const float*)low==1&&*(const float*)high==30&&format&&!flags);range_sliders++;return false;}
 static DK2ML_Status fake_enum(const char *type,const char *name,int64_t *out){assert(!strcmp(type,"ImGuiDataType_")&&!strcmp(name,"ImGuiDataType_Float"));*out=4;return DK2ML_OK;}
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *table){assert(!strcmp(name,"Rake5000.Settings.ControlHVTs")&&version==1&&table==&settings_module);return DK2ML_OK;}
 static void fake_log(const char*fmt,...){(void)fmt;}
@@ -86,7 +86,7 @@ static void* fake_resolve(const char*name){
  if(!strcmp(name,"ImGui::TextColored")||!strcmp(name,"ImGui::Spacing")||!strcmp(name,"ImGui::SeparatorEx"))return NULL;if(!strcmp(name,"ImGui::Checkbox"))return (void*)fake_checkbox;if(!strcmp(name,"ImGui::SliderScalar"))return (void*)fake_slider;if(!strcmp(name,"ImGui::Text"))return (void*)fake_text;for(unsigned i=0;i<8;i++)if(!strcmp(name,hooked_names[i]))return (void*)(uintptr_t)(1234+i);if(!strcmp(name,"Trigger_VipRescued"))return (void*)fake_vip_trigger;if(!strcmp(name,"Human_Server::typeList"))return (void*)7777;if(!strcmp(name,"AI::sGoto::StopMoving"))return (void*)fake_stop;if(!strcmp(name,"AI::BehaviorManager::FindBehavior"))return (void*)fake_find;if(!strcmp(name,"GameInput::ChangeSelection"))return (void*)fake_change_selection;if(!strcmp(name,"sEye::Fill"))return (void*)fake_eye;if(!strcmp(name,"CouldHumanSeeHuman"))return (void*)fake_could_see;if(!strcmp(name,"GameCommon::HasLineOfSight"))return (void*)fake_line_of_sight;assert(0);return NULL;}
 static DK2ML_Status fake_hook(void*target,DK2ML_PreFn pre,DK2ML_PostFn post,void*user){unsigned i=(unsigned)((uintptr_t)target-1234);assert(i<8&&pre==hooked_callbacks[i]&&post==(i==4?human_init_post:NULL)&&!user);hook_created++;return DK2ML_OK;}
 static DK2ML_Status fake_enable(void*target){assert((uintptr_t)target>=1234&&(uintptr_t)target<1242);hook_enabled++;return DK2ML_OK;}
-static DK2ML_Status fake_option(const DK2ML_Option*o){if(o->type==DK2ML_OPTION_HEADER){const char *heading=options%12==0?"NPC Control":options%12==4?"NPC Selection and Cycling":options%12==8?"NPC Control Distance":NULL;assert(heading&&!strcmp(o->label,heading));options++;return DK2ML_OK;}assert((o->type==DK2ML_OPTION_BOOL||o->type==DK2ML_OPTION_FLOAT)&&(o->onChange==changed||o->onChange==range_changed||o->onChange==list_changed));if(o->type==DK2ML_OPTION_FLOAT)assert(o->value==&control_distance&&o->min==1&&o->max==100&&o->onChange==range_changed||o->onChange==list_changed);if(o->value==&enabled)saved_option=*o;options++;return DK2ML_OK;}
+static DK2ML_Status fake_option(const DK2ML_Option*o){if(o->type==DK2ML_OPTION_HEADER){const char *heading=options%12==0?"NPC Control":options%12==4?"NPC Selection and Cycling":options%12==8?"NPC Control Distance":NULL;assert(heading&&!strcmp(o->label,heading));options++;return DK2ML_OK;}assert((o->type==DK2ML_OPTION_BOOL||o->type==DK2ML_OPTION_FLOAT)&&(o->onChange==changed||o->onChange==range_changed||o->onChange==list_changed));if(o->type==DK2ML_OPTION_FLOAT)assert(o->value==&control_distance&&o->min==1&&o->max==30&&o->onChange==range_changed||o->onChange==list_changed);if(o->value==&enabled)saved_option=*o;options++;return DK2ML_OK;}
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void*user){assert(type==DK2ML_EVENT_FRAME&&fn==frame&&!user);subscribed++;return DK2ML_OK;}
 static void *fake_create_waypoint_button(void *context,const void *row,int variant,const void *custom){
  assert(context==(void*)1&&!custom);
@@ -568,8 +568,12 @@ int main(void){
  fake_in_range=true;fake_sight=true;
  // Config defaults, validation, round trip and independence from restart-latched enable settings.
  assert(parse_control_distance(L"10")==10&&parse_control_distance(L"2.5")==2.5f);
+ assert(parse_control_distance(L"12.34")==12.3f&&parse_control_distance(L"12.36")==12.4f);
+ assert(parse_control_distance(L"30.08")==30.0f&&parse_control_distance(L"1.04")==1.0f);
+ control_distance=12.36f;range_changed(NULL,NULL);assert(control_distance==12.4f);
+ control_distance=50.0f;range_changed(NULL,NULL);assert(control_distance==30.0f);
  assert(parse_control_distance(L"nan")==10&&parse_control_distance(L"inf")==10&&parse_control_distance(L"bad")==10&&parse_control_distance(L"10garbage")==10);
- assert(parse_control_distance(L"-5")==1&&parse_control_distance(L"500")==100);
+ assert(parse_control_distance(L"-5")==1&&parse_control_distance(L"500")==30);
  wchar_t test_dir[MAX_PATH];assert(GetCurrentDirectoryW(MAX_PATH,test_dir));assert(GetTempFileNameW(test_dir,L"r5r",0,settings));
  load_range_settings();assert(control_distance==10&&limit_retention&&!unlimited_distance);
  control_distance=17.5f;limit_retention=false;unlimited_distance=true;range_changed(NULL,NULL);
