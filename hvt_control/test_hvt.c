@@ -12,6 +12,8 @@ extern uint64_t exercise_closest_target_113(void*);
 extern uintptr_t exercise_vip_113(void*);
 extern uintptr_t exercise_handoff_113(void*,int,int,int);
 extern void hvt_test_resume_vip_113(void),hvt_test_skip_vip_113(void),hvt_test_resume_handoff_113(void);
+extern void hvt_test_resume_r8d_113(void),hvt_test_resume_follow_skip_113(void),hvt_test_resume_path_entry_113(void);
+extern int exercise_path_entry_113(void*,void*);
 extern void hvt_test_resume(void);
 extern bool native_owner_allows_selection(void*,void*);
 extern int native_clear_route(void*);
@@ -183,6 +185,10 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  hvt_return_113_playable=(void*)hvt_test_resume_playable_113;
  hvt_return_113_23=(void*)hvt_test_resume_ecx;
  hvt_return_113_24=(void*)hvt_test_resume_r14d;
+ hvt_return_113_14=(void*)hvt_test_resume_path_entry_113;
+ hvt_return_113_follow=(void*)hvt_test_resume_r8d_113;
+ hvt_skip_113_follow=(void*)hvt_test_resume_follow_skip_113;
+ hvt_skip_113_stop_follow=(void*)hvt_test_resume_follow_skip_113;
  hvt_return_113_26=(void*)hvt_test_resume_vip_113;
  hvt_skip_113_26=(void*)hvt_test_skip_vip_113;
  hvt_return_113_29=(void*)hvt_test_resume_handoff_113;
@@ -199,6 +205,13 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(!(exercise_playable_113((void*)ch,image+0x13e09d)&0x40));
  assert(!(exercise_playable_113((void*)ch,image+0xf4a6e)&0x40));
  assert(!(exercise_stub((void*)ch,hvt_stub_113_18)&0x40));
+ assert(exercise_stub((void*)ch,hvt_stub_113_17)&0x40);
+ assert(exercise_stub((void*)ch,hvt_stub_113_20)&0x40);
+ // The constructor gate prepares capacity independent of discovery/ownership.
+ setbyte(ch+0x333,0);
+ assert(!(exercise_stub((void*)ch,hvt_stub_113_17)&0x40));
+ assert(exercise_stub((void*)ch,hvt_stub_113_20)&0x40);
+ setbyte(ch+0x333,1);
  show_hvts_in_list=true;
  assert(exercise_playable_113((void*)ch,image+0x13e09d)&0x40);
  assert(exercise_stub((void*)ch,hvt_stub_113_18)&0x40);
@@ -233,6 +246,24 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
  assert(exercise_duplicate_113(waypoint,request)==13);
  setint((uintptr_t)request+4,43);assert(exercise_duplicate_113(waypoint,request)==6);
+ // A native follow action hands back the explicit route. Its stop-follow
+ // variant must do the same, preserving the original native type comparison.
+ set_direct_order(sh,true);
+ assert(exercise_stub((void*)sh,hvt_stub_113_follow)==1);
+ assert(!has_direct_order(sh));
+ set_direct_order(sh,true);
+ assert(exercise_stub((void*)sh,hvt_stub_113_stop_follow)&0x40);
+ assert(!has_direct_order(sh));
+ setint(sh+0x138,4);
+ assert((uint32_t)exercise_stub((void*)sh,hvt_stub_113_follow)==UINT32_MAX);
+ assert((uint32_t)exercise_stub((void*)sh,hvt_stub_113_stop_follow)==UINT32_MAX);
+ setint(sh+0x138,1);
+ setint(c+0x290,2);
+ assert(exercise_stub((void*)sh,hvt_stub_113_follow)==1);
+ assert(exercise_stub((void*)sh,hvt_stub_113_stop_follow)&0x40);
+ assert(exercise_path_entry_113((void*)sh,(void*)0x1234));
+ assert(!has_direct_order(sh));
+ setint(c+0x290,1);
  // Rescue type write and release must happen together in native order.
  exercise_stub((void*)sh,hvt_stub_113_release);
  assert(integer(sh+0x138)==4&&!byte(sh+0x1520));

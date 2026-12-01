@@ -457,10 +457,14 @@ static void restore(void){
 static bool validate_113_bindings(uintptr_t base){
  static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
  static const unsigned char vip_skip_signature[]={0x48,0x8b,0x1d,0x27,0x05,0xd9,0x00};
+ static const unsigned char follow_skip_signature[]={0x41,0x0f,0xb6,0xc0};
+ static const unsigned char stop_follow_skip_signature[]={0xb0,0x01};
  static const unsigned char wheel_done_signature[]={0x41,0xbc,0xc5,0x9d,0x1c,0x81};
  if(!base||!matches(base+0x295fd0,stop_activity_signature,sizeof(stop_activity_signature))||
     !matches(base+0x2cee6a,vip_skip_signature,sizeof(vip_skip_signature))||
-    !matches(base+0x10b9e4,wheel_done_signature,sizeof(wheel_done_signature)))return false;
+    !matches(base+0x10b9e4,wheel_done_signature,sizeof(wheel_done_signature))||
+    !matches(base+0x2ab41f,follow_skip_signature,sizeof(follow_skip_signature))||
+    !matches(base+0x2ab9f2,stop_follow_skip_signature,sizeof(stop_follow_skip_signature)))return false;
  for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++){
   Patch *p=gates_113+i;if(!matches(base+p->rva,p->original,p->size))return false;
  }
@@ -470,6 +474,8 @@ static bool validate_113_bindings(uintptr_t base){
  hvt_trigger_list_head_113=base+0x80bfb0;
  hvt_skip_113_26=(void*)(base+0x2cee6a);
  hvt_wheel_done_113=(void*)(base+0x10b9e4);
+ hvt_skip_113_follow=(void*)(base+0x2ab41f);
+ hvt_skip_113_stop_follow=(void*)(base+0x2ab9f2);
  return true;
 }
 static bool install(void){
@@ -512,18 +518,23 @@ static int npc_pre(DK2ML_Regs *regs,void *user){
 static int inactive_pre(DK2ML_Regs *regs,void *user){
  (void)user;release_rescued_hvt((uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
 }
-static int follow_pre(DK2ML_Regs *regs,void *user){
- (void)user;uintptr_t h=(uintptr_t)regs->rcx;
+// The same policy runs at the legacy function entry and both verified modern
+// inlined call sites. Returning true retires only the native follow operation.
+bool hvt_follow_block_113(void *human){
+ uintptr_t h=(uintptr_t)human;
  if(server_subject(h)&&local_game()){
-  if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
-  ControlRecord *r=control_record(h,false);if(r&&r->revoked&&!byte(h+0x151f)&&!byte(h+0x1520))return DK2ML_SKIP_ORIGINAL;
+  if(integer(h+0x138)==4)return true;
+  ControlRecord *r=control_record(h,false);if(r&&r->revoked&&!byte(h+0x151f)&&!byte(h+0x1520))return true;
   if(direct_eligible(h)){
    r=control_record(h,true);
    if(r)r->follow_handoff=true;
   }
   set_direct_order(h,false);
  }
- return DK2ML_CALL_ORIGINAL;
+ return false;
+}
+static int follow_pre(DK2ML_Regs *regs,void *user){
+ (void)user;return hvt_follow_block_113((void*)(uintptr_t)regs->rcx)?DK2ML_SKIP_ORIGINAL:DK2ML_CALL_ORIGINAL;
 }
 static int player_action_pre(DK2ML_Regs *regs,void *user){
  (void)user;prepare_direct_order((void*)(uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;

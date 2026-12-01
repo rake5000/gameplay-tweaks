@@ -2425,3 +2425,259 @@ pop %rax
 popfq
 mov 0x358(%rbp),%r11
 jmp *hvt_return_113_28(%rip)
+
+.globl hvt_stub_113_14
+hvt_stub_113_14:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov $3,%edx
+call hvt_gate
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+mov %rcx,%rbx
+mov %rdx,%r12
+jmp *hvt_return_113_14(%rip)
+
+.globl hvt_stub_113_17
+hvt_stub_113_17:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov (%rbx),%rcx
+mov $49,%edx
+call hvt_gate
+cmp $0,%eax
+pushfq
+pop %rax
+mov %rax,64(%rbx)
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+jmp *hvt_return_113_17(%rip)
+
+.globl hvt_stub_113_20
+hvt_stub_113_20:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov %rdi,%rcx
+mov $4,%edx
+call hvt_gate
+cmp $0,%eax
+pushfq
+pop %rax
+mov %rax,64(%rbx)
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+jmp *hvt_return_113_20(%rip)
+
+.globl hvt_stub_113_follow
+hvt_stub_113_follow:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov %rsi,%rcx
+call hvt_follow_block_113
+test %al,%al
+jnz .L113_follow_skip
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+mov 0x138(%rsi),%r8d
+jmp *hvt_return_113_follow(%rip)
+.L113_follow_skip:
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+mov $1,%r8d
+jmp *hvt_skip_113_follow(%rip)
+
+.globl hvt_stub_113_stop_follow
+hvt_stub_113_stop_follow:
+pushfq
+push %rax
+push %rcx
+push %rdx
+push %r8
+push %r9
+push %r10
+push %r11
+push %rbx
+mov %rsp,%rbx
+and $-16,%rsp
+sub $128,%rsp
+movups %xmm0,32(%rsp)
+movups %xmm1,48(%rsp)
+movups %xmm2,64(%rsp)
+movups %xmm3,80(%rsp)
+movups %xmm4,96(%rsp)
+movups %xmm5,112(%rsp)
+mov (%rbx),%rcx
+call hvt_follow_block_113
+test %al,%al
+jnz .L113_stop_follow_skip
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+cmpl $1,0x138(%rbx)
+jmp *hvt_return_113_stop_follow(%rip)
+.L113_stop_follow_skip:
+movups 32(%rsp),%xmm0
+movups 48(%rsp),%xmm1
+movups 64(%rsp),%xmm2
+movups 80(%rsp),%xmm3
+movups 96(%rsp),%xmm4
+movups 112(%rsp),%xmm5
+mov %rbx,%rsp
+pop %rbx
+pop %r11
+pop %r10
+pop %r9
+pop %r8
+pop %rdx
+pop %rcx
+pop %rax
+popfq
+
+jmp *hvt_skip_113_stop_follow(%rip)

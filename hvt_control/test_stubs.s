@@ -197,3 +197,32 @@ exercise_handoff_113:
 .globl hvt_test_resume_handoff_113
 hvt_test_resume_handoff_113:
  ret
+
+.globl hvt_test_resume_r8d_113
+hvt_test_resume_r8d_113:
+ mov %r8d,%eax
+ ret
+.globl hvt_test_resume_follow_skip_113
+hvt_test_resume_follow_skip_113:
+ mov $-1,%eax
+ ret
+.globl exercise_path_entry_113
+exercise_path_entry_113:
+ push %rbx
+ push %r12
+ sub $40,%rsp
+ call hvt_stub_113_14
+ add $40,%rsp
+ pop %r12
+ pop %rbx
+ ret
+.globl hvt_test_resume_path_entry_113
+hvt_test_resume_path_entry_113:
+ xor %eax,%eax
+ cmp %rcx,%rbx
+ jne 1f
+ cmp %rdx,%r12
+ jne 1f
+ mov $1,%eax
+1:
+ ret

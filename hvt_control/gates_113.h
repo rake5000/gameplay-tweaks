@@ -74,6 +74,21 @@ void *hvt_return_113_28;
 static const unsigned char sig_113_28[]={0x4c,0x8b,0x9d,0x58,0x03,0x00,0x00};
 void *hvt_skip_113_26,*hvt_wheel_done_113;
 uintptr_t hvt_trigger_list_head_113;
+extern void hvt_stub_113_14(void);
+void *hvt_return_113_14;
+static const unsigned char sig_113_14[]={0x48,0x8b,0xd9,0x4c,0x8b,0xe2};
+extern void hvt_stub_113_17(void);
+void *hvt_return_113_17;
+static const unsigned char sig_113_17[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
+extern void hvt_stub_113_20(void);
+void *hvt_return_113_20;
+static const unsigned char sig_113_20[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
+extern void hvt_stub_113_follow(void);
+void *hvt_return_113_follow,*hvt_skip_113_follow;
+static const unsigned char sig_113_follow[]={0x44,0x8b,0x86,0x38,0x01,0x00,0x00};
+extern void hvt_stub_113_stop_follow(void);
+void *hvt_return_113_stop_follow,*hvt_skip_113_stop_follow;
+static const unsigned char sig_113_stop_follow[]={0x83,0xbb,0x38,0x01,0x00,0x00,0x01};
 static Patch gates_113[]={
 {RVA_113_HOSTAGE_DRAG,sizeof(sig_113_hostage_drag),sig_113_hostage_drag,hvt_stub_113_30,&hvt_return_113_30,{0},false},
 {0xbc78d,sizeof(sig_113_playable),sig_113_playable,hvt_stub_113_playable,&hvt_return_113_playable,{0},false},
@@ -98,4 +113,9 @@ static Patch gates_113[]={
 {0x2dd920,sizeof(sig_113_release),sig_113_release,hvt_stub_113_release,&hvt_return_113_release,{0},false},
 {0x2cedd2,sizeof(sig_113_26),sig_113_26,hvt_stub_113_26,&hvt_return_113_26,{0},false},
 {0x10aae9,sizeof(sig_113_28),sig_113_28,hvt_stub_113_28,&hvt_return_113_28,{0},false},
+{0x2d674c,sizeof(sig_113_14),sig_113_14,hvt_stub_113_14,&hvt_return_113_14,{0},false},
+{0x157e84,sizeof(sig_113_17),sig_113_17,hvt_stub_113_17,&hvt_return_113_17,{0},false},
+{0xae921,sizeof(sig_113_20),sig_113_20,hvt_stub_113_20,&hvt_return_113_20,{0},false},
+{0x2ab409,sizeof(sig_113_follow),sig_113_follow,hvt_stub_113_follow,&hvt_return_113_follow,{0},false},
+{0x2ab9e0,sizeof(sig_113_stop_follow),sig_113_stop_follow,hvt_stub_113_stop_follow,&hvt_return_113_stop_follow,{0},false},
 };
