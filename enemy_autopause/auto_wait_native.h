@@ -61,7 +61,6 @@ static bool wait_send(void *client,uint32_t id,WaitPlacement placement,int code)
     void *packet=w_add_event(client,(int)w_event,(int)w_netall);
     if(!packet)return false;
     w_write_bits(packet,0,1);w_serialize(action,packet);
-    api->Log("Contact waypoint requested: trooper=%u code=%d x=%.3f z=%.3f segment=%d",id,code,placement.point.x,placement.point.z,placement.segment);
     return true;
 }
 static bool coordination_present(void *human,ContactPoint current,const ContactPoint *points,int total,int next,

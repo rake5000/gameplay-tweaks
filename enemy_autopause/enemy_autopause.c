@@ -283,8 +283,6 @@ static void frame(const DK2ML_Event *event,void *user) {
             notification_is_contact=true;notification_until=GetTickCount64()+3500;
         }
         if(pan_enabled && target_id!=UINT32_MAX)pan_to_contact(client,chosen);
-        api->Log("%u enemy contact(s) at game time %d: pause requested; sound=%d text=%d pan=%d",
-                 contact_count,now,sound_enabled,text_enabled,pan_enabled);
     }
 }
 static void map_loaded(const DK2ML_Event *event,void *user) {

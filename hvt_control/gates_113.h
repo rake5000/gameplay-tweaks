@@ -3,7 +3,7 @@
 static const unsigned char sig_113_hostage_drag[]={0x83,0xb9,0x00,0x01,0x00,0x00,0x02};
 extern void hvt_stub_113_30(void);
 void *hvt_return_113_30;
-// Partial port only. Do not install these sites until the entire layout is verified.
+// Verified 1.13 native register contracts and guarded patch sites.
 extern void hvt_stub_113_playable(void);
 void *hvt_return_113_playable;
 static const unsigned char sig_113_playable[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
@@ -47,7 +47,7 @@ extern void hvt_stub_113_27(void);
 void *hvt_return_113_27;
 static const unsigned char sig_113_27[]={0x8b,0x80,0x3c,0x01,0x00,0x00};
 
-// Verified instruction boundaries only; no partial table is installed.
+// Verified instruction boundaries; the complete table is installed transactionally.
 extern void hvt_stub_113_5(void);
 void *hvt_return_113_5;
 static const unsigned char sig_113_5[]={0x44,0x39,0xa0,0x00,0x01,0x00,0x00};

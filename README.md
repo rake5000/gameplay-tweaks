@@ -1,13 +1,13 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current version: 0.3.0.
+Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.3.12-dev.
 
 ## Compatibility
 
-- Workshop package targets Door Kickers 2 1.13.
-- Requires DK2 Modloader with API v3. The 1.13 port was tested with Modloader 2.0.2.
-- The source retains native support for both game builds 112 and 113. The 1.13 package declares game version 113; an older game may reject that package metadata.
-- NPC Control is available in the 1.12 code path only. It is not enabled on 1.13.
+- Development package targets Door Kickers 2 1.14.
+- Requires DK2 Modloader with API v3. The 1.14 port was validated with Modloader 2.0.2.
+- The source retains native support for game builds 112, 113 and 114. The 1.14 package declares game version 114; an older game may reject that package metadata.
+- NPC Control is enabled on all three supported builds; single-player only.
 - Settings are available in the Modloader manager. Compatible QOL Tweaks versions also expose them through the shared Rake5000 settings window.
 - Remove old standalone copies of suite components before loading this suite.
 
@@ -23,7 +23,7 @@ Rake5000's native Door Kickers 2 gameplay improvements. Current version: 0.3.0.
 | Increased Suppression | Adjustable global near-miss suppression and suppressive-fire buildup, affecting both sides independently of Moving Suppression. |
 | Pause On Contact | Automatically pause on newly detected enemy contacts, with configurable feedback. |
 | Pie Targeting | Extend native pie tracking to visible civilians, VIPs and HVTs. |
-| NPC Control | Not available on DK2 1.13. |
+| NPC Control | Control eligible HVTs, civilians and freed hostages; configurable ownership range and troops-list visibility. Cuffed control is permanent; uncuffed control requires qualifying operator sight. |
 
 ## Moving Suppression defaults
 
@@ -39,6 +39,13 @@ Rake5000's native Door Kickers 2 gameplay improvements. Current version: 0.3.0.
 
 The firing limit applies only to managed suppression, not normal fire. Slower guns retain their natural firing rate. The radius controls the aiming area, not the suppression-effect radius. The two global intensity controls have their own Increased Suppression section. Existing valid saved settings are preserved.
 
+## NPC Control defaults
+
+- HVTs, civilians and freed hostages: enabled.
+- Control distance: 10.0 m (1.0-30.0 m in 0.1 m steps).
+- Unlimited distance: off; apply distance limit during retention: on.
+- Show HVTs and freed hostages in troops list and cycling: on; civilians: off.
+
 ## Build and test
 
 On 64-bit Windows, install Zig or pass the path to an existing Zig executable. From a clean checkout run:
@@ -49,6 +56,6 @@ On 64-bit Windows, install Zig or pass the path to an existing Zig executable. F
 
 The build produces `build/Rake5000GameplayTweaks.dll`. The checked-in native instruction bridges and test fixtures allow offline regressions without game files. Offline initialization against the matching game and PDB and in-game validation are separate checks.
 
-The user confirmed Moving Suppression execution, pistol support, aiming radius, rate limiting, moving trajectory visualization and menu changes on DK2 1.13 in 0.2.46-dev. Version 0.3.0 retains those mechanics, sets the default rate to 5 rounds/sec and removes temporary runtime diagnostics.
+The 1.14 port retains the 1.13 gameplay behavior and adds version-specific native bindings. Version 0.3.12-dev removes verbose development diagnostics while retaining startup confirmations, compatibility checks, error logging and regression tests.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.

@@ -81,16 +81,10 @@ static ControlRecord control_records[512];
 static unsigned los_revocations,los_reacquisitions;
 
 static bool installed,rejected;
-static unsigned unlocks;
-static unsigned trace_id;
-static uint64_t trace_state=UINT64_MAX;
-static ULONGLONG trace_time;
-static uint64_t client_gate_hits;
 typedef struct {uintptr_t human;unsigned id;bool active;} DirectOrder;
 static DirectOrder direct_orders[512];
 static uintptr_t direct_map,direct_server;
 static unsigned char direct_load;
-static unsigned direct_orders_started,npc_passes_suppressed;
 static bool rd(uintptr_t p,void*out,size_t n){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
 static uintptr_t ptr(uintptr_t p){uintptr_t v=0;rd(p,&v,8);return v;}
 static int integer(uintptr_t p){int v=0;rd(p,&v,4);return v;}
@@ -285,17 +279,14 @@ static void set_direct_order(uintptr_t human,bool active){
   if(p->active&&p->human==human&&p->id==id){if(!active)p->active=false;return;}
   if(!p->active&&!free_slot)free_slot=p;
  }
- if(active&&free_slot){*free_slot=(DirectOrder){human,id,true};direct_orders_started++;
-  char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: player route active for subject id=%u; captive AI yields",id);log_message(msg);}
+ if(active&&free_slot)*free_slot=(DirectOrder){human,id,true};
 }
 // MarkAsRescued sets runtime type 4 before calling CleanupForInactive. Let
 // native rescue finish all mission accounting and path cleanup; only release control.
 static void release_rescued_hvt(uintptr_t h){
  if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
- bool was_controlled=byte(h+0x1520)!=0;
  *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
  ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;}
- if(was_controlled){char msg[120];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: rescued subject id=%u released from player control",(unsigned)integer(h+0x10));log_message(msg);}
 }
 // The native rescue function is inlined in 1.13. Its type assignment must
 // happen before release, just like the original CleanupForInactive hook.
@@ -348,7 +339,6 @@ int hvt_gate(void*human,int mode){
  if(mode==10){if(!(installed&&local_game()&&server_subject(h)&&civilian_template(h))&&native_vip_trigger)native_vip_trigger();return 0;}
  if(mode>=32){
   unsigned site=(unsigned)(mode-32);
-  if(site<64&&client_subject(h))client_gate_hits|=UINT64_C(1)<<site;
   // Only UpdateTrooperProfiles (18) and CycleTrooperSelection (19) use
   // list preferences. Map input, selection circles and native ownership stay independent.
   if((site==18||site==19)&&client_subject(h)&&
@@ -419,7 +409,6 @@ static void revoke_uncuffed(ControlRecord *r){
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
  int priority=-1;memcpy((void*)(brain+0x50),&priority,4);
  r->revoked=true;r->clock.missing=false;los_revocations++;
- char msg[150];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: subject id=%u lost control after >1s without qualifying operator sight/range; original AI restored",r->id);log_message(msg);
 }
 static void update_hvt(void*human){
  uintptr_t h=(uintptr_t)human;
@@ -452,12 +441,11 @@ static void update_hvt(void*human){
  unsigned owner=(unsigned)integer(h+0x13c),new_owner=owner|(1u<<(unsigned)local_index);
  if(!controlled){
   if(!r->revoked){r->owner=owner;r->fog=integer(h+0x110);save_behavior(r,ptr(r->brain+0x30),ptr(r->brain+0x38),ptr(r->brain+0x40));}
-  make_controllable(human);++unlocks;if(r->revoked)los_reacquisitions++;
+  make_controllable(human);if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
  if(!controlled&&layout->version>=113)clear_transition_path_113(h);
- r->revoked=false;trace_id=(unsigned)integer(h+0x10);
- if(!controlled||new_owner!=owner){char msg[180];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: control ready subject id=%u cuffed=%u ownerMask=%x->%x LOS=%u",r->id,cuffed,owner,new_owner,visible);log_message(msg);}
+ r->revoked=false;
 }
 static bool matches(uintptr_t address,const void*expected,size_t n){unsigned char b[32];return n<=sizeof(b)&&rd(address,b,n)&&!memcmp(b,expected,n);}
 static bool write_code(uintptr_t address,const void*data,size_t n){DWORD old,ignored;if(!VirtualProtect((void*)address,n,PAGE_EXECUTE_READWRITE,&old))return false;memcpy((void*)address,data,n);VirtualProtect((void*)address,n,old,&ignored);FlushInstructionCache(GetCurrentProcess(),(void*)address,n);return true;}
@@ -601,7 +589,7 @@ static int update_pre(DK2ML_Regs *regs,void *user){
 // Player routes are consumed by Human_Server::UpdateWaypointsMove. NPC Think would replace them with sGoto hold/follow routes.
 static int npc_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
- if(direct_eligible(h)&&ptr(h+0x14c0)==brain&&has_direct_order(h)){npc_passes_suppressed++;return DK2ML_SKIP_ORIGINAL;}
+ if(direct_eligible(h)&&ptr(h+0x14c0)==brain&&has_direct_order(h))return DK2ML_SKIP_ORIGINAL;
  return DK2ML_CALL_ORIGINAL;
 }
 static int inactive_pre(DK2ML_Regs *regs,void *user){
@@ -654,18 +642,8 @@ static int receive_pre(DK2ML_Regs *regs,void *user){
  return DK2ML_CALL_ORIGINAL;
 }
 static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
-static void trace_client(void){
- ULONGLONG now=GetTickCount64();if(!trace_id||trace_id>=12000||now-trace_time<1000||!local_game())return;trace_time=now;
- uintptr_t c=ptr(client_slot),h=ptr(c+0x2e8+8*(uintptr_t)trace_id);
- if(!client_subject(h))return;
- uint64_t state=(uint64_t)(unsigned)integer(h+0x32c)|((uint64_t)byte(h+0x331)<<32)|((uint64_t)byte(h+0x332)<<40)|((uint64_t)byte(h+0x333)<<48);
-uintptr_t input=ptr(input_slot);unsigned selected=(unsigned)integer(input+8),hover=(unsigned)integer(input+0xc);
- state^=(uint64_t)selected*UINT64_C(0x9e3779b97f4a7c15)^client_gate_hits;
- if(state==trace_state)return;trace_state=state;
- char msg[320];snprintf(msg,sizeof msg,"ControlHVTs v0.4.8: client subject id=%u ownerMask=%x spotted=%u surrendered=%u controllable=%u selected=%u hover=%u gates=%llx directOrders=%u npcYields=%u pathMax=%d branchMax=%d",trace_id,(unsigned)integer(h+0x32c),byte(h+0x331),byte(h+0x332),byte(h+0x333),selected,hover,(unsigned long long)client_gate_hits,direct_orders_started,npc_passes_suppressed,integer(h+0xde8),integer(h+0xea0));log_message(msg);
-}
 static void frame(const DK2ML_Event *event,void *user){
- (void)event;(void)user;if(installed){deselect_rescued_hvt();trace_client();return;}if(!startup_enabled||rejected)return;
+ (void)event;(void)user;if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
  installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }
@@ -692,11 +670,10 @@ static void range_changed(const DK2ML_Option *option,void *user){
  control_distance=normalize_control_distance(control_distance);
  if(settings[0]){
   wchar_t value[64];swprintf(value,64,L"%.1f",(double)control_distance);
-  WritePrivateProfileStringW(L"ControlRange",L"DistanceMeters",value,settings);
-  WritePrivateProfileStringW(L"ControlRange",L"LimitRetention",limit_retention?L"1":L"0",settings);
-  WritePrivateProfileStringW(L"ControlRange",L"UnlimitedDistance",unlimited_distance?L"1":L"0",settings);
+  if(!WritePrivateProfileStringW(L"ControlRange",L"DistanceMeters",value,settings))log_message("NPC Control: could not save setting.");
+  if(!WritePrivateProfileStringW(L"ControlRange",L"LimitRetention",limit_retention?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
+  if(!WritePrivateProfileStringW(L"ControlRange",L"UnlimitedDistance",unlimited_distance?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
  }
- log_message("ControlHVTs: shared HVT/civilian distance settings saved; applied on the next simulation update.");
 }
 static void load_list_settings(void){
  show_hostages_in_list=GetPrivateProfileIntW(L"TroopsList",L"ShowHostages",1,settings)!=0;
@@ -706,18 +683,16 @@ static void load_list_settings(void){
 static void list_changed(const DK2ML_Option *option,void *user){
  (void)option;(void)user;
  if(settings[0]){
-  WritePrivateProfileStringW(L"TroopsList",L"ShowHostages",show_hostages_in_list?L"1":L"0",settings);
-  WritePrivateProfileStringW(L"TroopsList",L"ShowHVTs",show_hvts_in_list?L"1":L"0",settings);
-  WritePrivateProfileStringW(L"TroopsList",L"ShowCivilians",show_civilians_in_list?L"1":L"0",settings);
+  if(!WritePrivateProfileStringW(L"TroopsList",L"ShowHostages",show_hostages_in_list?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
+  if(!WritePrivateProfileStringW(L"TroopsList",L"ShowHVTs",show_hvts_in_list?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
+  if(!WritePrivateProfileStringW(L"TroopsList",L"ShowCivilians",show_civilians_in_list?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
  }
- log_message("ControlHVTs: NPC troops-list settings saved; apply on the next list refresh. Map selection remains enabled.");
 }
 static void changed(const DK2ML_Option *option,void *user){
  (void)option;(void)user;
- if(settings[0])WritePrivateProfileStringW(L"HVTCommands",L"Enabled",enabled?L"1":L"0",settings);
- if(settings[0])WritePrivateProfileStringW(L"Hostages",L"Enabled",hostage_enabled?L"1":L"0",settings);
- if(settings[0])WritePrivateProfileStringW(L"Civilians",L"Enabled",civilian_enabled?L"1":L"0",settings);
- log_message("ControlHVTs: enable setting saved; fully restart the game to apply.");
+ if(settings[0]&&!WritePrivateProfileStringW(L"HVTCommands",L"Enabled",enabled?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
+ if(settings[0]&&!WritePrivateProfileStringW(L"Hostages",L"Enabled",hostage_enabled?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
+ if(settings[0]&&!WritePrivateProfileStringW(L"Civilians",L"Enabled",civilian_enabled?L"1":L"0",settings))log_message("NPC Control: could not save setting.");
 }
 static void draw_module_settings(void){
  r5k_settings_heading(api,imgui_text,"Who you can control",true);

@@ -170,7 +170,6 @@ static float *allocate_radius_near(const void *site) {
     return NULL;
 }
 static const DK2ML_API *api;
-static LONG reported_block;
 static bool read_at(const void *p,void *v,SIZE_T n) {
     SIZE_T got=0;return ReadProcessMemory(GetCurrentProcess(),p,v,n,&got)&&got==n;
 }
@@ -340,8 +339,6 @@ static void *ffp_before_shoot(void *h,void *s) {
                 // 6 is the same obstructed-human state used by native NPC lanes.
                 putint(shot,0x28,6);putptr(shot,0x30,blocker);
                 if (state!=6 && (state!=3 || i32(blocker,0x138)!=1)) native_guard(weapon,true);
-                if (api && __atomic_exchange_n(&reported_block, 1, __ATOMIC_SEQ_CST)==0)
-                    api->Log("FFP: first friendly obstruction detected; native blocked-fire handling applied");
                 return weapon;
             }
         }
