@@ -327,8 +327,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
 #endif
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
-    imgui_button=(void *)api->ResolveSymbol("ImGui::Button");
-    imgui_button_ex=imgui_button?NULL:(void *)api->ResolveSymbol("ImGui::ButtonEx");
+    imgui_button=modern&&!v114b?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
+    imgui_button_ex=modern&&!v114b?NULL:(void *)api->ResolveSymbol("ImGui::ButtonEx");
     if(!imgui_checkbox||!imgui_text||(!imgui_button&&!imgui_button_ex))return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
