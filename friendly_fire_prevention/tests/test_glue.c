@@ -83,13 +83,13 @@ static bool fixture_teammate_lane(void *proxy,uint64_t endpoint,float margin,boo
  (void)endpoint;(void)margin;(void)extra;
  return i32(proxy,0x138)==0;
 }
-static void test_moving_ready_requests(void){
+static void test_moving_ready_requests(bool build_b){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},weapon[0x60]={0},
-  teammate[0x200]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
+  teammate[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
  unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
  server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
  native_lane=fixture_teammate_lane;
- game_113=true;module_enabled=true;
+ game_113=true;game_114_b=build_b;module_enabled=true;
  reset_runtime_holds();
  putint(human,0x10,2);putint(teammate,0x10,3);
  putptr(server,0x2e8+2*8,human);putptr(server,0x2e8+3*8,teammate);
@@ -100,7 +100,14 @@ static void test_moving_ready_requests(void){
  memcpy(human+0x240,&forward,4);memcpy(teammate+0x6c,&nearby,4);
  memcpy(target+0x6c,&far,4);putptr(shot,0,target);
  putint(weapon,0x2c,3);
- DK2ML_Regs ready={.rcx=(uintptr_t)human};
+ putint(weapon,0x28,2);
+ DK2ML_Regs ready={.rcx=(uintptr_t)(build_b?weapon:human)};
+ if(build_b){
+  assert(ready_owner_114_b(weapon)==human);
+  putint(weapon,0x28,3);assert(!ready_owner_114_b(weapon));putint(weapon,0x28,2);
+  putint(human,0x10,4);assert(!ready_owner_114_b(weapon));putint(human,0x10,2);
+  putptr(human,0x1398,NULL);assert(!ready_owner_114_b(weapon));putptr(human,0x1398,weapon);
+ }
  assert(refresh_idle_hold(human,brain,weapon,1000));
  for(int t=1100;t<=2100;t+=100){
   putint(server,8,t);
@@ -115,9 +122,25 @@ static void test_moving_ready_requests(void){
  shoot_post(&shoot,NULL);
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
  reset_runtime_holds();
- game_113=false;native_lane=NULL;
+ game_113=game_114_b=false;native_lane=NULL;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;
- puts("FFP 1.13 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
+ printf("FFP %s moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).\n",build_b?"114-B":"1.13");
+}
+static uint32_t version_114_b(void){return 114;}
+static void test_radius_114_b(void){
+ unsigned char *image=calloc(1,0x7e4aac);assert(image);
+ static const unsigned char load[]={0xf3,0x0f,0x10,0x05,0x0e,0x31,0x56,0x00};
+ float stock=0.7f;
+ memcpy(image+0x7e4aa8,&stock,4);memcpy(image+0x281992,load,sizeof load);
+ DK2ML_API fixture={.GetGameVersion=version_114_b};api=&fixture;
+ game_image=image;game_113=game_114=game_114_b=true;
+ assert(prepare_radius_sites()==1);
+ assert(radius_sites[0].address==image+0x281992);
+ image[0x281996]^=1;assert(!prepare_radius_sites());image[0x281996]^=1;
+ stock=0.9f;memcpy(image+0x7e4aa8,&stock,4);assert(!prepare_radius_sites());
+ memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
+ game_113=game_114=game_114_b=false;free(image);
+ puts("FFP 114-B outlined radius operand: PASS (one runtime site, stock value and displacement guards).");
 }
 static void test_hvt_ready_hold(void){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},
@@ -198,9 +221,11 @@ static void test_hvt_bullet_filter(void) {
 }
 int main(void) {
  test_reload_lifetime();
+ test_radius_114_b();
  test_hvt_bullet_filter();
  test_hvt_ready_hold();
- test_moving_ready_requests();
+ test_moving_ready_requests(false);
+ test_moving_ready_requests(true);
  unsigned char hvt[0x1558]={0};
  assert(!skip_crouched_hvt(hvt,0));
  assert(skip_crouched_hvt(hvt,0x20));
