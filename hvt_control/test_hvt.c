@@ -332,6 +332,10 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(exercise_playable_114_b((void*)ch,image+callers_114_b[6])&0x40);
  assert(exercise_stub((void*)ch,hvt_stub_114_b_roster)&0x40);
  assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40);
+ setint(c+0x290,2);
+ assert(!(exercise_playable_114_b((void*)ch,image+callers_114_b[0])&0x40));
+ assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40));
+ setint(c+0x290,1);
  void(*server_stubs[])(void)={hvt_stub_114_b_count1,hvt_stub_114_b_count2,hvt_stub_114_b_arrest1,hvt_stub_114_b_arrest2};
  void(*rescue_stubs[])(void)={hvt_stub_114_b_rescue1,hvt_stub_114_b_rescue2,hvt_stub_114_b_rescue3};
  for(unsigned i=0;i<4;i++)assert(exercise_stub((void*)sh,server_stubs[i])&0x40);
