@@ -93,3 +93,25 @@ suppression_113_collision_bridge:
 .Lcollision_skip:
     suppression_restore
     jmp *suppression_113_collision_skip(%rip)
+
+# 114-B FillUtilityOptions: R12 human; saved template and button array are
+# native RSP+1e0/1e8, R15 is the count pointer. Native RSP is aligned.
+.globl suppression_114_b_menu_bridge
+suppression_114_b_menu_bridge:
+    suppression_save
+    mov %r12,%rcx
+    mov 0x2a0(%rsp),%rdx
+    mov 0x2a8(%rsp),%r8
+    mov %r15,%r9
+    call suppression_113_append_button
+    test %al,%al
+    jnz .Lmenu_b_skip
+    suppression_restore
+    mov 0x488(%r12),%r9
+    test %r9,%r9
+    je .Lmenu_b_native_skip
+    jmp *suppression_114_b_menu_resume(%rip)
+.Lmenu_b_skip:
+    suppression_restore
+.Lmenu_b_native_skip:
+    jmp *suppression_114_b_menu_skip(%rip)

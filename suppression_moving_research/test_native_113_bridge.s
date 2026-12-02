@@ -141,3 +141,63 @@ run_suppression_collision_bridge:
     pop %rdi
     pop %rbx
     ret
+
+.globl run_suppression_menu_bridge_114_b
+run_suppression_menu_bridge_114_b:
+    push %r12
+    push %r15
+    sub $0x208,%rsp
+    mov %rcx,%r12
+    mov %rdx,0x1e0(%rsp)
+    lea 0x40(%rsp),%rax
+    mov %rax,0x1e8(%rsp)
+    lea 0x38(%rsp),%r15
+    movl $0,(%r15)
+    movq $0,0x40(%rsp)
+    lea .Lm_b_resume(%rip),%rax
+    mov %rax,suppression_114_b_menu_resume(%rip)
+    lea .Lm_b_skip(%rip),%rax
+    mov %rax,suppression_114_b_menu_skip(%rip)
+    mov $0x12345678,%r10d
+    movd %r10d,%xmm2
+    mov $0x87654321,%r9d
+    stc
+    jmp suppression_114_b_menu_bridge
+.Lm_b_resume:
+    jz .Lm_b_fail
+    cmp 0x488(%r12),%r9
+    jne .Lm_b_fail
+    cmpl $0,(%r15)
+    jne .Lm_b_fail
+    mov $2,%eax
+    jmp .Lm_b_check
+.Lm_b_skip:
+    cmpl $1,(%r15)
+    jne .Lm_b_native_skip
+    cmpq $0x1234,0x40(%rsp)
+    jne .Lm_b_fail
+    mov $0x87654321,%eax
+    cmp %rax,%r9
+    jne .Lm_b_fail
+    mov $1,%eax
+    jmp .Lm_b_check
+.Lm_b_native_skip:
+    test %r9,%r9
+    jne .Lm_b_fail
+    cmpl $0,(%r15)
+    jne .Lm_b_fail
+    mov $3,%eax
+.Lm_b_check:
+    cmp $0x12345678,%r10d
+    jne .Lm_b_fail
+    movd %xmm2,%ecx
+    cmp $0x12345678,%ecx
+    jne .Lm_b_fail
+    jmp .Lm_b_return
+.Lm_b_fail:
+    xor %eax,%eax
+.Lm_b_return:
+    add $0x208,%rsp
+    pop %r15
+    pop %r12
+    ret

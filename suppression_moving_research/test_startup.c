@@ -102,6 +102,7 @@ static void equip_progress_and_cancellation(void) {
 }
 extern int run_suppression_orientation_bridge(void *actor,uint32_t native_count);
 extern int run_suppression_menu_bridge(void *actor,void *button_template);
+extern int run_suppression_menu_bridge_114_b(void *actor,void *button_template);
 static unsigned button_calls;
 static void *fake_button(void *button_template,void *def,int state,void *entry) {
     assert(button_template && U32(def,0)==SUPPRESSION && state==0);
@@ -145,6 +146,18 @@ static void native_113_policy(void) {
     assert(run_suppression_menu_bridge(client_h,(void *)1)==2);
     assert(button_calls==2);
     all_firearms=true;
+    // New B stack and native fallback are independent of the older fixture.
+    game_114_b=true;globals=&globals_114_b;
+    PTR(image,globals->client)=(uintptr_t)client;
+    PTR(image,0x1042b18)=(uintptr_t)def;U32(image,0x1042b20)=1;
+    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==1);
+    assert(button_calls==3);
+    all_firearms=false;
+    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==3);
+    PTR(client_h,0x488)=(uintptr_t)gun;
+    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==2);
+    assert(button_calls==3);
+    PTR(client_h,0x488)=0;all_firearms=true;game_114_b=false;
     image=saved_image;globals=&globals_112;
 }
 static void native_113_edit_event(void) {
