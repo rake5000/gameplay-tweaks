@@ -312,9 +312,9 @@ extern uint64_t exercise_r14_114_b(void*,void(*)(void));
 extern uint64_t exercise_rescue_114_b(void*,void(*)(void),unsigned);
 extern int exercise_duplicate_114_b(void*,void*);
 static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t){
- layout=&layout_114;
- for(unsigned i=0;i<sizeof gates_114_b_staging/sizeof *gates_114_b_staging;i++)
-  *gates_114_b_staging[i].resume=(void*)hvt_test_resume;
+ layout=&layout_114_b;
+ for(unsigned i=0;i<sizeof gates_114_b/sizeof *gates_114_b;i++)
+  *gates_114_b[i].resume=(void*)hvt_test_resume;
  hvt_return_114_b_playable=(void*)hvt_test_resume_playable_113;
  hvt_return_114_b_default_type=(void*)hvt_test_resume_ecx;
  hvt_return_114_b_duplicate=(void*)hvt_test_resume_r8d_113;
@@ -357,14 +357,27 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
  assert(exercise_duplicate_114_b(waypoint,request)==13);
  setint((uintptr_t)request+4,43);assert(exercise_duplicate_114_b(waypoint,request)==6);
+ unsigned char menu_wp[0x230]={0},rows[4*0x10c]={0};void *buttons[16]={0};
+ uintptr_t old_client_entry=ptr(c+0x2e8+42*8);
+ setint((uintptr_t)menu_wp+0x220,42);setptr(c+0x2e8+42*8,ch);
+ setint((uintptr_t)rows,8);setint((uintptr_t)rows+0x10c,9);
+ setint((uintptr_t)rows+2*0x10c,0x30);setint((uintptr_t)rows+3*0x10c,0x2d);
+ setptr(image+layout->waypoint_rows,(uintptr_t)rows);setint(image+layout->waypoint_count,4);
+ native_create_button=fake_create_waypoint_button;
+ int count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
+ setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)0x2d);
+ count=13;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==13);
+ setint((uintptr_t)menu_wp+0x220,43);count=1;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==1);
+ setptr(image+layout->waypoint_rows,0);setint(image+layout->waypoint_count,0);
+ setptr(c+0x2e8+42*8,old_client_entry);setint(t+0x100,1);
  show_hvts_in_list=old_list;
  layout=&layout_112;
- puts("NPC 114-B staged register contracts and caller whitelist: PASS.");
+ puts("NPC 114-B register contracts, caller whitelist and command wheel policy: PASS.");
 }
 static void check_modern_installer(const HvtLayout *candidate){
  uintptr_t saved_image=image;const HvtLayout *saved_layout=layout;bool saved_installed=installed;
  layout=candidate;installed=false;
- unsigned count;Patch *table=active_gates(&count);assert(count==28);
+ unsigned count;Patch *table=active_gates(&count);assert(count==(candidate==&layout_114_b?25:28));
  unsigned char *mem=VirtualAlloc(NULL,0x400000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
  assert(mem);image=(uintptr_t)mem;
  for(unsigned i=0;i<count;i++){assert(!table[i].applied);memcpy(mem+table[i].rva,table[i].original,table[i].size);}
@@ -388,7 +401,7 @@ static void check_modern_installer(const HvtLayout *candidate){
  for(unsigned i=0;i<count;i++)assert(!table[i].applied&&matches(image+table[i].rva,table[i].original,table[i].size));
  assert(VirtualFree((void*)relay_page,0,MEM_RELEASE));assert(VirtualFree(mem,0,MEM_RELEASE));
  image=saved_image;layout=saved_layout;installed=saved_installed;
- printf("NPC 1.%u transactional patch installer: PASS (28 guards, no partial install, relays, resumes, rollback).\n",candidate->version-100);
+ printf("NPC 1.%u transactional patch installer: PASS (%u guards, no partial install, relays, resumes, rollback).\n",candidate->version-100,count);
 }
 static unsigned transition_sends,transition_stops;
 static void fake_send_transition(void *h){
@@ -426,6 +439,7 @@ int main(void){
  check_transition_path_113();
  check_modern_installer(&layout_113);
  check_modern_installer(&layout_114);
+ check_modern_installer(&layout_114_b);
  check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
  client_slot=image+0xff0ea8;server_slot=image+0xff2838;input_slot=image+0xfe8a68;
@@ -492,8 +506,11 @@ int main(void){
  check_subject_wheel(c,ch,t,cv);
  prepare_direct_order((void*)sh);
  setint(sh+0x15c,0);setint(sh+0x180,5);
+ hvt_finish_main_path_114_b(sh+0x1a0,3,2);assert(integer(sh+0x15c)==0);
+ hvt_finish_main_path_114_b(sh+0x148,3,0);assert(integer(sh+0x15c)==0);
  hvt_finish_follow_handoff(sh,3,2,1);assert(integer(sh+0x15c)==0);
  hvt_finish_follow_handoff(sh,3,0,0);assert(integer(sh+0x15c)==0);
+ hvt_finish_main_path_114_b(sh+0x148,3,2);assert(integer(sh+0x15c)==3);
  hvt_finish_follow_handoff(sh,3,2,0);assert(integer(sh+0x15c)==3);
  hvt_finish_follow_handoff(sh,4,1,0);assert(integer(sh+0x15c)==3);
  setint(sh+0x15c,0);
