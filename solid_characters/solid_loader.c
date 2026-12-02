@@ -29,7 +29,6 @@ static bool (*imgui_begin)(const char *,bool *,int);
 static void (*imgui_end)(void),(*imgui_text)(const char *,...);
 static int notice_flags,slider_type;
 static bool (*imgui_checkbox)(const char *,bool *);
-static bool (*imgui_small_button)(const char *);
 static const float radius_min=.05f,radius_max=.45f;
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static ULONGLONG notice_until;
@@ -198,7 +197,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     server_slot=api->ResolveSymbol("g_pGameServer");
     imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
-    imgui_small_button=(bool (*)(const char *))api->ResolveSymbol("ImGui::SmallButton");
     imgui_slider=(bool (*)(const char *,int,void *,const void *,const void *,const char *,int))api->ResolveSymbol("ImGui::SliderScalar");
     imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
@@ -219,7 +217,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(owner_mask_offset<0||!server_slot||!imgui_begin||!imgui_end||!imgui_text||id_offset<0||
        waypoints_offset<0||index_offset<0||points_offset<0||list_offset<0||count_offset<0||game_time_offset<0)return 2;
     int64_t data_type;
-    if(!imgui_checkbox||!imgui_small_button||!imgui_slider||api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&data_type)!=DK2ML_OK)return 2;
+    if(!imgui_checkbox||!imgui_slider||api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&data_type)!=DK2ML_OK)return 2;
     slider_type=(int)data_type;
     const char *flags[]={"ImGuiWindowFlags_NoDecoration","ImGuiWindowFlags_AlwaysAutoResize",
         "ImGuiWindowFlags_NoSavedSettings","ImGuiWindowFlags_NoInputs",

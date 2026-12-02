@@ -308,6 +308,21 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     bool modern=api->GetGameVersion()>=113;
     imgui_combo_array=modern?(void *)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z"):NULL;
     imgui_combo_legacy=modern?NULL:(void *)api->ResolveSymbol("ImGui::Combo");
+    /* 114-B retains the callback overload; verify exact mapped identity and
+       the observed entry before using its undecorated name. */
+#ifdef GAMEPLAY_SUITE_BUILD
+    if(gameplay_is_114_b(api)) {
+        uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
+        void *combo=api->ResolveSymbol("ImGui::Combo");
+        static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
+        unsigned char actual[sizeof head]; SIZE_T count=0;
+        if((uintptr_t)combo!=base+0x3161b0 ||
+           !ReadProcessMemory(GetCurrentProcess(),combo,actual,sizeof actual,&count) ||
+           count!=sizeof actual || memcmp(actual,head,sizeof head))return 2;
+        imgui_combo_array=NULL;
+        imgui_combo_legacy=(void*)combo;
+    }
+#endif
     if(!imgui_slider || (!imgui_combo_array&&!imgui_combo_legacy) ||
        api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
     imgui_context=api->ResolveSymbol("GImGui");
