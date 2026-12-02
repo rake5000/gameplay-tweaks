@@ -263,3 +263,59 @@ hvt_test_done_wheel_113:
  mov %edi,%eax
 1:
  ret
+
+.globl exercise_playable_114_b
+exercise_playable_114_b:
+ push %rdx
+ jmp hvt_stub_114_b_playable
+.globl exercise_r15_114_b
+exercise_r15_114_b:
+ push %r15
+ push %r14
+ sub $40,%rsp
+ mov %rcx,%r15
+ xor %r14d,%r14d
+ call *%rdx
+ add $40,%rsp
+ pop %r14
+ pop %r15
+ ret
+.globl exercise_r14_114_b
+exercise_r14_114_b:
+ push %r14
+ sub $32,%rsp
+ mov %rcx,%r14
+ call *%rdx
+ add $32,%rsp
+ pop %r14
+ ret
+.globl exercise_rescue_114_b
+exercise_rescue_114_b:
+ push %rbx
+ push %rsi
+ push %r13
+ push %rbp
+ sub $40,%rsp
+ mov %rcx,%rbx
+ mov %rcx,%rsi
+ mov %r8d,%r13d
+ mov %r8d,%ebp
+ mov %r8d,%ecx
+ call *%rdx
+ add $40,%rsp
+ pop %rbp
+ pop %r13
+ pop %rsi
+ pop %rbx
+ ret
+.globl exercise_duplicate_114_b
+exercise_duplicate_114_b:
+ push %r14
+ sub $32,%rsp
+ mov %rdx,%r14
+ mov %rcx,%rdx
+ xor %eax,%eax
+ call hvt_stub_114_b_duplicate
+ add $32,%rsp
+ pop %r14
+ ret

@@ -20,6 +20,7 @@ typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub
 #include "gates.h"
 #include "gates_113.h"
 #include "gates_114.h"
+#include "gates_114_b.h"
 // Verified image-relative globals and GameClient fields from the two native builds.
 typedef struct {
  unsigned version,replay,dark_range,waypoint_rows,waypoint_count,client_index,net_server,create_button;
@@ -383,6 +384,15 @@ int hvt_playable_113(void *human,uintptr_t caller){
   if(caller-image==callers[i])return hvt_gate(human,modes[i]);
  return integer(ptr(h+0x20)+0x100);
 }
+/* Separate caller table; 114-B is not selected by the installer yet. */
+int hvt_playable_114_b(void *human,uintptr_t caller){
+ uintptr_t h=(uintptr_t)human;
+ if(!installed||layout->version<113||caller<image)return integer(ptr(h+0x20)+0x100);
+ static const int modes[]={32,33,34,35,36,48,51};
+ for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
+  if(caller-image==callers_114_b[i])return hvt_gate(human,modes[i]);
+ return integer(ptr(h+0x20)+0x100);
+}
 // The native sGoto::StopMoving uses brain+0x78 on both builds and
 // sends Net_SendSetWaypointsEvent only when its server path count was nonzero.
 // Activity cleanup can already have emptied the server path; explicitly send
@@ -499,6 +509,19 @@ static bool install_113_patches(void){
    return false;
   }
   p->applied=true;
+ }
+ return true;
+}
+static bool validate_114_b_staged_gates(uintptr_t base){
+ for(unsigned i=0;i<sizeof gates_114_b_staging/sizeof *gates_114_b_staging;i++){
+  Patch *p=gates_114_b_staging+i;
+  if(!matches(base+p->rva,p->original,p->size))return false;
+ }
+ for(unsigned i=0;i<sizeof callers_114_b/sizeof *callers_114_b;i++){
+  unsigned char call[5];int32_t disp;
+  if(!rd(base+callers_114_b[i]-5,call,sizeof call)||call[0]!=0xe8)return false;
+  memcpy(&disp,call+1,4);
+  if((intptr_t)callers_114_b[i]+disp!=0xba720)return false;
  }
  return true;
 }
@@ -741,6 +764,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
   uintptr_t find=(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
   uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
   uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
+  /* Audit the staged subset on 114-B without ever enabling it. Full
+     activation remains blocked until all remaining native contracts pass. */
+  if(version==114&&stop>=0x286b40&&find==stop-0x286b40+0x285490&&
+     update==stop-0x286b40+0x2a6990&&send==stop-0x286b40+0x2ac0c0){
+   if(!validate_114_b_staged_gates(stop-0x286b40)){
+    api->Log("NPC Control: staged 114-B native gate or caller mismatch.");
+    return 6;
+   }
+   api->Log("NPC Control: 1.14 symbol layout mismatch.");
+   return 6;
+  }
   unsigned stop_rva=version==114?0x296760:0x295fd0;
   if(!stop||stop<stop_rva||find!=stop-stop_rva+(version==114?0x293610:0x292e80)||update!=stop-stop_rva+(version==114?0x2be2e0:0x2bdb40)||send!=stop-stop_rva+(version==114?0x2c5080:0x2c48e0)){
    api->Log("NPC Control: 1.%u symbol layout mismatch.",version-100);

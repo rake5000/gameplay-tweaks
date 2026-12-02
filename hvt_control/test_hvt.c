@@ -304,6 +304,59 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  layout=&layout_112;
  puts("NPC 1.13 command, roster, arrest, rescue and duplicate bridges: PASS.");
 }
+/* The new bridges deliberately receive different native registers. The
+   114-B caller fixture supplies the synthetic native return address. */
+extern uint64_t exercise_playable_114_b(void*,uintptr_t);
+extern uint64_t exercise_r15_114_b(void*,void(*)(void));
+extern uint64_t exercise_r14_114_b(void*,void(*)(void));
+extern uint64_t exercise_rescue_114_b(void*,void(*)(void),unsigned);
+extern int exercise_duplicate_114_b(void*,void*);
+static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t){
+ layout=&layout_114;
+ for(unsigned i=0;i<sizeof gates_114_b_staging/sizeof *gates_114_b_staging;i++)
+  *gates_114_b_staging[i].resume=(void*)hvt_test_resume;
+ hvt_return_114_b_playable=(void*)hvt_test_resume_playable_113;
+ hvt_return_114_b_default_type=(void*)hvt_test_resume_ecx;
+ hvt_return_114_b_duplicate=(void*)hvt_test_resume_r8d_113;
+ hvt_return_114_b_path_entry=(void*)hvt_test_resume_path_entry_113;
+ setint(t+0x100,1);setbyte(t+0x37d,1);setint(sh+0x138,1);
+ setbyte(ch+0x332,1);setbyte(ch+0x333,1);setbyte(sh+0x151e,1);
+ setbyte(sh+0x1520,1);setbyte(sh+0x151f,0);
+ bool old_list=show_hvts_in_list;show_hvts_in_list=false;
+ for(unsigned i=0;i<6;i++)assert(exercise_playable_114_b((void*)ch,image+callers_114_b[i])&0x40);
+ assert(!(exercise_playable_114_b((void*)ch,image+callers_114_b[6])&0x40));
+ assert(!(exercise_playable_114_b((void*)ch,image+0xeb46a)&0x40));
+ assert(!(exercise_stub((void*)ch,hvt_stub_114_b_roster)&0x40));
+ assert(exercise_stub((void*)ch,hvt_stub_114_b_circle)&0x40);
+ show_hvts_in_list=true;
+ assert(exercise_playable_114_b((void*)ch,image+callers_114_b[6])&0x40);
+ assert(exercise_stub((void*)ch,hvt_stub_114_b_roster)&0x40);
+ assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40);
+ void(*server_stubs[])(void)={hvt_stub_114_b_count1,hvt_stub_114_b_count2,hvt_stub_114_b_arrest1,hvt_stub_114_b_arrest2};
+ void(*rescue_stubs[])(void)={hvt_stub_114_b_rescue1,hvt_stub_114_b_rescue2,hvt_stub_114_b_rescue3};
+ for(unsigned i=0;i<4;i++)assert(exercise_stub((void*)sh,server_stubs[i])&0x40);
+ for(unsigned i=0;i<3;i++){assert(exercise_rescue_114_b((void*)sh,rescue_stubs[i],0)&0x40);assert(!(exercise_rescue_114_b((void*)sh,rescue_stubs[i],1)&0x40));}
+ assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_cuffed)&0x40);
+ setbyte(sh+0x151f,1);
+ for(unsigned i=0;i<4;i++)assert(!(exercise_stub((void*)sh,server_stubs[i])&0x40));
+ for(unsigned i=0;i<3;i++){assert(!(exercise_rescue_114_b((void*)sh,rescue_stubs[i],0)&0x40));assert(exercise_rescue_114_b((void*)sh,rescue_stubs[i],1)&0x40);}
+ assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_cuffed)&0x40));
+ setbyte(sh+0x151f,0);
+ setint(t+0x100,3);setint(sh+0x138,3);setbyte(ch+0x332,0);
+ assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_type)==1);
+ assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_surrender)&0x40));
+ assert(!(exercise_r14_114_b((void*)sh,hvt_stub_114_b_arrest_complete)&0x40));
+ assert(byte(sh+0x151f));
+ setbyte(sh+0x151f,0);setint(t+0x100,1);setint(sh+0x138,1);setbyte(ch+0x332,1);
+ unsigned char waypoint[0x150]={0},request[0x40]={0};
+ setint((uintptr_t)waypoint+0x13c,6);setint((uintptr_t)waypoint+0x140,42);
+ setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
+ assert(exercise_duplicate_114_b(waypoint,request)==13);
+ setint((uintptr_t)request+4,43);assert(exercise_duplicate_114_b(waypoint,request)==6);
+ show_hvts_in_list=old_list;
+ layout=&layout_112;
+ puts("NPC 114-B staged register contracts and caller whitelist: PASS.");
+}
 static void check_modern_installer(const HvtLayout *candidate){
  uintptr_t saved_image=image;const HvtLayout *saved_layout=layout;bool saved_installed=installed;
  layout=candidate;installed=false;
@@ -412,6 +465,7 @@ int main(void){
  setbyte(sh+0x151e,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151e,1);
  update_hvt((void*)sh);assert(integer(sh+0x13c)==1);setint(ch+0x32c,integer(sh+0x13c));assert(native_owner_allows_selection((void*)ch,(void*)c));assert(made==1&&byte(sh+0x1520)&&!byte(sh+0x151f)&&integer(sh+0x138)==1);
  check_modern_gates(c,ch,sh,t);
+ check_staged_114_b(c,ch,sh,t);
  update_hvt((void*)sh);assert(made==1);
  // Existing native-control/cuffed saves still need ownership assigned; retain other owner bits.
  setint(sh+0x13c,8);setbyte(sh+0x151f,1);update_hvt((void*)sh);assert(made==1&&integer(sh+0x13c)==9);
