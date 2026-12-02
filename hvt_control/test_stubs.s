@@ -319,3 +319,92 @@ exercise_duplicate_114_b:
  add $32,%rsp
  pop %r14
  ret
+
+.globl hvt_test_resume_r13d
+hvt_test_resume_r13d:
+ mov %r13d,%eax
+ ret
+.globl exercise_menu_cuffed_114_b
+exercise_menu_cuffed_114_b:
+ push %rbx
+ push %rdi
+ sub $40,%rsp
+ mov %rcx,%rbx
+ xor %edi,%edi
+ call hvt_stub_114_b_menu_cuffed
+ add $40,%rsp
+ pop %rdi
+ pop %rbx
+ ret
+.globl exercise_vip_114_b
+exercise_vip_114_b:
+ push %rsi
+ sub $32,%rsp
+ mov %rcx,%rsi
+ lea .Lvip_b_resume(%rip),%rax
+ mov %rax,hvt_return_114_b_vip(%rip)
+ jmp hvt_stub_114_b_vip
+.Lvip_b_resume:
+ add $32,%rsp
+ pop %rsi
+ ret
+.globl exercise_wheel_114_b
+exercise_wheel_114_b:
+ push %rbp
+ push %rsi
+ push %r13
+ sub $0x300,%rsp
+ lea 0x100(%rsp),%rbp
+ mov %rcx,%r13
+ mov $1,%esi
+ mov %edx,0x60(%rsp)
+ movq $0x4567,0x200(%rsp)
+ lea .Lwheel_b_native(%rip),%rax
+ mov %rax,hvt_return_114_b_wheel(%rip)
+ lea .Lwheel_b_done(%rip),%rax
+ mov %rax,hvt_wheel_done_114_b(%rip)
+ jmp hvt_stub_114_b_wheel
+.Lwheel_b_done:
+ mov 0x60(%rsp),%eax
+.Lwheel_b_native:
+ cmpq $0x4567,0x200(%rsp)
+ je .Lwheel_b_return
+ xor %eax,%eax
+.Lwheel_b_return:
+ add $0x300,%rsp
+ pop %r13
+ pop %rsi
+ pop %rbp
+ ret
+.globl exercise_handoff_114_b
+exercise_handoff_114_b:
+ push %rbp
+ push %rsi
+ push %r15
+ mov %rcx,%rsi
+ mov %edx,%ebp
+ mov %r8d,%r15d
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x1000,%rsp
+ testb $0,(%rsp)
+ sub $0x70,%rsp
+ movq $0x1234,0x6050(%rsp)
+ lea .Lhandoff_b_resume(%rip),%rax
+ mov %rax,hvt_return_114_b_path_done(%rip)
+ jmp hvt_stub_114_b_path_done
+.Lhandoff_b_resume:
+ mov %rsi,%rax
+ add $0x6070,%rsp
+ pop %r15
+ pop %rsi
+ pop %rbp
+ ret

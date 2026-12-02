@@ -311,6 +311,11 @@ extern uint64_t exercise_r15_114_b(void*,void(*)(void));
 extern uint64_t exercise_r14_114_b(void*,void(*)(void));
 extern uint64_t exercise_rescue_114_b(void*,void(*)(void),unsigned);
 extern int exercise_duplicate_114_b(void*,void*);
+extern void hvt_test_resume_r13d(void);
+extern uint64_t exercise_menu_cuffed_114_b(void*);
+extern unsigned exercise_wheel_114_b(void*,int);
+extern uintptr_t exercise_handoff_114_b(void*,int,int);
+extern void exercise_vip_114_b(void*);
 static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t){
  layout=&layout_114_b;
  for(unsigned i=0;i<sizeof gates_114_b/sizeof *gates_114_b;i++)
@@ -319,6 +324,7 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  hvt_return_114_b_default_type=(void*)hvt_test_resume_ecx;
  hvt_return_114_b_duplicate=(void*)hvt_test_resume_r8d_113;
  hvt_return_114_b_path_entry=(void*)hvt_test_resume_path_entry_113;
+ hvt_return_114_b_menu_type=(void*)hvt_test_resume_r13d;
  setint(t+0x100,1);setbyte(t+0x37d,1);setint(sh+0x138,1);
  setbyte(ch+0x332,1);setbyte(ch+0x333,1);setbyte(sh+0x151e,1);
  setbyte(sh+0x1520,1);setbyte(sh+0x151f,0);
@@ -341,13 +347,20 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  for(unsigned i=0;i<4;i++)assert(exercise_stub((void*)sh,server_stubs[i])&0x40);
  for(unsigned i=0;i<3;i++){assert(exercise_rescue_114_b((void*)sh,rescue_stubs[i],0)&0x40);assert(!(exercise_rescue_114_b((void*)sh,rescue_stubs[i],1)&0x40));}
  assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_cuffed)&0x40);
+ assert(exercise_menu_cuffed_114_b((void*)ch)&0x40);
  setbyte(sh+0x151f,1);
  for(unsigned i=0;i<4;i++)assert(!(exercise_stub((void*)sh,server_stubs[i])&0x40));
  for(unsigned i=0;i<3;i++){assert(!(exercise_rescue_114_b((void*)sh,rescue_stubs[i],0)&0x40));assert(exercise_rescue_114_b((void*)sh,rescue_stubs[i],1)&0x40);}
  assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_cuffed)&0x40));
+ assert(!(exercise_menu_cuffed_114_b((void*)ch)&0x40));
  setbyte(sh+0x151f,0);
  setint(t+0x100,3);setint(sh+0x138,3);setbyte(ch+0x332,0);
  assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_type)==1);
+ assert(exercise_stub((void*)ch,hvt_stub_114_b_menu_type)==1);
+ assert(!(exercise_stub((void*)ch,hvt_stub_114_b_menu_surrender)&0x40));
+ unsigned vip_before=vip_events;hvt_native_vip_114_b=(void*)fake_vip_trigger;
+ exercise_vip_114_b((void*)sh);assert(vip_events==vip_before);
+ startup_civilians=false;exercise_vip_114_b((void*)sh);assert(vip_events==vip_before+1);startup_civilians=true;
  assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_surrender)&0x40));
  assert(!(exercise_r14_114_b((void*)sh,hvt_stub_114_b_arrest_complete)&0x40));
  assert(byte(sh+0x151f));
@@ -364,9 +377,13 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint((uintptr_t)rows+2*0x10c,0x30);setint((uintptr_t)rows+3*0x10c,0x2d);
  setptr(image+layout->waypoint_rows,(uintptr_t)rows);setint(image+layout->waypoint_count,4);
  native_create_button=fake_create_waypoint_button;
+ setint((uintptr_t)menu_wp+0x224,0x1234);
  int count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
+ assert(exercise_wheel_114_b(menu_wp,1)==3);
  setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)0x2d);
+ assert(exercise_wheel_114_b(menu_wp,1)==4);
  count=13;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==13);
+ assert(exercise_wheel_114_b(menu_wp,13)==0x1234);
  setint((uintptr_t)menu_wp+0x220,43);count=1;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==1);
  setptr(image+layout->waypoint_rows,0);setint(image+layout->waypoint_count,0);
  setptr(c+0x2e8+42*8,old_client_entry);setint(t+0x100,1);
@@ -506,11 +523,12 @@ int main(void){
  check_subject_wheel(c,ch,t,cv);
  prepare_direct_order((void*)sh);
  setint(sh+0x15c,0);setint(sh+0x180,5);
- hvt_finish_main_path_114_b(sh+0x1a0,3,2);assert(integer(sh+0x15c)==0);
- hvt_finish_main_path_114_b(sh+0x148,3,0);assert(integer(sh+0x15c)==0);
+ assert(exercise_handoff_114_b((void*)(sh+0x1a0),3,2)==0x1234&&integer(sh+0x15c)==0);
+ assert(exercise_handoff_114_b((void*)(sh+0x148),3,0)==0x1234&&integer(sh+0x15c)==0);
  hvt_finish_follow_handoff(sh,3,2,1);assert(integer(sh+0x15c)==0);
  hvt_finish_follow_handoff(sh,3,0,0);assert(integer(sh+0x15c)==0);
- hvt_finish_main_path_114_b(sh+0x148,3,2);assert(integer(sh+0x15c)==3);
+ assert(exercise_handoff_114_b((void*)(sh+0x148),3,2)==0x1234&&integer(sh+0x15c)==3);
+ assert(control_record(sh,false));control_record(sh,false)->follow_handoff=true;setint(sh+0x15c,0);
  hvt_finish_follow_handoff(sh,3,2,0);assert(integer(sh+0x15c)==3);
  hvt_finish_follow_handoff(sh,4,1,0);assert(integer(sh+0x15c)==3);
  setint(sh+0x15c,0);
