@@ -8,9 +8,10 @@
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "native_site.h"
+#include "../gameplay_tweaks/waypoint_movement.h"
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
-static bool pie_enabled=true,pie_installed,pie_modern,pie_114;
+static bool pie_enabled=true,pie_installed,pie_modern,pie_114,pie_114_b;
 static uintptr_t pie_brightness_site;
 static const unsigned char pie_brightness_original[]={
  0xf3,0x44,0x0f,0x5f,0xd9,                    // maxss xmm11, xmm1
@@ -22,10 +23,20 @@ static const unsigned char pie_brightness_original_113[]={
  0xf3,0x0f,0x5d,0xd0,        // minss xmm2, xmm0
  0xf3,0x44,0x0f,0x5f,0xe2   // maxss xmm12, xmm2
 };
+/* 114-B uses XMM10 as the full-brightness value, XMM11 as output
+   and a RIP-relative divisor. The bridge preserves the native divisor. */
+static const unsigned char pie_brightness_original_114_b[]={
+ 0x45,0x0f,0x57,0xdb,
+ 0xf3,0x0f,0x5e,0x05,0x3d,0x9e,0x5f,0x00,
+ 0xf3,0x0f,0x5d,0xd0,
+ 0xf3,0x44,0x0f,0x5f,0xda
+};
+const float *pie_brightness_divisor_114_b;
 bool pie_full_brightness=true;
 void *pie_brightness_resume;
 extern void pie_brightness_bridge(void);
 extern void pie_brightness_bridge_113(void);
+extern void pie_brightness_bridge_114_b(void);
 static wchar_t pie_config[MAX_PATH];
 static bool (*pie_hidden)(void*);
 static bool (*pie_checkbox)(const char*,bool*);
@@ -33,6 +44,7 @@ static void (*pie_text)(const char*,...);
 void *pie_accept,*pie_reject;
 extern void pie_target_bridge(void);
 extern void pie_target_bridge_113(void);
+extern void pie_target_bridge_114_b(void);
 static bool pie_read(uintptr_t p,void *out,size_t size){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,size,&got)&&got==size;}
 static uintptr_t pie_ptr(uintptr_t p){uintptr_t v=0;pie_read(p,&v,8);return v;}
 static unsigned pie_u32(uintptr_t p){unsigned v=0;pie_read(p,&v,4);return v;}
@@ -45,8 +57,8 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  if(native||!pie_enabled)return native;
  if(!(type==1||type==2||type==3||(type==0&&pie_byte(templ+0x37d))))return false;
  if(!pie_alive(human)||!pie_hidden||pie_hidden((void*)human))return false;
- uintptr_t client=pie_ptr(pie_image+(pie_modern?(pie_114?0x105d400:0x105d3f0):0xff0ea8));
- uintptr_t server=pie_ptr(pie_image+(pie_modern?(pie_114?0x105f3b8:0x105f398):0xff2838));
+ uintptr_t client=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0):0xff0ea8));
+ uintptr_t server=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398):0xff2838));
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
     replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
@@ -54,7 +66,7 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
- if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?(pie_114?0xaade0:0xaa980):0xab830)||!pie_alive(owner)||
+ if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830)||!pie_alive(owner)||
     pie_u32(pie_ptr(owner+0x20)+0x100)!=0||!pie_byte(owner+0x333)||
     !(pie_u32(owner+0x32c)&(1u<<index)))return false;
  if(pie_ptr(client+0x2e8+8*(uintptr_t)id)!=human)return false;
@@ -82,28 +94,30 @@ static const R5K_ResettableSettingsModule pie_settings={
  {sizeof(R5K_ResettableSettingsModule),"Pie Targeting",pie_draw},reset_module_settings
 };
 static bool pie_install(void){
- unsigned char original[sizeof pie_original];
+ unsigned char original[sizeof pie_original_114_b];
  _Static_assert(sizeof pie_original==sizeof pie_original_113,"Pie patch length");
- const unsigned char *expected=pie_modern?pie_original_113:pie_original;
- if(!pie_read(pie_site,original,sizeof original)||memcmp(original,expected,sizeof original))return false;
- unsigned char jump[sizeof pie_original];memset(jump,0x90,sizeof jump);
+ const unsigned char *expected=pie_114_b?pie_original_114_b:pie_modern?pie_original_113:pie_original;
+ size_t size=pie_114_b?sizeof pie_original_114_b:sizeof pie_original;
+ if(!pie_read(pie_site,original,size)||memcmp(original,expected,size))return false;
+ unsigned char jump[sizeof pie_original_114_b];memset(jump,0x90,size);
  const unsigned char prefix[]={0xff,0x25,0,0,0,0};memcpy(jump,prefix,6);
- void *bridge=pie_modern?(void*)pie_target_bridge_113:(void*)pie_target_bridge;
+ void *bridge=pie_114_b?(void*)pie_target_bridge_114_b:pie_modern?(void*)pie_target_bridge_113:(void*)pie_target_bridge;
  memcpy(jump+6,&bridge,8);
- pie_accept=(void*)(pie_site+31);pie_reject=(void*)(pie_site+(pie_modern?36:41));
+ pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+(pie_114_b?40:pie_modern?36:41));
  DWORD protection,ignored;
- if(!VirtualProtect((void*)pie_site,sizeof jump,PAGE_EXECUTE_READWRITE,&protection))return false;
- memcpy((void*)pie_site,jump,sizeof jump);
- VirtualProtect((void*)pie_site,sizeof jump,protection,&ignored);
- FlushInstructionCache(GetCurrentProcess(),(void*)pie_site,sizeof jump);return true;
+ if(!VirtualProtect((void*)pie_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
+ memcpy((void*)pie_site,jump,size);
+ VirtualProtect((void*)pie_site,size,protection,&ignored);
+ FlushInstructionCache(GetCurrentProcess(),(void*)pie_site,size);return true;
 }
 static bool pie_install_brightness(void){
- unsigned char original[sizeof pie_brightness_original_113];
- const unsigned char *expected=pie_modern?pie_brightness_original_113:pie_brightness_original;
- size_t size=pie_modern?sizeof pie_brightness_original_113:sizeof pie_brightness_original;
+ unsigned char original[sizeof pie_brightness_original_114_b];
+ const unsigned char *expected=pie_114_b?pie_brightness_original_114_b:pie_modern?pie_brightness_original_113:pie_brightness_original;
+ size_t size=pie_114_b?sizeof pie_brightness_original_114_b:pie_modern?sizeof pie_brightness_original_113:sizeof pie_brightness_original;
  if(!pie_read(pie_brightness_site,original,size)||memcmp(original,expected,size))return false;
- unsigned char jump[sizeof pie_brightness_original_113]={0xff,0x25,0,0,0,0};
- void *bridge=pie_modern?(void*)pie_brightness_bridge_113:(void*)pie_brightness_bridge;
+ if(pie_114_b)pie_brightness_divisor_114_b=(const float*)(pie_brightness_site+12+0x5f9e3d);
+ unsigned char jump[sizeof pie_brightness_original_114_b]={0xff,0x25,0,0,0,0};
+ void *bridge=pie_114_b?(void*)pie_brightness_bridge_114_b:pie_modern?(void*)pie_brightness_bridge_113:(void*)pie_brightness_bridge;
  memcpy(jump+6,&bridge,8);
  memset(jump+14,0x90,size-14);
  DWORD protection,ignored;
@@ -124,16 +138,16 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;pie_api=loader;
  unsigned version=loader->GetGameVersion();
  if(version!=112&&version!=113&&version!=114)return 1;
- pie_modern=version>=113;pie_114=version==114;
+ pie_modern=version>=113;pie_114=version==114;pie_114_b=gameplay_is_114_b(loader);
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
  if(!capture)return 1;
- pie_image=capture-(pie_modern?(pie_114?0x13b950:0x13b830):0x1349e0);
- if(human!=pie_image+(pie_modern?(pie_114?0xaade0:0xaa980):0xab830))return 1;
+ pie_image=capture-(pie_modern?(pie_114_b?0x133080:pie_114?0x13b950:0x13b830):0x1349e0);
+ if(human!=pie_image+(pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830))return 1;
  if(pie_modern &&
     (!loader->IsReplaying ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_114?0x105d400:0x105d3f0) ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_114?0x105f3b8:0x105f398) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398) ||
      loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
      loader->GetFieldOffset("GameClient::Server","netAddr")!=0x18 ||
      loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
@@ -141,12 +155,23 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
      loader->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
      loader->GetFieldOffset("Human_Client","m_isSurrendered")!=0x332 ||
      loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
- pie_site=capture+(pie_modern?0x1c0:0x245);
+ pie_site=capture+(pie_114_b?0x1c3:pie_modern?0x1c0:0x245);
  uintptr_t preview=(uintptr_t)pie_api->ResolveSymbol("GameRenderer::RenderPaths_HoverFOVPreview");
- pie_brightness_site=preview==pie_image+(pie_modern?(pie_114?0x17b530:0x17b400):0x171160)?preview+(pie_modern?0x72d:0x9dc):0;
- unsigned char original[sizeof pie_original];
- if(!pie_read(pie_site,original,sizeof original)||
-    memcmp(original,pie_modern?pie_original_113:pie_original,sizeof original))return 1;
+ pie_brightness_site=preview==pie_image+(pie_modern?(pie_114_b?0x1710d0:pie_114?0x17b530:0x17b400):0x171160)?preview+(pie_114_b?0x79f:pie_modern?0x72d:0x9dc):0;
+ unsigned char original[sizeof pie_original_114_b];
+ size_t size=pie_114_b?sizeof pie_original_114_b:sizeof pie_original;
+ if(!pie_read(pie_site,original,size)||
+    memcmp(original,pie_114_b?pie_original_114_b:pie_modern?pie_original_113:pie_original,size))return 1;
+ if(pie_114_b){
+  // The target ID is initialized from EBP and the accepted path overwrites
+  // EDI; verify both continuations and the divisor-bearing brightness block.
+  static const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x02,0x8b,0xfd,0x44,0x8b,0x15,0xfe,0x80,0xf0,0x00};
+  static const unsigned char brightness_tail[]={0xeb,0x4b};
+  unsigned char tail[sizeof tails],fade[sizeof pie_brightness_original_114_b],branch[sizeof brightness_tail];
+  if(!pie_read(pie_site+size,tail,sizeof tail)||memcmp(tail,tails,sizeof tail)||
+     !pie_brightness_site||!pie_read(pie_brightness_site,fade,sizeof fade)||memcmp(fade,pie_brightness_original_114_b,sizeof fade)||
+     !pie_read(pie_brightness_site+sizeof fade,branch,sizeof branch)||memcmp(branch,brightness_tail,sizeof branch))return 1;
+ }
  pie_hidden=(void*)pie_api->ResolveSymbol("Entity_Client::IsHiddenInFog");
  pie_checkbox=(void*)pie_api->ResolveSymbol("ImGui::Checkbox");pie_text=(void*)pie_api->ResolveSymbol("ImGui::Text");
  if(!pie_hidden||!pie_checkbox||!pie_text)return 1;

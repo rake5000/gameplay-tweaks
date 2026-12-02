@@ -149,3 +149,61 @@ pie_brightness_bridge_113:
 .Lpie_brightness_done_113:
     popfq
     jmp *pie_brightness_resume(%rip)
+
+# 114-B has the same scope as 113 but the hit is in RSI, and both
+# continuations expect the target ID in EDI (default copied from EBP).
+.globl pie_target_bridge_114_b
+pie_target_bridge_114_b:
+    pushfq
+    push %rax
+    push %rcx
+    push %rdx
+    push %r8
+    push %r9
+    push %r10
+    push %r11
+    push %rbp
+    mov %rsp,%rbp
+    and $-16,%rsp
+    sub $128,%rsp
+    movups %xmm0,32(%rsp)
+    movups %xmm1,48(%rsp)
+    movups %xmm2,64(%rsp)
+    movups %xmm3,80(%rsp)
+    movups %xmm4,96(%rsp)
+    movups %xmm5,112(%rsp)
+    mov %rsi,%rcx
+    mov %rbx,%rdx
+    call pie_target_allowed
+    test %eax,%eax
+    jz .Lpie_reject_114_b
+    pie_restore_113
+    mov 0x20(%rsi),%rax
+    mov %ebp,%edi
+    jmp *pie_accept(%rip)
+.Lpie_reject_114_b:
+    pie_restore_113
+    mov 0x20(%rsi),%rax
+    mov %ebp,%edi
+    jmp *pie_reject(%rip)
+
+.globl pie_brightness_bridge_114_b
+pie_brightness_bridge_114_b:
+    xorps %xmm11,%xmm11
+    push %rax
+    mov pie_brightness_divisor_114_b(%rip),%rax
+    divss (%rax),%xmm0
+    pop %rax
+    minss %xmm0,%xmm2
+    pushfq
+    cmp $17,%edi
+    je .Lpie_native_brightness_114_b
+    cmpb $0,pie_full_brightness(%rip)
+    je .Lpie_native_brightness_114_b
+    movss %xmm10,%xmm11
+    jmp .Lpie_brightness_done_114_b
+.Lpie_native_brightness_114_b:
+    maxss %xmm2,%xmm11
+.Lpie_brightness_done_114_b:
+    popfq
+    jmp *pie_brightness_resume(%rip)

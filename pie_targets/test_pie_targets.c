@@ -8,6 +8,9 @@ extern void pie_test_accept(void),pie_test_reject(void);
 extern unsigned pie_exercise_bridge_113(void*,void*);
 extern void pie_test_accept_113(void),pie_test_reject_113(void);
 extern float pie_test_fade_113(int action);
+extern unsigned pie_exercise_bridge_114_b(void*,void*);
+extern void pie_test_accept_114_b(void),pie_test_reject_114_b(void);
+extern float pie_test_fade_114_b(int action);
 static void put64(uintptr_t p,uint64_t v){memcpy((void*)p,&v,8);}
 static void put32(uintptr_t p,uint32_t v){memcpy((void*)p,&v,4);}
 static void putfloat(uintptr_t p,float v){memcpy((void*)p,&v,4);}
@@ -104,6 +107,33 @@ int main(void){
  assert(pie_install_brightness()&&pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge_113);
  pie_full_brightness=true;assert(pie_test_fade_113(4)==1.0f&&pie_test_fade_113(17)==0.5f);
  pie_full_brightness=false;assert(pie_test_fade_113(4)==0.5f);
+ // 114-B exact register and branch contracts, with previous fixtures retained.
+ pie_114_b=true;pie_114=true;
+ put64(pie_image+0x1039c60,c);put64(pie_image+0x103bc18,s);
+ put64(vt+8,pie_image+0xaa3b0);
+ pie_site=pie_image+0x133243;
+ memcpy((void*)pie_site,pie_original_114_b,sizeof pie_original_114_b);
+ *(unsigned char*)(pie_site+5)^=1;
+ assert(!pie_install());*(unsigned char*)(pie_site+5)^=1;
+ assert(pie_install()&&pie_ptr(pie_site+6)==(uintptr_t)pie_target_bridge_114_b);
+ assert((uintptr_t)pie_accept==pie_site+33&&(uintptr_t)pie_reject==pie_site+40);
+ pie_accept=(void*)pie_test_accept_114_b;pie_reject=(void*)pie_test_reject_114_b;
+ for(unsigned type=0;type<6;type++)for(unsigned vip=0;vip<2;vip++)for(unsigned surrendered=0;surrendered<2;surrendered++){
+  put32(t+0x100,type);*(unsigned char*)(t+0x37d)=(unsigned char)vip;*(unsigned char*)(h+0x332)=(unsigned char)surrendered;
+  pie_enabled=false;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==pie_native_predicate((void*)h));
+  pie_enabled=true;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==((type==1||type==2||type==3||(type==0&&vip))?2u:0u));
+ }
+ put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==0);replaying=0;
+ put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==0);put64(c+0xfe300+0x18,0);
+ pie_brightness_site=pie_image+0x17186f;
+ memcpy((void*)pie_brightness_site,pie_brightness_original_114_b,sizeof pie_brightness_original_114_b);
+ putfloat(pie_image+0x76b6b8,2.0f);
+ assert(pie_install_brightness()&&pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge_114_b);
+ assert(pie_brightness_divisor_114_b==(const float*)(pie_image+0x76b6b8));
+ assert(pie_brightness_resume==(void*)(pie_brightness_site+sizeof pie_brightness_original_114_b));
+ pie_full_brightness=true;assert(pie_test_fade_114_b(4)==1.0f&&pie_test_fade_114_b(17)==0.5f);
+ pie_full_brightness=false;assert(pie_test_fade_114_b(4)==0.5f);
+ puts("Pie 114-B: native target parity, guarded continuations, RSI/EDI bridge and RIP-relative brightness divisor passed.");
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/nonlocal/multiplayer exclusions; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;
