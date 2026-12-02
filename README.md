@@ -1,13 +1,13 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current version: 0.4.0.
+Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.1-dev.
 
 ## Compatibility
 
 - Package targets Door Kickers 2 1.14.
 - Requires DK2 Modloader with API v3. The 1.14 port was validated with Modloader 2.0.2.
-- The source retains native support for game builds 112, 113 and 114. The 1.14 package declares game version 114; an older game may reject that package metadata.
-- NPC Control is enabled on all three supported builds; single-player only.
+- The source contains separate native bindings for 112, 113, 114-A and 114-B (the silent 1.14 update). The 1.14 package declares game version 114; an older game may reject that package metadata.
+- NPC Control is implemented for all four builds; single-player only. The 114-B candidate requires exact-build validation and in-game regression testing.
 - Settings are available in the Modloader manager. Compatible QOL Tweaks versions also expose them through the shared Rake5000 settings window.
 - Remove old standalone copies of suite components before loading this suite.
 
@@ -57,5 +57,7 @@ On 64-bit Windows, install Zig or pass the path to an existing Zig executable. F
 The build produces `build/Rake5000GameplayTweaks.dll`. The checked-in native instruction bridges and test fixtures allow offline regressions without game files. Offline initialization against the matching game and PDB and in-game validation are separate checks.
 
 The 1.14 port retains the 1.13 gameplay behavior and adds version-specific native bindings. Version 0.4.0 removes verbose development diagnostics while retaining startup confirmations, compatibility checks, error logging and regression tests.
+
+0.4.1-dev preserves the earlier source baseline and adapts native contracts for 114-B, including the outlined NPC, movement, suppression, throw and UI functions. No gameplay setting changes are intended.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.

@@ -360,7 +360,7 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(!(exercise_stub((void*)ch,hvt_stub_114_b_menu_surrender)&0x40));
  unsigned vip_before=vip_events;hvt_native_vip_114_b=(void*)fake_vip_trigger;
  exercise_vip_114_b((void*)sh);assert(vip_events==vip_before);
- startup_civilians=false;exercise_vip_114_b((void*)sh);assert(vip_events==vip_before+1);startup_civilians=true;
+ startup_civilians=false;exercise_vip_114_b((void*)sh);assert(vip_events==vip_before+1);startup_civilians=true;vip_events=vip_before;
  assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_default_surrender)&0x40));
  assert(!(exercise_r14_114_b((void*)sh,hvt_stub_114_b_arrest_complete)&0x40));
  assert(byte(sh+0x151f));
