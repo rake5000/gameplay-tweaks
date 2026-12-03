@@ -552,6 +552,7 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
   {"AI::BrainNPC::StopActiveActivity",0x286b40},{"AI::BehaviorManager::FindBehavior",0x285490},{"AI::sGoto::StopMoving",0x276ab0},
   {"Human_Server::Net_SendSetWaypointsEvent",0x2ac0c0},{"Human_Server::Update",0x2a6990},
   {"AI::BrainNPC::Think",0x286640},{"Human_Server::CmdFollowToggle",0x2b8430},{"Human_Server::OnPlayerRequestedWaypointCreation",0x2bce20},
+  {"Human_Server::CmdEvacuate",0x2b8720},{"ActionWP_Server::ActionAIEvacuate",0x297fb0},{"ActionWP_Server::ActionEvacuate",0x297ed0},
   {"Human_Server::Init",0x2a3710},{"Human_Server::Net_ReceiveEvent",0x2ac430},{"Human_Server::CleanupForInactive",0x2aba70},
   {"ActionWP_Client::GetDefaultAction",0x997c0},{"Human_Server::MakeControllable",0x2b7350},{"Trigger_VipRescued",0x2c97e0},
   {"sEye::Fill",0x2d0a40},{"CouldHumanSeeHuman",0x2d0c70},{"GameCommon::HasLineOfSight",0x2196a0},{"GameInput::ChangeSelection",0x12c820},
@@ -567,6 +568,8 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
  static const unsigned char make_head[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x99,0xc0,0x14,0,0,0xc7,0x81,0x10,1,0,0,5,0,0,0,0xc6,0x81,0x20,0x15,0,0,1};
  static const unsigned char follow_head[]={0x48,0x89,0x74,0x24,0x18,0x55,0x57,0x41,0x56,0x48,0x8b,0xec};
  static const unsigned char follow_call1[]={0xe8,0x7f,5,2,0},follow_call2[]={0xe8,0x8f,4,2,0};
+ static const unsigned char evac_head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x18,0x55,0x48,0x8d,0x68,0xa1};
+ static const unsigned char evac_self_call[]={0xe8,0x34,0x07,0x02,0x00},evac_trooper_call[]={0xe8,0xd9,0x07,0x02,0x00};
  static const unsigned char cleanup_head[]={0x48,0x89,0x5c,0x24,8,0x57,0x48,0x83,0xec,0x20};
  static const unsigned char rescue_type[]={0xc7,0x86,0x38,1,0,0,4,0,0,0},rescue_call[]={0xe9,0xff,0xf9,0xff,0xff};
  static const unsigned char vip_tail[]={0x48,0x8b,0x1d,0x37,0x4b,0xd8,0},menu_call[]={0xe8,0xa3,0xea,0xff,0xff};
@@ -574,7 +577,8 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
     !matches(base+0x2bf5fb,path_main,sizeof path_main)||!matches(base+0x2bf62c,path_main,sizeof path_main)||
     !matches(base+0x2bf63e,path_temp,sizeof path_temp)||!matches(base+0x2bf6f2,path_tail,sizeof path_tail)||
     !matches(base+0x2b7350,make_head,sizeof make_head)||
-    (before_hooks&&(!matches(base+0x2b8430,follow_head,sizeof follow_head)||!matches(base+0x2aba70,cleanup_head,sizeof cleanup_head)))||
+    (before_hooks&&(!matches(base+0x2b8430,follow_head,sizeof follow_head)||!matches(base+0x2aba70,cleanup_head,sizeof cleanup_head)||!matches(base+0x2b8720,evac_head,sizeof evac_head)))||
+    !matches(base+0x297fe7,evac_self_call,sizeof evac_self_call)||!matches(base+0x297f42,evac_trooper_call,sizeof evac_trooper_call)||
     !matches(base+0x297eac,follow_call1,sizeof follow_call1)||!matches(base+0x297f9c,follow_call2,sizeof follow_call2)||
     !matches(base+0x2ac05d,rescue_type,sizeof rescue_type)||!matches(base+0x2ac06c,rescue_call,sizeof rescue_call)||
     !matches(base+0x2b70da,vip_tail,sizeof vip_tail)||!matches(base+0xfe908,menu_call,sizeof menu_call))return false;
@@ -696,6 +700,18 @@ bool hvt_follow_block_113(void *human){
 }
 static int follow_pre(DK2ML_Regs *regs,void *user){
  (void)user;return hvt_follow_block_113((void*)(uintptr_t)regs->rcx)?DK2ML_SKIP_ORIGINAL:DK2ML_CALL_ORIGINAL;
+}
+// 114-B outlines both evacuation action handlers through CmdEvacuate.
+ // A direct waypoint command can claim a hostage's route even without prior
+ // movement. Release only the mod's route override before native evacuation
+ // queues its AI event; do not change ownership, behavior, or native paths.
+static int evacuate_pre(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t h=(uintptr_t)regs->rcx;
+ if(layout==&layout_114_b&&direct_eligible(h)&&hostage_template(h)){
+  set_direct_order(h,false);
+  ControlRecord *r=control_record(h,false);if(r)r->follow_handoff=false;
+ }
+ return DK2ML_CALL_ORIGINAL;
 }
 static int player_action_pre(DK2ML_Regs *regs,void *user){
  (void)user;prepare_direct_order((void*)(uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
@@ -915,13 +931,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.value=&limit_retention;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  if(api->PublishInterface("Rake5000.Settings.ControlHVTs",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 2;
- const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
- DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
- DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL};
+ const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction","Human_Server::CmdEvacuate"};
+ DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre,evacuate_pre};
+ DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL,NULL};
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
   // CleanupForInactive is inlined on 1.13; release is performed at the
   // validated rescue type assignment and the existing Update callback.
   if(layout->version>=113&&layout!=&layout_114_b&&i==6)continue;
+  if(i==8&&layout!=&layout_114_b)continue;
   void *target=api->ResolveSymbol(names[i]);
   if(!target){
    api->Log("NPC Control: could not resolve %s.",names[i]);
@@ -942,7 +959,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
- if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and eight safe hooks ready.");
+ if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and nine safe hooks ready.");
  else if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
  return 0;
 }
