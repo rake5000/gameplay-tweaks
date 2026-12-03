@@ -1,6 +1,6 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.1-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.2-dev.
 
 ## Compatibility
 
@@ -59,5 +59,7 @@ The build produces `build/Rake5000GameplayTweaks.dll`. The checked-in native ins
 The 1.14 port retains the 1.13 gameplay behavior and adds version-specific native bindings. Version 0.4.0 removes verbose development diagnostics while retaining startup confirmations, compatibility checks, error logging and regression tests.
 
 0.4.1-dev preserves the earlier source baseline and adapts native contracts for 114-B, including the outlined NPC, movement, suppression, throw and UI functions. No gameplay setting changes are intended.
+
+0.4.2-dev adds a 114-B-only native hostage evacuation handoff: release the manual-route override at CmdEvacuate and allow the original AI command to execute. In-game verification pending.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.
