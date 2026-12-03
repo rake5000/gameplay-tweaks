@@ -91,7 +91,7 @@ static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void*us
 static void *fake_create_waypoint_button(void *context,const void *row,int variant,const void *custom){
  assert(context==(void*)1&&!custom);
  int action=integer((uintptr_t)row);
- assert(action==8||action==9||action==0x30||action==0x2d);
+ assert(action==8||action==9||action==0x30||action==0x2d||action==0x31);
  assert(variant==0);
  return (void*)(uintptr_t)action;
 }
@@ -370,18 +370,29 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint((uintptr_t)request,41);setint((uintptr_t)request+4,42);
  assert(exercise_duplicate_114_b(waypoint,request)==13);
  setint((uintptr_t)request+4,43);assert(exercise_duplicate_114_b(waypoint,request)==6);
- unsigned char menu_wp[0x230]={0},rows[4*0x10c]={0};void *buttons[16]={0};
- uintptr_t old_client_entry=ptr(c+0x2e8+42*8);
+ unsigned char menu_wp[0x230]={0},rows[5*0x10c]={0},leader[0x30]={0},leader_template[0x104]={0};void *buttons[16]={0};
+ uintptr_t old_client_entry=ptr(c+0x2e8+42*8),old_leader_entry=ptr(c+0x2e8+43*8);
+ int old_leader=integer(ch+0xf18);setint(ch+0xf18,0);
  setint((uintptr_t)menu_wp+0x220,42);setptr(c+0x2e8+42*8,ch);
  setint((uintptr_t)rows,8);setint((uintptr_t)rows+0x10c,9);
  setint((uintptr_t)rows+2*0x10c,0x30);setint((uintptr_t)rows+3*0x10c,0x2d);
- setptr(image+layout->waypoint_rows,(uintptr_t)rows);setint(image+layout->waypoint_count,4);
+ setint((uintptr_t)rows+4*0x10c,0x31);
+ setptr(image+layout->waypoint_rows,(uintptr_t)rows);setint(image+layout->waypoint_count,5);
  native_create_button=fake_create_waypoint_button;
  setint((uintptr_t)menu_wp+0x224,0x1234);
  int count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
  assert(exercise_wheel_114_b(menu_wp,1)==3);
- setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)0x2d);
+ setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)0x31);
  assert(exercise_wheel_114_b(menu_wp,1)==4);
+ // Both native rows are available; the hostage self wheel must never use 0x2d.
+ setint(image+layout->waypoint_count,4);count=1;
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
+ setint(image+layout->waypoint_count,5);
+ setptr((uintptr_t)leader,ptr(ch));setptr((uintptr_t)leader+0x20,(uintptr_t)leader_template);healthy((uintptr_t)leader);
+ setptr(c+0x2e8+43*8,(uintptr_t)leader);setint(ch+0xf18,43);count=1;
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==5&&buttons[3]==(void*)0x30&&buttons[4]==(void*)0x31);
+ assert(exercise_wheel_114_b(menu_wp,1)==5);
+ setint(ch+0xf18,old_leader);setptr(c+0x2e8+43*8,old_leader_entry);
  count=13;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==13);
  assert(exercise_wheel_114_b(menu_wp,13)==0x1234);
  setint((uintptr_t)menu_wp+0x220,43);count=1;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==1);
