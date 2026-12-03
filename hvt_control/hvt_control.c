@@ -115,7 +115,10 @@ static bool client_command_subject(uintptr_t h){
 }
 bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  if(!context||!installed||!native_create_button||!client_command_subject(h))return false;
- enum { run=8, stance=9, run_to_exit=0x2d, stop_following=0x30 };
+ enum { run=8, stance=9, legacy_run_to_exit=0x2d, stop_following=0x30, ai_run_to_exit=0x31 };
+ // B's native AI wheel uses 0x31 for self-evacuation. 0x2d is the
+ // separate trooper-to-hostage interaction, with different actor semantics.
+ int run_to_exit=layout==&layout_114_b?ai_run_to_exit:legacy_run_to_exit;
  unsigned leader_id=(unsigned)integer(h+0xf18);
  uintptr_t client=ptr(client_slot);
  uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
@@ -138,8 +141,8 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  // 1.13 has 32 pointer slots between RBP+0x60 and RBP+0x160.
  // Reserve space for every possible appended button before mutating the menu.
  if(layout->version>=113&&(initial_count<0||initial_count>28))return false;
- // The native hostage-only menu selects action 0x2d on both builds.
- // Let the game execute the original evacuation command, rather than a synthetic route.
+ // Preserve the original native action and never substitute the trooper
+ // interaction for B's self-evacuation if the expected row is absent.
  const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0,hostage_template(h)?exit_row:0};
  for(unsigned i=0;i<sizeof(action_rows)/sizeof(action_rows[0]);i++){
   if(!action_rows[i])continue;
@@ -568,6 +571,8 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
  static const unsigned char make_head[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x99,0xc0,0x14,0,0,0xc7,0x81,0x10,1,0,0,5,0,0,0,0xc6,0x81,0x20,0x15,0,0,1};
  static const unsigned char follow_head[]={0x48,0x89,0x74,0x24,0x18,0x55,0x57,0x41,0x56,0x48,0x8b,0xec};
  static const unsigned char follow_call1[]={0xe8,0x7f,5,2,0},follow_call2[]={0xe8,0x8f,4,2,0};
+ // Exact native row selectors: self evacuation, stop following, trooper evacuation.
+ static const unsigned char self_exit_row[]={0x83,0x3a,0x31},self_stop_row[]={0x83,0x3b,0x30},trooper_exit_row[]={0x83,0x3a,0x2d};
  static const unsigned char evac_head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x18,0x55,0x48,0x8d,0x68,0xa1};
  static const unsigned char evac_self_call[]={0xe8,0x34,0x07,0x02,0x00},evac_trooper_call[]={0xe8,0xd9,0x07,0x02,0x00};
  static const unsigned char cleanup_head[]={0x48,0x89,0x5c,0x24,8,0x57,0x48,0x83,0xec,0x20};
@@ -579,6 +584,7 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
     !matches(base+0x2b7350,make_head,sizeof make_head)||
     (before_hooks&&(!matches(base+0x2b8430,follow_head,sizeof follow_head)||!matches(base+0x2aba70,cleanup_head,sizeof cleanup_head)||!matches(base+0x2b8720,evac_head,sizeof evac_head)))||
     !matches(base+0x297fe7,evac_self_call,sizeof evac_self_call)||!matches(base+0x297f42,evac_trooper_call,sizeof evac_trooper_call)||
+    !matches(base+0xfd190,self_exit_row,sizeof self_exit_row)||!matches(base+0xfcec0,self_stop_row,sizeof self_stop_row)||!matches(base+0xfdb00,trooper_exit_row,sizeof trooper_exit_row)||
     !matches(base+0x297eac,follow_call1,sizeof follow_call1)||!matches(base+0x297f9c,follow_call2,sizeof follow_call2)||
     !matches(base+0x2ac05d,rescue_type,sizeof rescue_type)||!matches(base+0x2ac06c,rescue_call,sizeof rescue_call)||
     !matches(base+0x2b70da,vip_tail,sizeof vip_tail)||!matches(base+0xfe908,menu_call,sizeof menu_call))return false;
