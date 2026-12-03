@@ -1,6 +1,6 @@
-# Gameplay Tweaks
+# Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.4-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.5-dev.
 
 ## Compatibility
 
@@ -64,6 +64,8 @@ The 1.14 port retains the 1.13 gameplay behavior and adds version-specific nativ
 
 0.4.3-dev corrects the 114-B hostage self-command wheel to select native AI evacuation action 0x31 rather than trooper-to-hostage action 0x2d. Stop Following remains 0x30. Preserves the 0.4.2-dev native AI handoff; earlier build paths unchanged. In-game verification pending.
 
-0.4.4-dev preserves native self-evacuation and synchronizes the retired manual path once, before the next native NPC Think, outside the evacuation action handler. New manual/follow orders supersede pending synchronization. Earlier builds unchanged. In-game verification pending.
+0.4.4-dev preserves native self-evacuation and synchronizes the retired manual path once, before the next native NPC Think, outside the evacuation action handler. New manual/follow orders supersede pending synchronization. Earlier builds unchanged. In-game verification passed on 114-B.
+
+0.4.5-dev changes the display name to Rake5000 Gameplay Tweaks in the native plugin manifest and Workshop mod.xml; DLL name, settings storage, Workshop ID, and gameplay implementation remain unchanged.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.
