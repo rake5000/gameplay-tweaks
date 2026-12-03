@@ -809,6 +809,33 @@ int main(void){
  prepare_direct_order((void*)sh);assert(has_direct_order(sh));
  setint(s+8,90000);update_hvt((void*)sh);setint(s+8,100000);update_hvt((void*)sh);
  assert(byte(sh+0x1520)&&has_direct_order(sh)&&stopped==hostage_stopped);
+ // 114-B evacuation must hand control back to native AI even when the
+ // evacuation command itself was the first player waypoint request.
+ layout=&layout_114_b;
+ DK2ML_Regs evac={0},think={0};evac.rcx=sh;think.rcx=brain;
+ set_direct_order(sh,false);
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
+ native_make=fake_make;
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ assert(npc_pre(&think,NULL)==DK2ML_SKIP_ORIGINAL);
+ int owner_before_exit=integer(sh+0x13c),path_before_exit=integer(sh+0x180);
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
+ assert(npc_pre(&think,NULL)==DK2ML_CALL_ORIGINAL&&byte(sh+0x1520));
+ assert(integer(sh+0x13c)==owner_before_exit&&integer(sh+0x180)==path_before_exit);
+ // A later explicit manual order can still take back control.
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(c+0x290,2);
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(c+0x290,1);
+ setint(t+0x100,3);setint(sh+0x138,3);
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(t+0x100,2);setint(sh+0x138,2);
+ layout=&layout_114;
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ layout=&layout_114_b;
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
+ layout=&layout_112;
+ puts("114-B hostage evacuation handoff: PASS (native AI resumed, manual retake, other builds/subjects/sessions unaffected).");
  native_rescue_set_inactive((void*)sh);update_hvt((void*)sh);
  assert(!byte(sh+0x1520)&&!has_direct_order(sh)&&hvt_gate((void*)ch,0)==2);
  assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
