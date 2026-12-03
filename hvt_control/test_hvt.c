@@ -829,10 +829,33 @@ int main(void){
  native_make=fake_make;
  assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  assert(npc_pre(&think,NULL)==DK2ML_SKIP_ORIGINAL);
+ // Do not touch the live path while its action waypoint is executing.
+ stop_fn evac_old_stop=native_stop;
+ native_stop=fake_stop_transition;native_send_waypoints_113=fake_send_transition;
+ unsigned evac_stops=transition_stops,evac_sends=transition_sends;
+ setint(sh+0x180,4);setint(sh+0x198,2);setint(sh+0x15c,1);
  int owner_before_exit=integer(sh+0x13c),path_before_exit=integer(sh+0x180);
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
+ assert(integer(sh+0x180)==path_before_exit&&transition_stops==evac_stops&&transition_sends==evac_sends);
  assert(npc_pre(&think,NULL)==DK2ML_CALL_ORIGINAL&&byte(sh+0x1520));
- assert(integer(sh+0x13c)==owner_before_exit&&integer(sh+0x180)==path_before_exit);
+ assert(integer(sh+0x13c)==owner_before_exit&&!integer(sh+0x180)&&!integer(sh+0x198)&&!integer(sh+0x15c));
+ assert(transition_stops==evac_stops+1&&transition_sends==evac_sends+1);
+ // The synchronization is one-shot; never clear the new native evacuation path.
+ setint(sh+0x180,3);
+ assert(npc_pre(&think,NULL)==DK2ML_CALL_ORIGINAL&&integer(sh+0x180)==3&&transition_stops==evac_stops+1);
+ // Even if native cleanup emptied the server route, publish its empty state.
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(sh+0x180,0);
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(npc_pre(&think,NULL)==DK2ML_CALL_ORIGINAL&&transition_sends==evac_sends+2);
+ // A manual order superseding evacuation cancels the pending synchronization.
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(sh+0x180,2);
+ assert(npc_pre(&think,NULL)==DK2ML_SKIP_ORIGINAL&&integer(sh+0x180)==2&&transition_sends==evac_sends+2);
+ assert(!control_record(sh,false)->evacuation_path_sync);
+ native_stop=evac_old_stop;native_send_waypoints_113=NULL;
  // A later explicit manual order can still take back control.
  assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  setint(c+0x290,2);
@@ -846,7 +869,7 @@ int main(void){
  layout=&layout_114_b;
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
  layout=&layout_112;
- puts("114-B hostage evacuation handoff: PASS (native AI resumed, manual retake, other builds/subjects/sessions unaffected).");
+ puts("114-B hostage evacuation handoff: PASS (native AI resumed, deferred one-shot path sync, already-empty route, manual retake, other builds/subjects/sessions unaffected).");
  native_rescue_set_inactive((void*)sh);update_hvt((void*)sh);
  assert(!byte(sh+0x1520)&&!has_direct_order(sh)&&hvt_gate((void*)ch,0)==2);
  assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
