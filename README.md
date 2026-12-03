@@ -1,6 +1,6 @@
 # Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.2-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.3-dev.
 
 ## Compatibility
 
@@ -61,5 +61,7 @@ The 1.14 port retains the 1.13 gameplay behavior and adds version-specific nativ
 0.4.1-dev preserves the earlier source baseline and adapts native contracts for 114-B, including the outlined NPC, movement, suppression, throw and UI functions. No gameplay setting changes are intended.
 
 0.4.2-dev adds a 114-B-only native hostage evacuation handoff: release the manual-route override at CmdEvacuate and allow the original AI command to execute. In-game verification pending.
+
+0.4.3-dev corrects the 114-B hostage self-command wheel to select native AI evacuation action 0x31 rather than trooper-to-hostage action 0x2d. Stop Following remains 0x30. Preserves the 0.4.2-dev native AI handoff; earlier build paths unchanged. In-game verification pending.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.
