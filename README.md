@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Current development version: 0.4.5-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Current release version: 0.4.5.
 
 ## Compatibility
 
@@ -69,3 +69,9 @@ The 1.14 port retains the 1.13 gameplay behavior and adds version-specific nativ
 0.4.5-dev changes the display name to Rake5000 Gameplay Tweaks in the native plugin manifest and Workshop mod.xml; DLL name, settings storage, Workshop ID, and gameplay implementation remain unchanged.
 
 Deployment uses the local maintenance scripts, which stage and validate the native DLL against the installed game before deployment. See commit history for detailed port notes.
+
+## Release and development channels
+
+`main` contains Workshop-ready releases; `dev` contains validated development candidates. Installers select the highest version on these branch heads, preferring the stable release over a development build with the same version number. Experimental `test/*` branches are excluded from automatic selection. Exact candidate validation remains mandatory before promotion; the installer must not silently fall back to an older version.
+
+0.4.5 is the release of the 0.4.5-dev display-name update, retaining the user-confirmed 0.4.4-dev gameplay behavior.
