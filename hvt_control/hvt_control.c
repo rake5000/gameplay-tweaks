@@ -77,7 +77,7 @@ static BehaviorKey civilian_default_key={"Civilian",0},civilian_combat_key={"Civ
 static BehaviorKey hvt_default_key={"HVT",0},hvt_combat_key={"HVT Combat",0},controlled_key={"BeingControlled",0};
 typedef struct {
  uintptr_t human,brain,current,normal,combat;unsigned id,owner;int fog;
- bool active,baseline,revoked,follow_handoff;HvtLosClock clock;
+ bool active,baseline,revoked,follow_handoff,evacuation_path_sync;HvtLosClock clock;
 } ControlRecord;
 static ControlRecord control_records[512];
 static unsigned los_revocations,los_reacquisitions;
@@ -300,7 +300,7 @@ static void set_direct_order(uintptr_t human,bool active){
 static void release_rescued_hvt(uintptr_t h){
  if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
  *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
- ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;}
+ ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;r->evacuation_path_sync=false;}
 }
 // The native rescue function is inlined in 1.13. Its type assignment must
 // happen before release, just like the original CleanupForInactive hook.
@@ -320,6 +320,9 @@ static bool direct_eligible(uintptr_t h){return installed&&server_subject(h)&&in
 static void prepare_direct_order(void*human){
  uintptr_t h=(uintptr_t)human;
  if(!direct_eligible(h))return;
+ if(layout==&layout_114_b&&hostage_template(h)){
+  ControlRecord *r=control_record(h,false);if(r)r->evacuation_path_sync=false;
+ }
  if(!has_direct_order(h))make_controllable(human);
  set_direct_order(h,true);
 }
@@ -422,7 +425,8 @@ int hvt_playable_114_b(void *human,uintptr_t caller){
 // sends Net_SendSetWaypointsEvent only when its server path count was nonzero.
 // Activity cleanup can already have emptied the server path; explicitly send
 // an empty route in that case, while the subject is still locally controlled.
-// Do not use this on ordinary path edits, freed hostages, or persistent control.
+// Only use at explicit control transitions, including B's deferred evacuation
+// handoff; never during ordinary path edits or ongoing persistent control.
 static void clear_transition_path_113(uintptr_t h){
  if(layout->version<113||!native_stop||!native_send_waypoints_113)return;
  uintptr_t brain=ptr(h+0x14c0);
@@ -682,7 +686,18 @@ static int update_pre(DK2ML_Regs *regs,void *user){
 // Player routes are consumed by Human_Server::UpdateWaypointsMove. NPC Think would replace them with sGoto hold/follow routes.
 static int npc_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
- if(direct_eligible(h)&&ptr(h+0x14c0)==brain&&has_direct_order(h))return DK2ML_SKIP_ORIGINAL;
+ if(direct_eligible(h)&&ptr(h+0x14c0)==brain){
+  if(has_direct_order(h))return DK2ML_SKIP_ORIGINAL;
+  if(layout==&layout_114_b&&hostage_template(h)){
+   ControlRecord *r=control_record(h,false);
+   if(r&&r->evacuation_path_sync){
+    r->evacuation_path_sync=false;
+    // CmdEvacuate has returned and queued its native event. Retire the old
+    // route before Think activates the new evacuation activity.
+    clear_transition_path_113(h);
+   }
+  }
+ }
  return DK2ML_CALL_ORIGINAL;
 }
 static int inactive_pre(DK2ML_Regs *regs,void *user){
@@ -698,7 +713,7 @@ bool hvt_follow_block_113(void *human){
   ControlRecord *r=control_record(h,false);if(r&&r->revoked&&!byte(h+0x151f)&&!byte(h+0x1520))return true;
   if(direct_eligible(h)){
    r=control_record(h,true);
-   if(r)r->follow_handoff=true;
+   if(r){r->follow_handoff=true;r->evacuation_path_sync=false;}
   }
   set_direct_order(h,false);
  }
@@ -710,12 +725,18 @@ static int follow_pre(DK2ML_Regs *regs,void *user){
 // 114-B outlines both evacuation action handlers through CmdEvacuate.
  // A direct waypoint command can claim a hostage's route even without prior
  // movement. Release only the mod's route override before native evacuation
- // queues its AI event; do not change ownership, behavior, or native paths.
+ // queues its AI event. Defer old-route synchronization until native Think,
+ // outside the action-waypoint handler; never change ownership or AI behavior.
 static int evacuate_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;
  if(layout==&layout_114_b&&direct_eligible(h)&&hostage_template(h)){
+  bool had_manual=has_direct_order(h);
   set_direct_order(h,false);
-  ControlRecord *r=control_record(h,false);if(r)r->follow_handoff=false;
+  ControlRecord *r=control_record(h,had_manual);
+  if(r){
+   r->evacuation_path_sync=r->evacuation_path_sync||had_manual||r->follow_handoff;
+   r->follow_handoff=false;
+  }
  }
  return DK2ML_CALL_ORIGINAL;
 }
