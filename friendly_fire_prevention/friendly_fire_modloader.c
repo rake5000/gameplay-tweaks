@@ -781,16 +781,40 @@ static bool resolve_game_helpers(void) {
     human_sentinel_slot=(unsigned char **)(game_image+0x7cc5c0);
     return true;
 }
-static bool load_configuration(void) {
-    /* Keep using the existing game-root INI; migration is unnecessary. */
-    const wchar_t *dir=api->GetGameDir();
-    if(!dir)return false;
+static bool settings_path(wchar_t *out,size_t capacity,const wchar_t *dir) {
     static const wchar_t filename[]=L"DK2FriendlyFiringLanes.ini";
+    if(!dir||!dir[0])return false;
     size_t count=wcslen(dir);
-    if(count+wcslen(filename)+1>=1024)return false;
-    wcscpy(settings_file,dir);
-    wcscat(settings_file,filename);
-    load_settings(settings_file);
+    bool separator=dir[count-1]!=L'\\'&&dir[count-1]!=L'/';
+    if(count+wcslen(filename)+(separator?1:0)>=capacity)return false;
+    wcscpy(out,dir);
+    if(separator)wcscat(out,L"\\");
+    wcscat(out,filename);
+    return true;
+}
+static bool load_configuration(void) {
+    wchar_t target[1024],legacy[1024];
+    if(!api->GetConfigDir||!settings_path(target,1024,api->GetConfigDir()))return false;
+    DWORD attributes=GetFileAttributesW(target);
+    if(attributes==INVALID_FILE_ATTRIBUTES){
+        if(GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+        if(!api->GetGameDir||!settings_path(legacy,1024,api->GetGameDir()))return false;
+        attributes=GetFileAttributesW(legacy);
+        if(attributes!=INVALID_FILE_ATTRIBUTES){
+            if(attributes&FILE_ATTRIBUTE_DIRECTORY)return false;
+            /* No replacement: a newer settings file always takes precedence.
+               COPY_ALLOWED also handles a game installed on a different drive. */
+            if(!MoveFileExW(legacy,target,MOVEFILE_COPY_ALLOWED)){
+                api->Log("FFP: could not migrate %ls to %ls (error %u)",legacy,target,(unsigned)GetLastError());
+                return false;
+            }
+            api->Log("FFP: migrated settings to %ls",target);
+        }else{
+            DWORD error=GetLastError();
+            if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)return false;
+        }
+    }else if(attributes&FILE_ATTRIBUTE_DIRECTORY)return false;
+    load_settings(target);
     return true;
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
@@ -801,7 +825,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         api->Log("FFP: game build/helper check failed; refusing to patch");return 2;
     }
     if(!load_configuration()){
-        api->Log("FFP: could not resolve original settings file");return 3;
+        api->Log("FFP: could not resolve or migrate settings file");return 3;
     }
     ui_enabled=module_enabled;
     ui_radius=safe_zone_radius;

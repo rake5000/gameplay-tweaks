@@ -14,6 +14,11 @@
 #endif
 #define WINAPI
 #define TRUE 1
+#define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
+#define FILE_ATTRIBUTE_DIRECTORY 0x10u
+#define ERROR_FILE_NOT_FOUND 2u
+#define ERROR_PATH_NOT_FOUND 3u
+#define MOVEFILE_COPY_ALLOWED 2u
 #define DLL_PROCESS_DETACH 0u
 #define IMAGE_DOS_SIGNATURE 0x5A4D
 #define IMAGE_NT_SIGNATURE 0x00004550
@@ -47,6 +52,9 @@ typedef struct { uint16_t e_magic; unsigned char unused[58]; int32_t e_lfanew; }
 typedef struct { uint16_t Machine; uint16_t NumberOfSections; uint32_t TimeDateStamp; unsigned char trailing[12]; } IMAGE_FILE_HEADER;
 typedef struct { unsigned char header[56]; uint32_t SizeOfImage; } IMAGE_OPTIONAL_HEADER64;
 typedef struct { uint32_t Signature; IMAGE_FILE_HEADER FileHeader; IMAGE_OPTIONAL_HEADER64 OptionalHeader; } IMAGE_NT_HEADERS64;
+DWORD GetFileAttributesW(const wchar_t*);
+DWORD GetLastError(void);
+BOOL MoveFileExW(const wchar_t*,const wchar_t*,DWORD);
 HANDLE GetCurrentProcess(void);
 HMODULE GetModuleHandleW(const wchar_t *);
 BOOL ReadProcessMemory(HANDLE,const void*,void*,SIZE_T,SIZE_T*);

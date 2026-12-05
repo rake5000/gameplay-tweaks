@@ -14,6 +14,9 @@
 #define GetPrivateProfileStringW test_GetPrivateProfileStringW
 #define GetPrivateProfileIntW test_GetPrivateProfileIntW
 #define WritePrivateProfileStringW test_WritePrivateProfileStringW
+#define GetFileAttributesW test_GetFileAttributesW
+#define GetLastError test_GetLastError
+#define MoveFileExW test_MoveFileExW
 #define PORT_HOST_SYNTAX 1
 #include "../friendly_fire_modloader.c"
 HANDLE GetCurrentProcess(void) {return (HANDLE)1;}
@@ -40,9 +43,50 @@ DWORD GetPrivateProfileStringW(const wchar_t *sec,const wchar_t *key,const wchar
  (void)sec;(void)key;(void)path;if(!max)return 0;wcsncpy(dst,def,max-1);dst[max-1]=0;return (DWORD)wcslen(dst);
 }
 uint32_t GetPrivateProfileIntW(const wchar_t *sec,const wchar_t *key,int32_t d,const wchar_t *path) {(void)sec;(void)key;(void)path;return (uint32_t)d;}
-static wchar_t saved_key[64],saved_value[64];
+static wchar_t saved_key[64],saved_value[64],saved_path[1024];
 BOOL WritePrivateProfileStringW(const wchar_t *sec,const wchar_t *key,const wchar_t *value,const wchar_t *path) {
- (void)sec;(void)path;wcscpy(saved_key,key);wcscpy(saved_value,value);return 1;
+ (void)sec;wcscpy(saved_path,path);wcscpy(saved_key,key);wcscpy(saved_value,value);return 1;
+}
+static const wchar_t target_ini[]=L"C:\\settings\\Rake5000FriendlyFirePrevention\\DK2FriendlyFiringLanes.ini";
+static const wchar_t legacy_ini[]=L"D:\\game\\DK2FriendlyFiringLanes.ini";
+static bool target_exists,legacy_exists,move_fails;
+static DWORD path_error;
+static unsigned move_calls;
+static const wchar_t *fixture_config_dir(void){return L"C:\\settings\\Rake5000FriendlyFirePrevention";}
+static const wchar_t *fixture_game_dir(void){return L"D:\\game\\";}
+static void fixture_log(const char *fmt,...){(void)fmt;}
+DWORD GetFileAttributesW(const wchar_t *path){
+    bool exists;
+    if(!wcscmp(path,target_ini))exists=target_exists;
+    else{assert(!wcscmp(path,legacy_ini));exists=legacy_exists;}
+    path_error=exists?0:ERROR_FILE_NOT_FOUND;
+    return exists?0x80u:INVALID_FILE_ATTRIBUTES;
+}
+DWORD GetLastError(void){return path_error;}
+BOOL MoveFileExW(const wchar_t *from,const wchar_t *to,DWORD flags){
+    assert(!wcscmp(from,legacy_ini)&&!wcscmp(to,target_ini));
+    assert(flags==MOVEFILE_COPY_ALLOWED&&legacy_exists&&!target_exists);
+    move_calls++;
+    if(move_fails){path_error=5;return 0;}
+    legacy_exists=false;target_exists=true;return 1;
+}
+static void test_settings_location(void){
+    DK2ML_API fixture={.GetConfigDir=fixture_config_dir,.GetGameDir=fixture_game_dir,.Log=fixture_log};
+    api=&fixture;
+    target_exists=false;legacy_exists=true;move_fails=false;move_calls=0;
+    assert(load_configuration()&&move_calls==1&&target_exists&&!legacy_exists);
+    assert(!wcscmp(settings_file,target_ini));
+    assert(Rake5000FFP_SetAdditionalLaneClearance(0.75f)&&!wcscmp(saved_path,target_ini));
+    assert(load_configuration()&&move_calls==1);
+    legacy_exists=true;
+    assert(load_configuration()&&move_calls==1&&legacy_exists);
+    target_exists=legacy_exists=false;
+    assert(load_configuration()&&move_calls==1&&!wcscmp(settings_file,target_ini));
+    legacy_exists=true;move_fails=true;
+    assert(!load_configuration()&&move_calls==2&&legacy_exists&&!target_exists);
+    target_exists=legacy_exists=move_fails=false;
+    api=NULL;
+    puts("FFP settings path: PASS (migration, persistence, no overwrite, fresh install, migration failure).");
 }
 static void test_reload_lifetime(void) {
  unsigned char server[0x400]={0},human[0x1500]={0},brain[0x80]={0},weapon[0x40]={0};
@@ -220,6 +264,7 @@ static void test_hvt_bullet_filter(void) {
  puts("HVT bullet filter: PASS (controlled, uncontrolled, enemy, unfiltered, ordinary units, disabled).");
 }
 int main(void) {
+ test_settings_location();
  test_reload_lifetime();
  test_radius_114_b();
  test_hvt_bullet_filter();
@@ -297,6 +342,6 @@ int main(void) {
  assert(shoot_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
  assert(ready_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
  assert(Rake5000FFP_GetEnabled()==false);
- puts("FFP ModLoader port host smoke tests: PASS (hooks, original settings, 3 live tunables, persistence and clamp)");
+ puts("FFP ModLoader port host smoke tests: PASS (hooks, relocated settings, 3 live tunables, persistence and clamp)");
  return 0;
 }
