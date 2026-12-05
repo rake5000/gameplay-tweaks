@@ -1,7 +1,6 @@
 name: Build Gameplay Tweaks
 
 on:
-  push:
   workflow_dispatch:
 
 permissions:
