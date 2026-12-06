@@ -6,6 +6,7 @@
 #include "sdk/include/dk2ml.h"
 #include "contact.h"
 #include "feedback.h"
+#include "contact_framing.h"
 #include "resume_guard.h"
 #include "contact_hotkeys.h"
 #include "sdk/include/rake_settings_api.h"
@@ -19,6 +20,7 @@ static const DK2ML_API *api;
 static bool enabled=true, baseline=true, was_p;
 static bool sound_enabled=true,text_enabled=true,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
+static bool keep_spotter=true,auto_zoom_out=true;
 static float coord_radius=7.5f,coord_extra=0.3f;
 static float coord_teammate_m=0.30f;
 static int coord_code=2;
@@ -54,6 +56,8 @@ static void (*imgui_text)(const char *,...);
 static int off_time,off_template,off_health,off_id,off_hidden,off_surrendered;
 static int off_human_type,off_head,off_next,off_owner,off_clients,off_client_state;
 static int off_origin,off_camera,off_eye,off_view;
+static int off_projection,off_near_plane,off_bounds,off_beauty,off_freelook;
+static bool native_frame_supported;
 static uint32_t client_size;
 static int64_t running,badguy,disconnected,notice_flags;
 
@@ -68,10 +72,10 @@ static void reset(void) {
     if(notification_is_contact)notification_until=0;
 }
 static void save(void) {
-    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination"};
-    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled};
+    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut"};
+    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,keep_spotter,auto_zoom_out};
     bool ok=settings[0]!=0;
-    for(unsigned i=0;i<6 && settings[0];i++)
+    for(unsigned i=0;i<sizeof values/sizeof values[0] && settings[0];i++)
         if(!WritePrivateProfileStringW(L"AutoPause",keys[i],values[i]?L"1":L"0",settings))ok=false;
     if(settings[0]) {
         wchar_t value[40];
@@ -107,6 +111,10 @@ static void draw_module_settings(void) {
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
     if(imgui_checkbox("Pan camera to spotted enemy",&pan_enabled))save();
+    if(pan_enabled){
+        if(imgui_checkbox("Keep spotter in frame",&keep_spotter))save();
+        if(keep_spotter && imgui_checkbox("Allow automatic zoom out",&auto_zoom_out))save();
+    }
     if(imgui_checkbox("Place Wait for clear (Ctrl+Shift+P)",&wait_enabled))wait_changed();
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
@@ -122,7 +130,7 @@ static void draw_module_settings(void) {
     imgui_text("Go codes also affect your manual orders.");
 }
 static void reset_module_settings(void){
- enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=true;
+ enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=keep_spotter=auto_zoom_out=true;
  resume_lockout_seconds=resume_lockout_default;
  coord_radius=7.5f;coord_extra=coord_teammate_m=0.30f;coord_code=2;
  changed(NULL,NULL);
@@ -148,19 +156,67 @@ static bool camera_points(void *client,ContactPoint enemy,ContactPoint *target,C
     memcpy(&back,camera+off_view+8*sizeof(float),sizeof back);
     return contact_camera_target(enemy,eye,back,target,ground);
 }
-static void pan_to_contact(void *client,ContactPoint enemy) {
-    HMODULE rts=GetModuleHandleW(L"Rake5000RTSCamera.dll");
-    if(!rts)rts=GetModuleHandleW(L"DK2RTSCamera.addon64");
-    if(rts) {
-        bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(rts,"DK2RTSCamera_PanToContact");
+/* These fields are independently bound and cross-checked against the
+ * existing TOC 114-B native layout. Unsupported layouts retain legacy pan. */
+static void init_native_framing(void){
+#ifdef GAMEPLAY_SUITE_BUILD
+    if(!gameplay_is_114_b(api))return;
+    off_projection=api->GetFieldOffset("Camera","m_matProjection");
+    off_near_plane=api->GetFieldOffset("Camera","m_nearPlane");
+    off_bounds=api->GetFieldOffset("Camera","m_bounds");
+    off_beauty=api->GetFieldOffset("Camera","m_beautyMode");
+    off_freelook=api->GetFieldOffset("GameClient","m_freelook");
+    native_frame_supported=api->GetTypeSize("Camera")==376&&off_camera==0x107294&&
+        off_view==48&&off_eye==24&&off_projection==180&&off_bounds==120&&
+        off_beauty==252&&off_freelook==0x107594&&
+        off_near_plane>=0&&off_near_plane+4<=376&&
+        api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
+    if(!native_frame_supported)api->Log("Pause On Contact: native framing unavailable; legacy pan retained");
+#endif
+}
+static bool native_frame_contact(void *client,ContactPoint enemy,ContactPoint spotter){
+    if(!native_frame_supported)return false;
+    unsigned char *camera=(unsigned char *)client+off_camera;
+    if(AT(bool,camera,off_beauty)||AT(bool,client,off_freelook))return false;
+    float view[16],projection[16];memcpy(view,camera+off_view,sizeof view);
+    memcpy(projection,camera+off_projection,sizeof projection);
+    FrameCamera c;
+    if(!frame_from_view(view,projection,AT(float,camera,off_near_plane),0,&c))return false;
+    ContactPoint actual=AT(ContactPoint,camera,off_eye);
+    float max_height=AT(float,camera,off_bounds+16);
+    if(!isfinite(actual.x)||!isfinite(actual.y)||!isfinite(actual.z)||
+       !isfinite(max_height)||max_height<=0||
+       fabs(c.eye.x-actual.x)>.05||fabs(c.eye.y-actual.y)>.05||fabs(c.eye.z-actual.z)>.05)return false;
+    c.max_extra=fmax(0,(max_height-actual.y)/c.back.y);
+    FrameResult r;
+    if(!frame_contact(&c,(FramePoint){enemy.x,enemy.y,enemy.z},
+        (FramePoint){spotter.x,spotter.y,spotter.z},auto_zoom_out,&r))return false;
+    if(fabs(r.dx)+fabs(r.dz)+r.extra<.00001)return true;
+    static ContactPoint target;
+    target=(ContactPoint){actual.x+r.dx+c.back.x*r.extra,actual.y+c.back.y*r.extra,actual.z+r.dz+c.back.z*r.extra};
+    if(!isfinite(target.x)||!isfinite(target.y)||!isfinite(target.z))return false;
+    /* Use the existing stock camera movement queue, not a render override.
+       The native command's altitude behavior must pass in-game acceptance. */
+    move_to_point(camera,&target);
+    return true;
+}
+static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *spotter) {
+    HMODULE toc=GetModuleHandleW(L"Rake5000RTSCamera.dll");
+    if(!toc)toc=GetModuleHandleW(L"DK2RTSCamera.addon64");
+    if(toc) {
+        if(keep_spotter&&spotter){
+            bool (*frame)(float,float,float,float,float,float,bool)=(void*)GetProcAddress(toc,"DK2RTSCamera_FrameContact");
+            if(frame&&frame(enemy.x,enemy.y,enemy.z,spotter->x,spotter->y,spotter->z,auto_zoom_out))return;
+        }
+        bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(toc,"DK2RTSCamera_PanToContact");
         if(!pan) {
-            // Older RTS builds provide no way to tell whether they own the camera.
-            api->Log("Camera pan unavailable: RTS Camera 2.12 integration is required");
+            api->Log("Camera pan unavailable: compatible Tactical Orbit Camera integration is required");
             return;
         }
         if(pan(enemy.x,enemy.z))return;
-        // RTS is inactive or failed to initialize. Use the native camera.
+        // TOC is inactive or failed to initialize. Use the native camera.
     }
+    if(keep_spotter&&spotter&&native_frame_contact(client,enemy,*spotter))return;
     static ContactPoint target;
     ContactPoint ground;
     if(camera_points(client,enemy,&target,&ground))move_to_point((unsigned char *)client+off_camera,&target);
@@ -282,7 +338,11 @@ static void frame(const DK2ML_Event *event,void *user) {
             else snprintf(notification,sizeof notification,"%u enemies spotted - auto-pause",contact_count);
             notification_is_contact=true;notification_until=GetTickCount64()+3500;
         }
-        if(pan_enabled && target_id!=UINT32_MAX)pan_to_contact(client,chosen);
+        if(pan_enabled && target_id!=UINT32_MAX){
+            ContactPoint spotter;
+            bool found=keep_spotter&&find_contact_spotter(target_id,chosen,&spotter);
+            pan_to_contact(client,chosen,found?&spotter:NULL);
+        }
     }
 }
 static void map_loaded(const DK2ML_Event *event,void *user) {
@@ -351,6 +411,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         !field(&off_client_state,"sClient","state")) return 3;
     if(!wait_init())return 8;
     if(api->GetTypeSize("Vector3")!=sizeof(ContactPoint) || api->GetTypeSize("Matrix")!=16*sizeof(float))return 3;
+    init_native_framing();
     client_size=api->GetTypeSize("sClient");
     if (!client_size || !enumeration(&running,"GameClient::eCGameState","CGAMESTATE_RUNNING") ||
         !enumeration(&badguy,"eHumanType","HUMAN_BADGUY") ||
@@ -383,6 +444,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         if(coord_code<0 || coord_code>3)coord_code=2;
         wait_enabled=GetPrivateProfileIntW(L"AutoPause",L"WaitForClear",1,settings)!=0;
         pan_enabled=GetPrivateProfileIntW(L"AutoPause",L"PanCamera",1,settings)!=0;
+        keep_spotter=GetPrivateProfileIntW(L"AutoPause",L"KeepSpotterInFrame",1,settings)!=0;
+        auto_zoom_out=GetPrivateProfileIntW(L"AutoPause",L"AutoZoomOut",1,settings)!=0;
     }
     else settings[0]=0;
     DK2ML_Option option={0};
@@ -395,13 +458,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.tooltip="Pauses on new contact or after 2 game seconds out of squad sight. Single player only.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Place Wait for clear (Ctrl+Shift+P)"};
+    const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Keep spotter in frame","Allow automatic zoom out","Place Wait for clear (Ctrl+Shift+P)"};
     const char *tips[]={"Contact warning plus a quiet unavailable tone on the first blocked resume. Uses Windows app audio volume.",
         "Shows a brief enemy-contact message when auto-pause triggers.",
-        "Keeps zoom and camera angle. With several contacts, focuses the nearest to the current camera center.",
+        "With several contacts, selects the enemy nearest to the current camera center.",
+        "Pan only as much as needed to frame the enemy and its nearest actual spotter.",
+        "If both cannot fit at the current zoom, zoom out only as far as necessary, within camera limits.",
         "Ctrl+Shift+P toggles automatic placement. Reuses an unfinished clear marker within 0.3m along the same remaining route."};
-    bool *values[]={&sound_enabled,&text_enabled,&pan_enabled,&wait_enabled};
-    for(unsigned i=0;i<4;i++) {
+    bool *values[]={&sound_enabled,&text_enabled,&pan_enabled,&keep_spotter,&auto_zoom_out,&wait_enabled};
+    for(unsigned i=0;i<sizeof values/sizeof values[0];i++) {
         option.label=labels[i];option.tooltip=tips[i];option.value=values[i];
         if(api->AddOption(&option)!=DK2ML_OK)return 6;
     }

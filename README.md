@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.6.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.7-dev.
 
 ## Compatibility
 
@@ -77,3 +77,5 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 0.4.5 is the release of the 0.4.5-dev display-name update, retaining the user-confirmed 0.4.4-dev gameplay behavior.
 
 0.4.6 relocates `DK2FriendlyFiringLanes.ini` to the Friendly Fire Prevention Modloader configuration directory. An existing game-root INI is migrated when no destination file exists; existing destination settings are never overwritten. No other gameplay behavior changes. The 0.4.6-dev candidate passed local regression and exact-build validation and all seven in-game acceptance checks on 114-B.
+
+0.4.7-dev adds optional minimum-pan contact framing and optional zoom-out fallback. The selected enemy uses the established nearest-to-camera policy; its nearest living controllable actual spotter is selected from the server visibility list, regardless of Wait for clear. Both new options default on; turning off Keep spotter in frame restores legacy enemy-centered pan. Uses the 114-B native camera movement queue and the optional new Tactical Orbit Camera contact framing export; older TOC builds retain legacy pan. Camera projection/spotter integration and stock zoom behavior require local exact-build and in-game validation. No continuous camera takeover or replay changes.
