@@ -6,13 +6,14 @@
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 DK2ML_PLUGIN_MANIFEST(3, "Reload While Moving", "0.1.8", "Rake5000", "", 112);
-__declspec(dllexport) const char *DESCRIPTION = "Standing troops keep moving during magazine reloads; running is limited to walking until the reload finishes. Experimental.";
+__declspec(dllexport) const char *DESCRIPTION = "Standing troops keep moving during magazine reloads; crouch walking is supported at planned reload waypoints on 114-B. Running is limited to walking until the reload finishes.";
 static const DK2ML_API *api;
 static uintptr_t image;
 static uintptr_t human_get_type;
 static const uintptr_t *server_slot;
 static const uintptr_t *input_slot;
 static bool enabled = true;
+static bool crouched_waypoint_reloads;
 static wchar_t config[MAX_PATH];
 static bool (*imgui_checkbox)(const char *,bool *);
 static void (*imgui_text)(const char *,...);
@@ -46,8 +47,8 @@ static bool cyclic_loading(uintptr_t item) {
     }
     return false;
 }
-static bool eligible(uintptr_t h) {
-    if (!h || U32(h,0x138)!=0 || U32(h,0x1230)!=0 || (U32(h,0x1fc)&0x20)) return false;
+static bool eligible_magazine(uintptr_t h) {
+    if (!h || U32(h,0x138)!=0 || U32(h,0x1230)!=0) return false;
     uintptr_t item=PTR(h,0x1398);
     if (!item) return false;
     uint32_t state=U32(item,0x2c);
@@ -57,8 +58,14 @@ static bool eligible(uintptr_t h) {
     return templ && U32(templ,0x20)==0 && *(uint8_t *)(item+0x47) &&
         !*(uint8_t *)(item+0x44) && !cyclic_loading(item);
 }
+static bool eligible(uintptr_t h) {
+    return eligible_magazine(h) && !(U32(h,0x1fc)&0x20);
+}
+static bool magazine_reloading(uintptr_t h) {
+    return eligible_magazine(h) && U32(PTR(h,0x1398),0x2c)==10;
+}
 static bool reloading(uintptr_t h) {
-    return eligible(h) && U32(PTR(h,0x1398),0x2c)==10;
+    return magazine_reloading(h) && !(U32(h,0x1fc)&0x20);
 }
 /* Moving reloads must not inherit body-facing ownership from a retired pie.
    Never clear an active pie, anonymous lock, or another action's lock. */
@@ -131,7 +138,7 @@ static void recover_selected(void) {
 typedef struct FacingWatch {uintptr_t human,item;uint32_t id,reload_locks;} FacingWatch;
 static FacingWatch facing_watch[64];
 static void watch_facing(uintptr_t h) {
-    if(!reloading(h)) return;
+    if(!magazine_reloading(h)) return;
     for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) {
         if(facing_watch[i].item==PTR(h,0x1398) && facing_watch[i].id==U32(h,0x10)) return;
         facing_watch[i]=(FacingWatch){h,PTR(h,0x1398),U32(h,0x10),0};return;
@@ -146,12 +153,20 @@ static void reset_facing_watch(const DK2ML_Event *event,void *user) {
 static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
 }
+static bool crouch_walking_at_reload(uintptr_t h,uintptr_t a) {
+    if(!crouched_waypoint_reloads || !eligible_magazine(h) ||
+       (U32(h,0x1fc)&0x60)!=0x20 || (U32(a,0x170)&3)!=2 ||
+       !has_route_to_walk(h) || !(*(const float *)(h+0x290)>0)) return false;
+    uintptr_t actions=PTR(h,0x1530);
+    uint32_t count=U32(h,0x1538);
+    return count>0 && count<=256 && actions && PTR(actions,0)==a;
+}
 static void finish_facing_watch(uintptr_t h) {
     for(unsigned i=0;i<64;++i) {
         FacingWatch *w=&facing_watch[i];
         if(w->human!=h) continue;
         if(w->id!=U32(h,0x10) || (!enabled && !w->reload_locks)) {w->human=0;return;}
-        if(w->item!=PTR(h,0x1398) || !reloading(h)) {
+        if(w->item!=PTR(h,0x1398) || !magazine_reloading(h)) {
             cleanup_native_reload_locks(h,w->reload_locks);
             if(enabled) release_retired_pie_view(h);
             w->human=0;
@@ -219,7 +234,8 @@ static int action_pre(DK2ML_Regs *r,void *u) {
     r->scratch[0]=0; r->scratch[3]=0;
     if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
-    if (!eligible(h)) return DK2ML_CALL_ORIGINAL;
+    bool crouch_walking=crouch_walking_at_reload(h,a);
+    if (!crouch_walking && !eligible(h)) return DK2ML_CALL_ORIGINAL;
     /* Other queued operations retain their normal ordering. */
     uint32_t tail=U32(h,0x1218),head=U32(h,0x121c);
     if(tail!=head) {
@@ -229,7 +245,7 @@ static int action_pre(DK2ML_Regs *r,void *u) {
            reaching the reload. Consume that command, retaining native run intent. */
         U32(h,0x121c)=head+1; r->scratch[3]=(uint64_t)head+1;
     }
-    r->scratch[0]=h; r->scratch[1]=U32(h,0x1fc)&1; r->scratch[2]=a;
+    r->scratch[0]=h; r->scratch[1]=crouch_walking?0:U32(h,0x1fc)&1; r->scratch[2]=a;
     return DK2ML_CALL_ORIGINAL;
 }
 static void action_post(DK2ML_Regs *r,void *u) {
@@ -247,7 +263,8 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     if(!enabled || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
-    if(!eligible(h) || U32(h,0x1218)!=U32(h,0x121c)) return DK2ML_CALL_ORIGINAL;
+    bool crouch_walking=crouch_walking_at_reload(h,a);
+    if((!crouch_walking && !eligible(h)) || U32(h,0x1218)!=U32(h,0x121c)) return DK2ML_CALL_ORIGINAL;
     /* Use the game's normal reload handler, including voice, timing and network event.
        A local non-waiting command avoids injecting stop/resume or crouch commands. */
     uint64_t command[15]={0};
@@ -256,11 +273,14 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
         (running_transition_human==h && running_transition_action==a);
     uint32_t state=U32(a,0x188);
     uint32_t inherited_locks=state>=1 && state<=3 && U32(h,0x200)==0?(U32(h,0x1fc)&0x18):0;
+    /* DoAction may already have set the stop flag for this waypoint.
+       Start the magazine reload with the crouch gait still active. */
+    if(crouch_walking) U32(h,0x1fc)&=~1u;
     uint32_t previous_flags=U32(h,0x1fc);
     process_reload((void *)h,command);
     if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
-    if(reloading(h)) {
+    if(magazine_reloading(h)) {
         release_retired_pie_view(h);watch_facing(h);
         for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) facing_watch[i].reload_locks|=inherited_locks;
     } else cleanup_native_reload_locks(h,inherited_locks);
@@ -346,6 +366,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
 #else
     bool v114b=false;
 #endif
+    crouched_waypoint_reloads=v114b;
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
     imgui_button=modern&&!v114b?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
