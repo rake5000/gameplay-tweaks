@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.11-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.12-dev.
 
 ## Compatibility
 
@@ -83,3 +83,5 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 0.4.8 makes Moving Suppression's aiming radius affect the area of fire while retaining the game's weapon and trooper spread. Friendly Fire Prevention keeps the weapon raised when a visible HVT blocks a shot, allows fire over crouching HVTs at another target, and ignores HVTs screened by solid cover. Reloading on the move retains upper body turning and clears the reload icon on completion. The brief stop at a planned reload waypoint remains a known issue.
 
 0.4.9-dev adds optional minimum-pan contact framing and optional zoom-out fallback. The selected enemy uses the established nearest-to-camera policy; its nearest living controllable actual spotter is selected from the server visibility list, regardless of Wait for clear. Both new options default on; turning off Keep spotter in frame restores legacy enemy-centered pan. Uses the 114-B native camera movement queue and the optional new Tactical Orbit Camera contact framing export; older TOC builds retain legacy pan. Camera projection/spotter integration and stock zoom behavior require local exact-build and in-game validation. No continuous camera takeover or replay changes. This candidate ports the original contact-framing change onto the 0.4.8 release, retaining the intervening 0.4.7 and 0.4.8 improvements.
+
+0.4.12-dev adds a Camera framing mode selector to Pause On Contact: Minimum movement (default), Balanced, Enemy-biased (70% toward enemy), Enemy-focused, and Enemy only (legacy). The first four use the same minimum zoom and viewport constraints; their preferred focal point differs. Existing KeepSpotterInFrame settings migrate automatically; AutoZoomOut remains independent. TOC 1.0.20-dev supports all modes via a new export; older TOC uses the previous minimum movement integration. Native and in-game validation pending.

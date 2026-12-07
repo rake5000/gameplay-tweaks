@@ -29,6 +29,26 @@ int main(void){
     assert(frame_contact(&c,e,s,true,&o)&&!o.both&&close_to(o.extra,2)&&visible(c,o,e));
     c=camera(90,-90,10,90,1,30);e=(FramePoint){0,0,10};s=(FramePoint){0,0,0};
     assert(frame_contact(&c,e,s,true,&o)&&o.both&&close_to(o.dx,0)&&close_to(o.dz,2));
+    /* Distinct focal preferences at a wide zoom and constrained framing. */
+    c=camera(0,-90,10,90,1,30);
+    e=(FramePoint){6,0,0};s=(FramePoint){-2,0,0};
+    const double expected[]={0,2,3.6,6};
+    for(int mode=FRAME_MINIMUM;mode<=FRAME_ENEMY_FOCUSED;++mode){
+        assert(frame_contact_mode(&c,e,s,true,mode,&o)&&o.both&&close_to(o.extra,0));
+        assert(close_to(o.dx,expected[mode])&&close_to(o.dz,0)&&visible(c,o,e)&&visible(c,o,s));
+    }
+    e.x=10;s.x=0;
+    assert(frame_contact_mode(&c,e,s,true,FRAME_ENEMY_FOCUSED,&o)&&o.both&&close_to(o.dx,8)&&visible(c,o,s));
+    e.x=12;s.x=-12;c.max_extra=2;
+    for(int mode=FRAME_MINIMUM;mode<=FRAME_ENEMY_FOCUSED;++mode){
+        assert(frame_contact_mode(&c,e,s,true,mode,&o)&&!o.both&&close_to(o.extra,2)&&visible(c,o,e));
+        assert(frame_contact_mode(&c,e,s,false,mode,&o)&&!o.both&&close_to(o.extra,0)&&visible(c,o,e));
+    }
+    assert(!frame_contact_mode(&c,e,s,true,FRAME_ENEMY_ONLY,&o));
+    assert(!frame_contact_mode(&c,e,s,true,-1,&o));
+    assert(frame_setting_mode(-1,true)==FRAME_MINIMUM&&frame_setting_mode(-1,false)==FRAME_ENEMY_ONLY);
+    assert(frame_setting_mode(FRAME_ENEMY_BIASED,false)==FRAME_ENEMY_BIASED);
+    assert(frame_setting_mode(99,true)==FRAME_MINIMUM);
     /* Vary yaw, pitch, aspect, zoom, elevation and anchor. Check projection directly. */
     for(int i=0;i<4000;++i){
         c=camera(i*37.0,-25-(i%66),5+i%20,45,(i%3==0)?4.0/3:(i%3==1)?16.0/9:32.0/9,500);
@@ -36,6 +56,14 @@ int main(void){
         e=(FramePoint){sin(i*.37)*25+17,(i%5)*.2,cos(i*.51)*25-11};
         s=(FramePoint){cos(i*.29)*25+17,(i%7)*.2,sin(i*.17)*25-11};
         assert(frame_contact(&c,e,s,true,&o)&&o.both&&o.extra>=0&&visible(c,o,e)&&visible(c,o,s));
+        FrameResult preferred;
+        for(int mode=FRAME_MINIMUM;mode<=FRAME_ENEMY_FOCUSED;++mode){
+            assert(frame_contact_mode(&c,e,s,true,mode,&preferred)&&preferred.both);
+            assert(close_to(preferred.extra,o.extra)&&visible(c,preferred,e)&&visible(c,preferred,s));
+            if(mode==FRAME_MINIMUM)assert(preferred.dx==o.dx&&preferred.dz==o.dz&&preferred.extra==o.extra);
+            assert(frame_contact_mode(&c,e,s,false,mode,&preferred)&&preferred.extra==0&&visible(c,preferred,e));
+            if(preferred.both)assert(visible(c,preferred,s));
+        }
         double x,z;FramePoint p[]={e,s};
         if(o.extra>.01)assert(!frame_solve(&c,p,2,o.extra-.01,&x,&z));
         else if(o.extra==0)assert(frame_solve(&c,p,2,0,&x,&z));
@@ -49,4 +77,5 @@ int main(void){
     c.sx=NAN;assert(!frame_contact(&c,e,s,true,&o));
     c=camera(0,-90,10,90,1,30);c.right.x=2;assert(!frame_contact(&c,e,s,true,&o));
     puts("PASS: matrix-based contact framing; 4000 cases, zoom minimality, invalid projection/basis");
+    puts("PASS: four framing preferences, common zoom, viewport containment, legacy setting migration");
 }

@@ -92,3 +92,36 @@ static inline bool frame_contact(const FrameCamera *c,FramePoint enemy,FramePoin
     if(!both&&!frame_solve(c,points,1,extra,&x,&z))return false;
     *out=(FrameResult){x,z,extra,both};return true;
 }
+
+/* Stable numeric values shared by the settings and versioned TOC export. */
+enum {
+    FRAME_MINIMUM=0, FRAME_BALANCED=1, FRAME_ENEMY_BIASED=2,
+    FRAME_ENEMY_FOCUSED=3, FRAME_ENEMY_ONLY=4, FRAME_MODE_COUNT=5
+};
+static inline int frame_setting_mode(int saved,bool legacy_keep){
+    return saved>=0&&saved<FRAME_MODE_COUNT?saved:(legacy_keep?FRAME_MINIMUM:FRAME_ENEMY_ONLY);
+}
+/* All modes share the original minimum-zoom solution. Project a preferred
+ * world-space focal point onto the camera's center ray by horizontal pan,
+ * then find the closest feasible pan to that preference. Neither actor can
+ * leave the safe viewport merely to satisfy the preference. */
+static inline bool frame_contact_mode(const FrameCamera *c,FramePoint enemy,FramePoint spotter,
+        bool allow_zoom,int mode,FrameResult *out){
+    if(mode<FRAME_MINIMUM||mode>FRAME_ENEMY_FOCUSED||
+       !frame_contact(c,enemy,spotter,allow_zoom,out))return false;
+    if(mode==FRAME_MINIMUM||!out->both)return true;
+    double weight=mode==FRAME_BALANCED?.5:mode==FRAME_ENEMY_BIASED?.7:1.0;
+    FramePoint focus={spotter.x+(enemy.x-spotter.x)*weight,
+        spotter.y+(enemy.y-spotter.y)*weight,spotter.z+(enemy.z-spotter.z)*weight};
+    double height=(focus.y-c->eye.y)/c->back.y;
+    double dx=focus.x-c->eye.x-height*c->back.x;
+    double dz=focus.z-c->eye.z-height*c->back.z;
+    if(!isfinite(dx)||!isfinite(dz))return true;
+    FrameCamera shifted=*c;
+    shifted.eye.x+=dx;shifted.eye.z+=dz;
+    FramePoint points[]={enemy,spotter};double x,z;
+    if(frame_solve(&shifted,points,2,out->extra,&x,&z)){
+        out->dx=dx+x;out->dz=dz+z;
+    }
+    return true;
+}
