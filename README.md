@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.12-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.13-dev.
 
 ## Compatibility
 
@@ -85,3 +85,5 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 0.4.9-dev adds optional minimum-pan contact framing and optional zoom-out fallback. The selected enemy uses the established nearest-to-camera policy; its nearest living controllable actual spotter is selected from the server visibility list, regardless of Wait for clear. Both new options default on; turning off Keep spotter in frame restores legacy enemy-centered pan. Uses the 114-B native camera movement queue and the optional new Tactical Orbit Camera contact framing export; older TOC builds retain legacy pan. Camera projection/spotter integration and stock zoom behavior require local exact-build and in-game validation. No continuous camera takeover or replay changes. This candidate ports the original contact-framing change onto the 0.4.8 release, retaining the intervening 0.4.7 and 0.4.8 improvements.
 
 0.4.12-dev adds a Camera framing mode selector to Pause On Contact: Minimum movement (default), Balanced, Enemy-biased (70% toward enemy), Enemy-focused, and Enemy only (legacy). The first four use the same minimum zoom and viewport constraints; their preferred focal point differs. Existing KeepSpotterInFrame settings migrate automatically; AutoZoomOut remains independent. TOC 1.0.20-dev supports all modes via a new export; older TOC uses the previous minimum movement integration. Native and in-game validation pending.
+
+0.4.13-dev prevents vertical character cropping in the four dual-character contact framing modes by fitting each entity origin and a point 1.9 m above it. Balanced and enemy-weighted preferences use torso height (1.0 m). When both cannot fit, prioritize the enemy's vertical extent, then its torso. Enemy only, settings, camera limits and existing transitions remain unchanged. Pair with Tactical Orbit Camera 1.0.21-dev for the new height-aware behavior while TOC owns the camera. Focused shared C tests passed on Linux; Windows and in-game validation pending.

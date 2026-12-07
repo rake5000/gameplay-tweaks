@@ -26,7 +26,8 @@ static inline void frame_candidate(const FramePlane *p,int n,double x,double z,d
 }
 static inline bool frame_solve(const FrameCamera *c,const FramePoint *points,int count,double extra,double *u,double *v){
     const double tx=(1-2*c->margin)/c->sx,ty=(1-2*c->margin)/c->sy;
-    FramePlane p[10];int n=0;
+    if(count<1||count>4)return false;
+    FramePlane p[20];int n=0;
     for(int i=0;i<count;++i){
         FramePoint delta={points[i].x-c->eye.x,points[i].y-c->eye.y,points[i].z-c->eye.z};
         double r=frame_dot(c->right,delta),up=frame_dot(c->up,delta),depth=extra-frame_dot(c->back,delta);
@@ -75,22 +76,29 @@ static inline bool frame_from_view(const float view[16],const float projection[1
     if(!frame_valid(&c))return false;
     *out=c;return true;
 }
-static inline bool frame_contact(const FrameCamera *c,FramePoint enemy,FramePoint spotter,bool allow_zoom,FrameResult *out){
-    if(!out||!frame_valid(c)||!frame_finite(enemy)||!frame_finite(spotter))return false;
-    FramePoint points[]={enemy,spotter};double extra=0,x=0,z=0;
-    bool both=frame_solve(c,points,2,0,&x,&z);
+static inline bool frame_fit(const FrameCamera *c,const FramePoint *points,int count,
+        int enemy_count,FramePoint enemy_fallback,bool allow_zoom,FrameResult *out){
+    if(!out||!frame_valid(c)||count<1||count>4||enemy_count<1||enemy_count>count||!frame_finite(enemy_fallback))return false;
+    for(int i=0;i<count;++i)if(!frame_finite(points[i]))return false;
+    double extra=0,x=0,z=0;
+    bool both=frame_solve(c,points,count,0,&x,&z);
     if(!both&&allow_zoom&&c->max_extra>0){
         double low=0,high=c->max_extra;
-        if(frame_solve(c,points,2,high,&x,&z)){
+        if(frame_solve(c,points,count,high,&x,&z)){
             for(int i=0;i<48;++i){double mid=(low+high)*.5;
-                if(frame_solve(c,points,2,mid,&x,&z))high=mid;else low=mid;}
+                if(frame_solve(c,points,count,mid,&x,&z))high=mid;else low=mid;}
             /* Headroom for rounding to native float positions. */
             extra=fmin(c->max_extra,high+1e-5*fmax(1.0,high));
-            both=frame_solve(c,points,2,extra,&x,&z);
+            both=frame_solve(c,points,count,extra,&x,&z);
         }else extra=high;
     }
-    if(!both&&!frame_solve(c,points,1,extra,&x,&z))return false;
+    if(!both&&!frame_solve(c,points,enemy_count,extra,&x,&z)&&
+       !frame_solve(c,&enemy_fallback,1,extra,&x,&z))return false;
     *out=(FrameResult){x,z,extra,both};return true;
+}
+static inline bool frame_contact(const FrameCamera *c,FramePoint enemy,FramePoint spotter,bool allow_zoom,FrameResult *out){
+    FramePoint points[]={enemy,spotter};
+    return frame_fit(c,points,2,1,enemy,allow_zoom,out);
 }
 
 /* Stable numeric values shared by the settings and versioned TOC export. */
@@ -101,26 +109,32 @@ enum {
 static inline int frame_setting_mode(int saved,bool legacy_keep){
     return saved>=0&&saved<FRAME_MODE_COUNT?saved:(legacy_keep?FRAME_MINIMUM:FRAME_ENEMY_ONLY);
 }
-/* All modes share the original minimum-zoom solution. Project a preferred
- * world-space focal point onto the camera's center ray by horizontal pan,
- * then find the closest feasible pan to that preference. Neither actor can
- * leave the safe viewport merely to satisfy the preference. */
+/* Conservative standing height relative to the entity origin. This covers
+ * vertical extent, not the full animated mesh or weapon. */
+#define FRAME_BODY_HEIGHT 1.9
+#define FRAME_TORSO_HEIGHT 1.0
+static inline FramePoint frame_raise(FramePoint p,double height){p.y+=height;return p;}
+/* All modes share the minimum-zoom solution for both vertical segments.
+ * Center preferences use torso height; the four endpoints are constraints.
+ * If both cannot fit, keep the full enemy segment if possible, otherwise
+ * prioritize its torso. */
 static inline bool frame_contact_mode(const FrameCamera *c,FramePoint enemy,FramePoint spotter,
         bool allow_zoom,int mode,FrameResult *out){
+    FramePoint points[]={enemy,frame_raise(enemy,FRAME_BODY_HEIGHT),spotter,frame_raise(spotter,FRAME_BODY_HEIGHT)};
     if(mode<FRAME_MINIMUM||mode>FRAME_ENEMY_FOCUSED||
-       !frame_contact(c,enemy,spotter,allow_zoom,out))return false;
+       !frame_fit(c,points,4,2,frame_raise(enemy,FRAME_TORSO_HEIGHT),allow_zoom,out))return false;
     if(mode==FRAME_MINIMUM||!out->both)return true;
     double weight=mode==FRAME_BALANCED?.5:mode==FRAME_ENEMY_BIASED?.7:1.0;
     FramePoint focus={spotter.x+(enemy.x-spotter.x)*weight,
-        spotter.y+(enemy.y-spotter.y)*weight,spotter.z+(enemy.z-spotter.z)*weight};
+        spotter.y+(enemy.y-spotter.y)*weight+FRAME_TORSO_HEIGHT,spotter.z+(enemy.z-spotter.z)*weight};
     double height=(focus.y-c->eye.y)/c->back.y;
     double dx=focus.x-c->eye.x-height*c->back.x;
     double dz=focus.z-c->eye.z-height*c->back.z;
     if(!isfinite(dx)||!isfinite(dz))return true;
     FrameCamera shifted=*c;
     shifted.eye.x+=dx;shifted.eye.z+=dz;
-    FramePoint points[]={enemy,spotter};double x,z;
-    if(frame_solve(&shifted,points,2,out->extra,&x,&z)){
+    double x,z;
+    if(frame_solve(&shifted,points,4,out->extra,&x,&z)){
         out->dx=dx+x;out->dz=dz+z;
     }
     return true;
