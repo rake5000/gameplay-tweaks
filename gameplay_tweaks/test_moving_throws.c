@@ -1,5 +1,8 @@
 #undef NDEBUG
 #include <assert.h>
+#include <stdbool.h>
+static bool test_local_session=true;
+bool gameplay_hvt_local_session(void) { return test_local_session; }
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>
@@ -8,7 +11,7 @@ int main(void) {
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);
     assert(h && a && server && item);
-    uintptr_t actions[2]={a,0};
+    uintptr_t actions[3]={a,0,0};
     server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
     U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
     U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
@@ -113,6 +116,135 @@ int main(void) {
     --U(item,0x3c);
     assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL &&
            finish_regs.rax==1 && U(a,0x13c)==ACTION_THROW);
+    /* Queue movement after a stationary throw has already started. */
+    U(a,0x188)=0; U(h,0x1fc)=0; U(h,0x204)=0;
+    U(h,0x180)=U(h,0x15c); U(h,0x121c)=U(h,0x1218)=first;
+    /* The collision sees no STAND bit even though there is no route. */
+    collision_pre(&collision,NULL);
+    assert(entering_from_movement==a);
+    U(h,0x1fc)=STAND;
+    grenade_action_pre(&action_regs,NULL);
+    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY));
+    collision_post(&collision,NULL);
+    U(a,0x188)=1; U(h,0x1218)=first+5;
+    action_post(&action_regs,NULL);
+    Throw *stationary=find_throw(h);
+    assert(stationary && stationary->stationary_start);
+    /* Observed in game: G can arrive while command 1 is still active. */
+    U(h,0x121c)=first+1;
+    movement_pre(&move_regs,NULL);
+    assert((U(h,0x1fc)&STAND) && !stationary->late_walk_started);
+    U(h,0x180)=20;
+    uintptr_t run=(uintptr_t)calloc(1,0x200), second=(uintptr_t)calloc(1,0x200);
+    assert(run && second);
+    actions[1]=run; U(h,0x1538)=2;
+    U(run,0x16c)=1;
+    U(run,0x184)=U(h,0x15c);
+    assert(!can_walk_during_throw(stationary));
+    U(run,0x13c)=ACTION_SPRINT; U(run,0x174)=1;
+    assert(!can_walk_during_throw(stationary));
+    U(run,0x174)=0; U(run,0x170)=2;
+    assert(!can_walk_during_throw(stationary));
+    U(run,0x170)=0;
+    actions[2]=second; U(h,0x1538)=3;
+    U(second,0x184)=U(h,0x15c)+1;
+    assert(!can_walk_during_throw(stationary));
+    U(h,0x1538)=2;
+    snapshot_pre(&move_regs,NULL);
+    assert(!(U(h,0x1fc)&STAND) && !stationary->late_walk_started);
+    movement_post(&move_regs,NULL);
+    assert(U(h,0x1fc)&STAND);
+    V(h,0x6c)=(Vec3){4,0.5f,1};
+    movement_pre(&move_regs,NULL);
+    assert(!(U(h,0x1fc)&STAND) && stationary->late_walk_started);
+    /* The GUI path retypes an existing waypoint before server creation. */
+    uintptr_t game_client=(uintptr_t)calloc(1,0x400), wheel=(uintptr_t)calloc(1,0x400);
+    uintptr_t active_client=(uintptr_t)calloc(1,0x280), path_client=(uintptr_t)calloc(1,0x280);
+    uintptr_t gui[2]={0,wheel}, waypoint_table[2]={0,456};
+    struct {uintptr_t owner; float cursor[2]; uint32_t action, item;} params={wheel,{0},ACTION_SPRINT,0};
+    assert(game_client && wheel && active_client && path_client);
+    run_client_slot=&game_client; run_potential_slot=&path_client; run_waypoint_type=456;
+    P(game_client,0x2e8+16)=active_client; P(game_client,0x2e8+24)=path_client;
+    P(active_client,0)=(uintptr_t)waypoint_table; P(path_client,0)=(uintptr_t)waypoint_table;
+    U(active_client,0x220)=U(path_client,0x220)=1;
+    U(active_client,0x1f0)=ACTION_THROW;
+    DK2ML_Regs click={.rcx=(uintptr_t)gui,.rdx=81,.r8=(uintptr_t)&params};
+    U(wheel,856)=3; U(path_client,0x238)=1;
+    assert(defer_body_run_pre(&click,NULL)==DK2ML_CALL_ORIGINAL && !stationary->deferred_run);
+    U(wheel,856)=2; test_local_session=false;
+    assert(defer_body_run_pre(&click,NULL)==DK2ML_CALL_ORIGINAL);
+    test_local_session=true; params.action=1;
+    assert(defer_body_run_pre(&click,NULL)==DK2ML_CALL_ORIGINAL);
+    params.action=ACTION_SPRINT;
+    U(active_client,0x228)=4;
+    actions[2]=second; U(h,0x1538)=3;
+    assert(!can_walk_during_throw(stationary));
+    ++U(h,0x1218);
+    assert(defer_body_run_pre(&click,NULL)==DK2ML_SKIP_ORIGINAL && click.rax==1 && stationary->deferred_run);
+    --U(h,0x1218); actions[2]=0; U(h,0x1538)=2;
+    assert(U(active_client,0x1f0)==ACTION_THROW && find_throw(h)==stationary && U(h,0x121c)==first+1);
+    free((void *)game_client); free((void *)wheel); free((void *)active_client); free((void *)path_client);
+    movement_post(&move_regs,NULL);
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_CALL_ORIGINAL);
+    U(h,0x121c)=first+2;
+    V(cmd_regs.rdx,0x10)=(Vec3){4,1.5f,1};
+    V(h,0x6c)=(Vec3){4.5f,0.625f,0.75f};
+    throw_command_pre(&cmd_regs,NULL);
+    Vec3 stationary_origin=V(cmd_regs.rdx,0x10), release_target=V(item,0x50);
+    assert(stationary_origin.x==4.5f && stationary_origin.y==1.625f && stationary_origin.z==0.75f);
+    V(item,0x40)=stationary_origin;
+    V(h,0x6c)=(Vec3){5,0.75f,0.5f};
+    release_for_item(&release_regs,item,false);
+    release_for_item(&release_regs,item,false);
+    assert(stationary->released && !stationary->windup_seen);
+    Vec3 late_origin=V(item,0x40);
+    assert(late_origin.x==stationary_origin.x+0.5f && late_origin.y==stationary_origin.y+0.125f &&
+           late_origin.z==stationary_origin.z-0.25f);
+    assert(memcmp(&release_target,(const void *)(item+0x50),sizeof(Vec3))==0);
+    U(h,0x180)=U(h,0x15c);
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(!stationary->deferred_run);
+    U(h,0x180)=20;
+    stationary->deferred_run=true;
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==0);
+    U(h,0x121c)=first+5;
+    /* This Run was consumed by the GUI, so there is no duplicate to insert. */
+    actions[1]=0; U(h,0x1538)=1;
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==0);
+    assert(U(a,0x13c)==ACTION_SPRINT && (U(h,0x1fc)&SPRINT) && U(h,0x204)==70);
+    U(a,0x13c)=ACTION_THROW; U(h,0x1fc)=STAND; U(h,0x204)=0;
+    actions[1]=actions[2]=0; U(h,0x1538)=1;
+    free((void *)run); free((void *)second);
+
+    /* Plan a Run on the path before a stationary throw starts. The path
+       action remains native, and the active throw owns the walk until done. */
+    uintptr_t planned_run=(uintptr_t)calloc(1,0x200);
+    assert(planned_run);
+    actions[1]=planned_run; U(h,0x1538)=2;
+    U(planned_run,0x13c)=ACTION_SPRINT; U(planned_run,0x16c)=1;
+    U(planned_run,0x184)=U(h,0x15c)+1;
+    U(h,0x180)=20; U(h,0x1fc)=STAND;
+    U(a,0x188)=0; U(h,0x121c)=U(h,0x1218)=first;
+    U(planned_run,0x174)=1;
+    grenade_action_pre(&action_regs,NULL);
+    assert(!action_regs.scratch[0]);
+    U(planned_run,0x174)=0;
+    grenade_action_pre(&action_regs,NULL);
+    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY));
+    U(a,0x188)=1; U(h,0x1218)=first+5;
+    action_post(&action_regs,NULL);
+    Throw *planned=find_throw(h);
+    assert(planned && planned->stationary_start);
+    movement_pre(&move_regs,NULL);
+    assert(!(U(h,0x1fc)&STAND) && planned->late_walk_started);
+    movement_post(&move_regs,NULL);
+    planned->released=true; U(h,0x121c)=first+5;
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==1);
+    assert(!(U(h,0x1fc)&SPRINT) && actions[1]==planned_run &&
+           U(planned_run,0x13c)==ACTION_SPRINT && U(planned_run,0x170)==0);
+    actions[1]=0; U(h,0x1538)=1;
+    free((void *)planned_run);
+
     assert(miss_radius(3.0f)==0.0f && fabsf(miss_radius(10.0f)-1.2f*7.0f/17.0f)<1e-6f);
     assert(fabsf(miss_radius(20.0f)-1.2f)<1e-6f && miss_radius(25.0f)==miss_radius(20.0f));
     precise_distance=20.0f;assert(miss_radius(25.0f)==0.0f);precise_distance=3.0f;
@@ -145,6 +277,6 @@ int main(void) {
     release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
     V(item,0x40)=(Vec3){0,1,0};max_miss=0.0f;
     release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
-    puts("PASS: removed go code, planned throw geometry, walking snapshot scope, animation blend, release and sprint handoff");
+    puts("PASS: removed go code, planned throw geometry, walking snapshot scope, animation blend, release, on-body and preplanned Run with native sprint handoff");
     puts("PASS: linear spread, independent standing spread, target restoration, door and corner exclusions");
 }

@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.6.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.7.
 
 ## Compatibility
 
@@ -75,5 +75,7 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 `main` contains Workshop-ready releases; `dev` contains validated development candidates. Installers select the highest version on these branch heads, preferring the stable release over a development build with the same version number. Experimental `test/*` branches are excluded from automatic selection. Exact candidate validation remains mandatory before promotion; the installer must not silently fall back to an older version.
 
 0.4.5 is the release of the 0.4.5-dev display-name update, retaining the user-confirmed 0.4.4-dev gameplay behavior.
+
+0.4.7 lets a trooper begin walking during an ordinary stationary grenade throw when a move is queued during the animation. If the move begins with a Run waypoint, the trooper walks while throwing and the game starts the queued run after the throw. On 114-B, Run on the active grenade waypoint is deferred until the throw and weapon restore finish. This covers the wheel button and the QOL G hotkey, which share the same native event. Run on a separate path waypoint retains its normal behavior. The launch position follows the trooper without retargeting the throw. In-game testing on 114-B confirmed walking after a move is queued during a stationary throw, Run placed directly on the trooper during the throw, and Run placed on the path before the throw begins.
 
 0.4.6 relocates `DK2FriendlyFiringLanes.ini` to the Friendly Fire Prevention Modloader configuration directory. An existing game-root INI is migrated when no destination file exists; existing destination settings are never overwritten. No other gameplay behavior changes. The 0.4.6-dev candidate passed local regression and exact-build validation and all seven in-game acceptance checks on 114-B.

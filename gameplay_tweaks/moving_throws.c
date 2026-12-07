@@ -8,18 +8,21 @@
 #include "waypoint_movement.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, SPRINT=0x40 };
+enum { START_FROM_RUN=1, START_STATIONARY=2 };
 typedef struct Vec3 { float x,y,z; } Vec3;
 typedef struct Throw {
     uintptr_t human, action, item;
     uint32_t human_id, action_id, first_command, end_command;
     uint32_t slot, initial_count;
     Vec3 initial_position, windup_position;
-    bool resume_running, windup_seen, released;
+    bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
 } Throw;
 
 static const DK2ML_API *api;
 static uintptr_t image;
-static const uintptr_t *server_slot;
+static const uintptr_t *server_slot, *run_client_slot, *run_potential_slot;
+static uintptr_t run_waypoint_type;
+extern bool gameplay_hvt_local_session(void);
 static uintptr_t grenade_launch_return;
 static bool inline_clip_names;
 static int clip_mask_offset=0x18, clip_additive_offset=0x50;
@@ -88,7 +91,6 @@ static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
     if(U(a,0x174)!=0 || (U(a,0x170)&7)!=2) return "synchronized or inactive action";
     if(!ordinary_target(U(a,0x140))) return "special throw target";
     if(U(h,0x1230)!=0) return "mounted unit";
-    if(U(h,0x15c)>=U(h,0x180)) return "no path after the throw";
     return geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150));
 }
 
@@ -112,19 +114,51 @@ static void collision_post(DK2ML_Regs *r,void *user) {
     entering_from_movement=r->scratch[1];
 }
 
+static bool queued_run_for(uintptr_t h,uintptr_t next) {
+    return next && U(next,0x13c)==ACTION_SPRINT && U(next,0x16c)==U(h,0x10) &&
+           U(next,0x174)==0 && !(U(next,0x170)&3);
+}
+
+static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
+    uintptr_t list=P(h,0x1530);
+    uint32_t count=U(h,0x1538);
+    if(!list || count<2 || count>256 || P(list,0)!=active) return 0;
+    for(uint32_t i=1;i<count;i++) {
+        uintptr_t next=P(list,i*8);
+        if(next && !(U(next,0x170)&1)) return next;
+    }
+    return 0;
+}
+
 static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
     r->scratch[0]=0;
     if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=find_entity(U(a,0x16c));
     const char *why=throw_exclusion(h,a);
-    if(!why && (U(h,0x1fc)&STAND) && !(collision_start && entering_from_movement==a)) why="existing stop";
+    bool stationary_start=false;
+    if(!why) {
+        bool standing=(U(h,0x1fc)&STAND)!=0;
+        bool has_path=U(h,0x15c)<U(h,0x180);
+        bool started_while_moving=collision_start && entering_from_movement==a;
+        /* Collision can report movement while the path is already empty.
+           Preserve tracking for that stationary throw. With a route, an
+           ungated queued Run also allows a true standing start. */
+        stationary_start=standing && !has_path;
+        if(standing && has_path && !started_while_moving) {
+            uintptr_t next=next_pending_action(h,a);
+            stationary_start=queued_run_for(h,next) && U(next,0x184)>=U(h,0x15c);
+        }
+        if(!stationary_start && (!has_path || (standing && !started_while_moving)))
+            why="no eligible movement";
+    }
     if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
     if(why)return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=h;
     r->scratch[1]=a;
     r->scratch[2]=U(h,0x1218);
-    r->scratch[3]=entering_from_run==a;
+    r->scratch[3]=(entering_from_run==a?START_FROM_RUN:0) |
+                  (stationary_start?START_STATIONARY:0);
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -151,7 +185,8 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .action_id=U(a,0x10),.first_command=first,.end_command=tail,
             .slot=slot,.initial_count=U(item,0x3c),
             .initial_position=V(h,0x6c),
-            .resume_running=r->scratch[3]!=0};
+            .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
+            .stationary_start=(r->scratch[3]&START_STATIONARY)!=0};
         return;
     }
 }
@@ -166,18 +201,61 @@ static bool room_before_next_action(const Throw *t) {
     uintptr_t h=t->human,list=P(h,0x1530);
     uint32_t count=U(h,0x1538), index=U(h,0x15c);
     if(!list || !count || count>256 || P(list,0)!=t->action) return false;
+    bool first_pending=true;
     for(uint32_t i=1;i<count;i++) {
         uintptr_t next=P(list,i*8);
         if(!next || (U(next,0x170)&1)) continue;
-        /* Hand back to vanilla before crossing a second action waypoint. */
-        if(U(next,0x184)<=index+1) return false;
+        /* Native collision cannot start a second action behind an active
+           throw. The next plain Run can remain queued while he walks. */
+        bool late_run=first_pending && queued_run_for(h,next);
+        first_pending=false;
+        if(!late_run && U(next,0x184)<=index+1) return false;
     }
     return true;
 }
 
 static bool can_walk_during_throw(const Throw *t) {
+    /* A late route can begin during the native weapon switch, before
+       the grenade command reaches the front of the same owned queue. */
     return t && U(t->action,0x174)==0 && own_queue(t) &&
            U(t->human,0x15c)<U(t->human,0x180) && room_before_next_action(t);
+}
+
+/* G and a wheel click both enter WaypointMenu_OnEvent. The click can
+   retype the active throw in place, before server waypoint creation. */
+static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    if(!enabled || (uint32_t)r->rdx!=81 || !r->rcx || !r->r8 ||
+       U(r->r8,0x10)!=ACTION_SPRINT || !server_slot || !run_client_slot ||
+       !run_potential_slot || !gameplay_hvt_local_session()) return DK2ML_CALL_ORIGINAL;
+    uintptr_t wheel=P(r->rcx,8),client=*run_client_slot;
+    if(!wheel || !client) return DK2ML_CALL_ORIGINAL;
+    uint32_t id=U(wheel,856);
+    if(!id || id>=100001) return DK2ML_CALL_ORIGINAL;
+    uintptr_t waypoint=P(client,0x2e8+(uintptr_t)id*8);
+    if(!waypoint || !P(waypoint,0) || P(P(waypoint,0),8)!=run_waypoint_type)
+        return DK2ML_CALL_ORIGINAL;
+    uint32_t owner=U(waypoint,0x220);
+    uintptr_t h=find_entity(owner);
+    Throw *t=h?find_throw(h):NULL;
+    bool active_throw=t && id==t->action_id;
+    bool potential=waypoint==*run_potential_slot;
+    bool body_potential=false;
+    if(t && potential) {
+        int32_t requested=(int32_t)U(waypoint,0x238), index=(int32_t)U(h,0x15c);
+        Vec3 body=V(h,0x6c), origin=V(waypoint,0x22c);
+        body_potential=requested<=index && hypotf(origin.x-body.x,origin.z-body.z)<=0.5f;
+    }
+    /* Do not let Run retype the exact live throw. Its identity is already
+       checked by find_throw. Require an available route and owned commands
+       for the less precise match against a potential waypoint on the body. */
+    bool defer=t && t->human_id==owner && U(t->action,0x174)==0 &&
+               (active_throw || (body_potential && t->stationary_start &&
+                                 own_queue(t) && U(h,0x15c)<U(h,0x180)));
+    if(!defer) return DK2ML_CALL_ORIGINAL;
+    t->deferred_run=true;
+    DK2ML_SetResult(r,1);
+    return DK2ML_SKIP_ORIGINAL;
 }
 
 static int client_update_pre(DK2ML_Regs *r,void *user) {
@@ -239,16 +317,27 @@ static void blend_post(DK2ML_Regs *r,void *user) {
     P(clips,8)=r->scratch[2];
 }
 
-static int movement_pre(DK2ML_Regs *r,void *user) {
-    (void)user;
+static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     r->scratch[0]=0;
     if(!enabled) return DK2ML_CALL_ORIGINAL;
     Throw *t=find_throw(r->rcx);
-    if(can_walk_during_throw(t) && (U(t->human,0x1fc)&STAND)) {
+    if(!can_walk_during_throw(t)) return DK2ML_CALL_ORIGINAL;
+    if(update_movement && t->stationary_start && !t->late_walk_started && !t->released) {
+        /* Native windup already chose its launch origin. Measure movement
+           from the transition and move that origin only at release. */
+        t->windup_position=V(t->human,0x6c);
+        t->late_walk_started=true;
+    }
+    if(U(t->human,0x1fc)&STAND) {
         r->scratch[0]=t->human;
         U(t->human,0x1fc)&=~(uint32_t)STAND;
     }
     return DK2ML_CALL_ORIGINAL;
+}
+
+static int movement_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    return enable_throw_walk(r,true);
 }
 static void movement_post(DK2ML_Regs *r,void *user) {
     (void)user;
@@ -258,23 +347,30 @@ static void movement_post(DK2ML_Regs *r,void *user) {
 static int snapshot_pre(DK2ML_Regs *r,void *user) {
     /* The snapshot queries GetMoveSpeed again, outside the movement hook.
        Report the same walking speed while this throw can advance. */
-    return movement_pre(r,user);
+    (void)user;
+    return enable_throw_walk(r,false);
 }
 
 static int throw_command_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     Throw *t=find_throw(r->rcx);
-    if(t && own_queue(t) && U(t->human,0x121c)==t->first_command+2 &&
-       command(t->human,t->first_command+2)==r->rdx &&
+    if(t && (!t->stationary_start || t->late_walk_started) && own_queue(t) &&
+       U(t->human,0x121c)==t->first_command+2 && command(t->human,t->first_command+2)==r->rdx &&
        P(t->human,0x1398)==t->item && U(r->rdx,4)==0) {
-        Vec3 origin=V(r->rdx,0x10);
-        t->windup_position=V(t->human,0x6c);
-        /* A ground-level offset now pointing back at the waypoint would
-           make native windup face backwards. A centered origin has native
-           windup use the target vector instead. Keep launch height. */
-        origin.x=t->windup_position.x;
-        origin.y+=t->windup_position.y-t->initial_position.y;
-        origin.z=t->windup_position.z;
+        Vec3 origin=V(r->rdx,0x10), pos=V(t->human,0x6c);
+        if(t->stationary_start) {
+            /* Walking began before native windup. Apply the movement so
+               far here, then measure only the remaining motion at release. */
+            origin.x+=pos.x-t->windup_position.x;
+            origin.y+=pos.y-t->windup_position.y;
+            origin.z+=pos.z-t->windup_position.z;
+        } else {
+            /* Preserve the moving-throw facing and original launch height. */
+            origin.x=pos.x;
+            origin.y+=pos.y-t->initial_position.y;
+            origin.z=pos.z;
+        }
+        t->windup_position=pos;
         V(r->rdx,0x10)=origin;
         t->windup_seen=true;
     }
@@ -338,17 +434,21 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
     bool moving=false;
     for(unsigned i=0;i<64;i++) {
         Throw *t=&throws[i];
-        if(t->item!=item || !t->windup_seen || !action_live(t) || !own_queue(t) ||
+        if(t->item!=item || !action_live(t) || !own_queue(t) ||
            P(t->human,0x1398)!=t->item ||
            U(t->human,0x121c)!=t->first_command+2) continue;
-        Vec3 pos=V(t->human,0x6c);
-        Vec3 *origin=(Vec3 *)(t->item+0x40);
-        origin->x+=pos.x-t->windup_position.x;
-        origin->y+=pos.y-t->windup_position.y;
-        origin->z+=pos.z-t->windup_position.z;
+        if(t->released || (!t->stationary_start && !t->windup_seen)) continue;
+        if(t->windup_seen || t->late_walk_started) {
+            Vec3 pos=V(t->human,0x6c);
+            Vec3 delta={pos.x-t->windup_position.x,pos.y-t->windup_position.y,pos.z-t->windup_position.z};
+            Vec3 *origin=(Vec3 *)(t->item+0x40);
+            origin->x+=delta.x;
+            origin->y+=delta.y;
+            origin->z+=delta.z;
+            moving=!t->stationary_start || delta.x!=0.0f || delta.y!=0.0f || delta.z!=0.0f;
+        }
         t->windup_seen=false;
         t->released=true;
-        moving=true;
         break;
     }
     if(allow_spread) apply_spread(r,item,moving);
@@ -388,6 +488,11 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
     uintptr_t a=r->rcx,h=find_entity(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
     if(!t || t->action!=a || U(a,0x188)!=1 || U(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
+    if(t->stationary_start && (U(h,0x1218)!=t->end_command ||
+       U(h,0x15c)>=U(h,0x180) || !room_before_next_action(t))) {
+        t->deferred_run=false;
+        return DK2ML_CALL_ORIGINAL;
+    }
     /* Verify release through the native inventory decrement as well. The
        recovered command queue can be empty even after cancellation. */
     bool released=t->released || (P(h,0x12c0+t->slot*8)==t->item &&
@@ -400,7 +505,10 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
         DK2ML_SetResult(r,0);
         return DK2ML_SKIP_ORIGINAL;
     }
-    bool resume_running=t->resume_running && U(h,0x15c)<U(h,0x180) &&
+    uintptr_t next=next_pending_action(h,a);
+    bool next_run=queued_run_for(h,next) && U(next,0x184)<=U(h,0x15c)+1;
+    bool resume_running=!next_run && (t->deferred_run || (!t->stationary_start && t->resume_running)) &&
+                        U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
     *t=(Throw){0};
     if(!enabled || !released) return DK2ML_CALL_ORIGINAL;
@@ -550,6 +658,28 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
        api->GetFieldOffset("Grenade","m_throwOrigin")!=0x40 ||
        api->GetFieldOffset("Grenade","m_target")!=0x50 ||
        api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c) return 1;
+    if(v114b) {
+        int64_t click_event=0;
+        run_client_slot=(const uintptr_t *)api->ResolveSymbol("g_pGameClient");
+        run_potential_slot=(const uintptr_t *)api->ResolveSymbol("ActionWP_Client::s_potential");
+        run_waypoint_type=(uintptr_t)api->ResolveSymbol("ActionWP_Client::GetType");
+        if((uintptr_t)run_client_slot!=image+0x1039c60 ||
+           (uintptr_t)run_potential_slot!=image+0x100cf58 ||
+           run_waypoint_type!=image+0x97740 ||
+           api->GetFieldOffset("GUI::Item","m_userData")!=848 ||
+           api->GetFieldOffset("GUI::sUserData","id")!=8 ||
+           api->GetFieldOffset("GUI::sEventParams","owner")!=0 ||
+           api->GetFieldOffset("GUI::sEventParams","iParam1")!=16 ||
+           api->GetFieldOffset("GameCommon","m_entityPool")!=0x2e8 ||
+           api->GetFieldOffset("ActionWP_Client","m_action")!=0x1f0 ||
+           api->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
+           api->GetFieldOffset("sActionWP","gocode")!=0x38 ||
+           api->GetFieldOffset("sActionWP","origin")!=0x3c ||
+           api->GetFieldOffset("sActionWP","wpIndex")!=0x48 ||
+           api->GetEnumValue("GUI::Events::eEventType","GUI_GAME_WAYPOINT_CLICKED",&click_event)!=DK2ML_OK ||
+           click_event!=81 ||
+           !hook("GameGUI::WaypointMenu_OnEvent",0xe4c30,defer_body_run_pre,NULL)) return 1;
+    }
     inline_clip_names=modern;
     clip_mask_offset=modern?0x40:0x18;
     clip_additive_offset=modern?0x78:0x50;
