@@ -1,8 +1,10 @@
 #undef NDEBUG
 #include <assert.h>
 #include <stdbool.h>
+#include <stdint.h>
 static bool test_local_session=true;
 bool gameplay_hvt_local_session(void) { return test_local_session; }
+uint32_t gameplay_reload_completed_run(uintptr_t human) { (void)human; return 0; }
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>

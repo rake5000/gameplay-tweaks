@@ -43,7 +43,7 @@ static int wall_filter(void *entity,uint32_t flags,void *userdata) {
     if((flags&0x0a)!=0x0a)return 0;
     return native_filter_humans(entity,flags,NULL)==2?2:0;
 }
-static bool wall_breaks_buddy_los(unsigned char *shooter,const unsigned char *buddy) {
+static bool solid_cover_separates(unsigned char *shooter,const unsigned char *buddy) {
     unsigned char *world=NULL,*collision=NULL;
     if(!world_slot||!native_raycast||!native_filter_humans||
        !read_at(world_slot,&world,8)||!world||!read_at(world+0x10,&collision,8)||!collision)return false;
@@ -60,6 +60,7 @@ static bool wall_breaks_buddy_los(unsigned char *shooter,const unsigned char *bu
 }
 // Author: Rake5000.
 static bool module_enabled=true;
+static bool game_113,game_114,game_114_b;
 static void reset_runtime_holds(void);
 static float safe_zone_radius=1.0f,*native_close_radius;
 /* Live tunables: only extra lane margin and idle obstruction behavior. */
@@ -182,18 +183,15 @@ static void putint(void *p,size_t o,int v) {memcpy((char *)p+o,&v,4);}
 // The existing native lane helper only reads these proxy fields. Give it one
 // eligible entity at a time, without modifying the real shooter's view list.
 // Enumerate the native human roster: m_entitiesInView excludes friendlies.
-// Surrender and arrest can set the same movement flag as ordinary crouching.
-static bool skip_crouched_hvt(const unsigned char *hvt,int movement_flags) {
-    if(!(movement_flags&0x20)) return false;
-    unsigned char captive_state[2];
-    if(!read_at(hvt+0x151e,captive_state,sizeof captive_state)) return true;
-    return !captive_state[0] && !captive_state[1];
+static bool is_hvt_template(const unsigned char *definition) {
+    unsigned char hvt=0;
+    return definition && read_at(definition+0x37d,&hvt,1) && hvt!=0;
 }
-typedef enum { LANE_SHOT, LANE_IDLE, LANE_HVT_READY } LaneMode;
+typedef enum { LANE_SHOT, LANE_IDLE } LaneMode;
 static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode mode) {
     if(!module_enabled)return NULL;
     unsigned char *aim=ptr(shot,0),*server=NULL;
-    if (!aim || i32(human,0x138)!=0 || (shot[0x4b]&3)) return NULL;
+    if (!aim || i32(human,0x138)!=0 || (shot[game_114?0x53:0x4b]&3)) return NULL;
     if (!read_at(server_slot,&server,8)||!server) return NULL;
     unsigned char *node=NULL,*sentinel=NULL;
     if (!read_at(human_head_slot,&node,8)||!read_at(human_sentinel_slot,&sentinel,8)) return NULL;
@@ -209,32 +207,28 @@ static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode
         unsigned char *other=NULL;unsigned char row[0x200];
         if (!read_at(node+0x18,&other,8)||!other||!read_at(other,row,sizeof(row))) break;
         node=ptr(row,0x120);
-        if (other==human||other==aim) continue;
+        if (other==human) continue;
         one=i32(row,0x10);
         unsigned char *indexed=NULL;
         if (one<0||one>1000000||!read_at(server+0x2e8+(size_t)one*8,&indexed,8)||indexed!=other) continue;
-        // HVTs use body-only blocking, retaining civilian crouching exceptions.
-        int category=i32(row,0x138);bool hvt=false;
-        if (category==1) {
-            unsigned char vip=0;unsigned char *definition=ptr(row,0x20);
-            hvt=definition && read_at(definition+0x37d,&vip,1) && vip!=0;
-        }
-        if ((!hvt && (category!=0 || mode==LANE_HVT_READY)) || !(f32(row,0x28)>0)) continue;
-        if (hvt && skip_crouched_hvt(other,i32(row,0x1fc))) continue;
+        int category=i32(row,0x138);
+        bool hvt=mode==LANE_SHOT && category==1 && is_hvt_template(ptr(row,0x20));
+        if ((!hvt && (category!=0 || other==aim)) || !(f32(row,0x28)>0)) continue;
+        // A low HVT can clear a shot at another target. A direct shot
+        // still needs protection, regardless of stance or captive state.
+        if (hvt && other!=aim && (i32(row,0x1fc)&0x20)) continue;
         putint(proxy,0x138,category);
         float dx=f32(row,0x6c)-f32(human,0x6c);
         float dy=f32(row,0x70)-f32(human,0x70);
         float dz=f32(row,0x74)-f32(human,0x74);
         float distance_squared=dx*dx+dy*dy+dz*dz;
-        if(hvt) {if(distance_squared<0.7f*0.7f)continue;}
+        if(hvt) {if(other!=aim && distance_squared<0.7f*0.7f)continue;}
         else if(distance_squared<safe_zone_radius*safe_zone_radius)continue;
-        // Continue observing every pair even after finding the first blocker.
         if(first_blocker)continue;
         if (mode==LANE_IDLE && distance_squared>idle_obstruction_scan_range*idle_obstruction_scan_range) continue;
-        // A separating opaque solid disables our added teammate FFP entirely.
-        // Geometric LOS is independent of facing and applies to idle checks too.
-        // HVTs retain their separate body-only handling.
-        if (!hvt && wall_breaks_buddy_los(human,row)) continue;
+        // A separating opaque solid removes the actor from the firing lane.
+        if (solid_cover_separates(human,row)) continue;
+        if (other==aim) {first_blocker=other;continue;}
         // Always preserve normal body obstruction. The extra 0.4m only applies
         // at least 0.85m ahead along this particular shot, avoiding the inflated
         // start cap that otherwise blocks nearby teammates alongside/behind us.
@@ -327,27 +321,6 @@ static void idle_safety(unsigned char *human,unsigned char *brain,uint32_t now) 
         if(state!=6&&state!=3)native_guard(weapon,true);
     }
 }
-static void *ffp_before_shoot(void *h,void *s) {
-    if(!module_enabled)return NULL;
-    unsigned char *human=h,*shot=s,*weapon=ptr(human,0x1398);
-    // Affect ordinary firearms only, preserving reloading and manual fire.
-    if (weapon && i32(ptr(weapon,0x20),0x20)==0) {
-        int state=i32(weapon,0x2c);
-        if (state==3||state==4||state==5||state==6||state==11) {
-            void *blocker=find_blocker(human,shot);
-            if (blocker) {
-                // 6 is the same obstructed-human state used by native NPC lanes.
-                putint(shot,0x28,6);putptr(shot,0x30,blocker);
-                if (state!=6 && (state!=3 || i32(blocker,0x138)!=1)) native_guard(weapon,true);
-                return weapon;
-            }
-        }
-    }
-    return NULL;
-}
-
-
-
 /* ModLoader port of FFP v0.26. Original gameplay behavior is unchanged at defaults.
  * Do NOT install the old ReShade FFP add-on or settings provider together with this DLL.
  */
@@ -359,7 +332,6 @@ DK2ML_PLUGIN_MANIFEST(3,"Friendly Fire Prevention","0.27.8","Rake5000","",112);
 #define RVA_THINK 0x2831e0u
 #define RVA_BULLET_FILTER 0x2bd5b0u
 static unsigned char *game_image;
-static bool game_113,game_114,game_114_b;
 enum { SHOOT_113=0x290730, THINK_113=0x2a4380, IDLE_113=0x28e1f0,
        IDLE_CALL_113=0x2a556e, READY_113=0x2c6d80, BULLET_FILTER_113=0x2e5c40 };
 typedef struct RadiusSite {
@@ -444,10 +416,6 @@ static bool install_radius_instruction(void) {
     return true;
 }
 
-static bool is_hvt_template(const unsigned char *definition) {
-    unsigned char hvt=0;
-    return definition && read_at(definition+0x37d,&hvt,1) && hvt!=0;
-}
 static int bullet_filter_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     /* R8 is the shooting faction in the native bullet raycast callback. */
@@ -461,9 +429,7 @@ static int bullet_filter_pre(DK2ML_Regs *r,void *u) {
     }
     return DK2ML_CALL_ORIGINAL;
 }
-// ReadyAim only receives the firearm. Recover its shooter and target from
-// the enclosing AI call, with the exact shot taking precedence when available.
-static _Thread_local unsigned char *ready_brain,*ready_shooter,*ready_shot;
+static _Thread_local unsigned char *ready_brain;
 static _Thread_local void *blocked_shot_weapon;
 static bool refresh_stale_idle_ready(unsigned char *human,unsigned char *weapon) {
     if(!human||!weapon)return false;
@@ -478,41 +444,40 @@ static bool refresh_stale_idle_ready(unsigned char *human,unsigned char *weapon)
     return read_at(server_slot,&server,8)&&server&&read_at(server+8,&now,4)&&
            refresh_idle_hold(human,ptr(human,0x14c0),weapon,now);
 }
-static bool hvt_blocks_ready(void *weapon) {
-    if(!module_enabled || !weapon)return false;
-    unsigned char *human=ready_shot?ready_shooter:ready_brain?ptr(ready_brain,8):NULL;
-    if(!human || ptr(human,0x1398)!=weapon || i32(human,0x138)!=0)return false;
-    int state=i32(weapon,0x2c);
-    if(state!=3&&state!=4&&state!=5&&state!=6&&state!=11)return false;
-    if(ready_shot)return find_blocker_mode(human,ready_shot,LANE_HVT_READY)!=NULL;
-
-    unsigned char *target=ptr(ready_brain,0x58);
-    unsigned char *server=NULL,*indexed=NULL;
-    int id=0;
-    float health=0;
-    if(!target || !read_at(server_slot,&server,8)||!server ||
-       !read_at(target+0x10,&id,4)||id<=0||id>=12000 ||
-       !read_at(server+0x2e8+(size_t)id*8,&indexed,8)||indexed!=target ||
-       !read_at(target+0x28,&health,4)||!(health>0))return false;
-    unsigned char shot[0xd8]={0};
-    putptr(shot,0,target);
-    return find_blocker_mode(human,shot,LANE_HVT_READY)!=NULL;
-}
 static int shoot_pre(DK2ML_Regs *r,void *u) {
     (void)u;
-    r->scratch[0]=(uintptr_t)ready_shooter;
-    r->scratch[1]=(uintptr_t)ready_shot;
-    r->scratch[2]=(uintptr_t)blocked_shot_weapon;
-    ready_shooter=(void *)(uintptr_t)r->rcx;
-    ready_shot=(void *)(uintptr_t)r->rdx;
-    blocked_shot_weapon=ready_shooter&&ready_shot?ffp_before_shoot(ready_shooter,ready_shot):NULL;
+    r->scratch[0]=(uintptr_t)blocked_shot_weapon;
+    blocked_shot_weapon=NULL;
+    unsigned char *human=(void *)(uintptr_t)r->rcx,*shot=(void *)(uintptr_t)r->rdx;
+    if(!module_enabled || !human || !shot)return DK2ML_CALL_ORIGINAL;
+    void *weapon=ptr(human,0x1398);
+    const void *definition=weapon?ptr(weapon,0x20):NULL;
+    if(!definition || i32(definition,0x20)!=0)return DK2ML_CALL_ORIGINAL;
+    int state=i32(weapon,0x2c);
+    if(state!=3 && state!=4 && state!=5 && state!=6 && state!=11)return DK2ML_CALL_ORIGINAL;
+    void *blocker=find_blocker(human,shot);
+    if(!blocker)return DK2ML_CALL_ORIGINAL;
+    if(i32(blocker,0x138)==1) {
+        // Only a readied weapon can fire here. Let the native readiness
+        // transitions run with the original target state and no guard request.
+        if(state==5) {
+            // The skipping hook does not receive its post callback.
+            blocked_shot_weapon=(void *)(uintptr_t)r->scratch[0];
+            r->rax=0;
+            return DK2ML_SKIP_ORIGINAL;
+        }
+        return DK2ML_CALL_ORIGINAL;
+    }
+    // Preserve native obstruction and the teammate readiness hold.
+    putint(shot,0x28,6);
+    putptr(shot,0x30,blocker);
+    if(state!=6)native_guard(weapon,true);
+    blocked_shot_weapon=weapon;
     return DK2ML_CALL_ORIGINAL;
 }
 static void shoot_post(DK2ML_Regs *r,void *u) {
     (void)u;
-    ready_shooter=(void *)(uintptr_t)r->scratch[0];
-    ready_shot=(void *)(uintptr_t)r->scratch[1];
-    blocked_shot_weapon=(void *)(uintptr_t)r->scratch[2];
+    blocked_shot_weapon=(void *)(uintptr_t)r->scratch[0];
 }
 /* 114-B Firearm::Fire establishes the equipment owner ID at +0x28 and
  * the server entity table at +0x2e8. Validate identity and equipped item
@@ -532,7 +497,7 @@ static int ready_pre(DK2ML_Regs *r,void *u) {
     if(!module_enabled||!r->rcx)return DK2ML_CALL_ORIGINAL;
     void *weapon=game_113&&!game_114_b?ptr((void *)(uintptr_t)r->rcx,0x1398):(void *)(uintptr_t)r->rcx;
     if(!weapon)return DK2ML_CALL_ORIGINAL;
-    if((game_113&&weapon==blocked_shot_weapon)||ready_should_be_suppressed(weapon)||hvt_blocks_ready(weapon))
+    if((game_113&&weapon==blocked_shot_weapon)||ready_should_be_suppressed(weapon))
         return DK2ML_SKIP_ORIGINAL;
     // A moving idle actor can request ReadyAim between scans. Revalidate an
     // expired blocked hold before the native command can start raising again.

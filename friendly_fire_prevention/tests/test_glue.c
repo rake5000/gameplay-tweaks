@@ -186,57 +186,91 @@ static void test_radius_114_b(void){
  game_113=game_114=game_114_b=false;free(image);
  puts("FFP 114-B outlined radius operand: PASS (one runtime site, stock value and displacement guards).");
 }
-static void test_hvt_ready_hold(void){
+static bool fixture_opaque_wall;
+static int fixture_filter(void *entity,uint32_t flags,void *userdata) {
+ (void)entity;(void)flags;(void)userdata;
+ return 2;
+}
+static bool fixture_raycast(void *world,WallQuery *query,WallResult *result) {
+ assert(world && query->distance>0 && query->flags==0x0a);
+ assert(query->filter(world,0x0a,NULL)==2 && query->filter(world,0x08,NULL)==0);
+ result->blocking=fixture_opaque_wall;
+ return fixture_opaque_wall;
+}
+static void test_hvt_shot_and_ready(void){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},
-  weapon[0x40]={0},hvt[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
+  weapon[0x40]={0},hvt[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xe0]={0};
+ unsigned char world[0x18]={0},*world_ptr=world;
+ putptr(world,0x10,world);
+ world_slot=&world_ptr;native_raycast=fixture_raycast;native_filter_humans=fixture_filter;
  unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
  server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
  native_lane=fixture_lane;
+ game_113=game_114=game_114_b=true;
+ reset_runtime_holds();
  float health=100, two=2, ten=10;
  memcpy(hvt+0x28,&health,4);memcpy(target+0x28,&health,4);
  memcpy(hvt+0x6c,&two,4);memcpy(target+0x6c,&ten,4);
- putptr(human,0x1398,weapon);putint(weapon,0x2c,3);
+ putptr(human,0x1398,weapon);putptr(weapon,0x20,definition);
  putptr(brain,8,human);putptr(brain,0x58,target);
  putptr(node,0x18,hvt);putptr(hvt,0x20,definition);definition[0x37d]=1;
  putint(hvt,0x138,1);putint(hvt,0x10,3);putint(target,0x10,4);
  putptr(server,0x2e8+3*8,hvt);putptr(server,0x2e8+4*8,target);
- putptr(shot,0,target);
+ putptr(shot,0,target);putint(shot,0x28,2);
 
- DK2ML_Regs think={0},ready={0};
- think.rcx=(uintptr_t)brain;ready.rcx=(uintptr_t)weapon;
+ DK2ML_Regs think={.rcx=(uintptr_t)brain},ready={.rcx=(uintptr_t)weapon},
+  shoot={.rcx=(uintptr_t)human,.rdx=(uintptr_t)shot};
  assert(think_pre(&think,NULL)==DK2ML_CALL_ORIGINAL);
- assert(find_blocker_mode(human,shot,LANE_IDLE)==hvt);
- assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
- game_113=true;ready.rcx=(uintptr_t)human;
- assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
  uint64_t stack[1]={(uintptr_t)game_image+IDLE_CALL_113+5};
  DK2ML_Regs reload={.rcx=(uintptr_t)human,.stack=stack};
+ game_114=game_114_b=false;
  assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==(uintptr_t)brain);
  reload.rdx=1;
  assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
  reload.rdx=0;stack[0]++;
  assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
- game_113=false;ready.rcx=(uintptr_t)weapon;
- putint(hvt,0x1fc,0x20);
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
- hvt[0x151e]=1;
- assert(ready_pre(&ready,NULL)==DK2ML_SKIP_ORIGINAL);
- float close=0.5f;memcpy(hvt+0x6c,&close,4);
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
- memcpy(hvt+0x6c,&two,4);
- putint(weapon,0x2c,10);
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
- putint(weapon,0x2c,3);
- shot[0x4b]=1;ready_shooter=human;ready_shot=shot;
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
- ready_shooter=NULL;ready_shot=NULL;
- head=NULL;
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
- head=node;
+ game_114=game_114_b=true;
+ assert(!find_blocker_mode(human,shot,LANE_IDLE));
+ for(unsigned captive=0;captive<=2;captive++){
+  hvt[0x151e]=captive!=0;
+  hvt[0x151f]=captive==2;
+  putint(hvt,0x1fc,0);
+  for(unsigned direct=0;direct<=1;direct++){
+   putptr(shot,0,direct?hvt:target);
+   putint(weapon,0x2c,3);
+   assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL);
+   assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(shot,0x28)==2);
+   shoot_post(&shoot,NULL);
+   putint(weapon,0x2c,5);shoot.rax=99;
+   assert(shoot_pre(&shoot,NULL)==DK2ML_SKIP_ORIGINAL && shoot.rax==0);
+   assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
+   blocked_shot_weapon=world;
+   assert(shoot_pre(&shoot,NULL)==DK2ML_SKIP_ORIGINAL && blocked_shot_weapon==world);
+   blocked_shot_weapon=NULL;
+  }
+  putint(hvt,0x1fc,0x20);
+  putptr(shot,0,target);
+  assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL && i32(shot,0x28)==2);
+  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
+  shoot_post(&shoot,NULL);
+  putptr(shot,0,hvt);
+  assert(shoot_pre(&shoot,NULL)==DK2ML_SKIP_ORIGINAL && shoot.rax==0);
+ }
+ putint(hvt,0x1fc,0);
+ putptr(shot,0,target);
+ fixture_opaque_wall=true;
+ assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL && i32(shot,0x28)==2);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
+ shoot_post(&shoot,NULL);
+ fixture_opaque_wall=false;
+ shot[0x53]=1; /* A manual target retains native behavior. */
+ assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL);
+ shoot_post(&shoot,NULL);
  think_post(&think,NULL);
- assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
+ game_113=game_114=game_114_b=false;
+ world_slot=NULL;native_raycast=NULL;native_filter_humans=NULL;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;native_lane=NULL;
- puts("HVT ready hold: PASS (idle and active lane, clear, close, crouched, reload and manual exceptions).");
+ puts("HVT shot and readiness: PASS (standing and crouched, surrendered and cuffed, direct and indirect lanes, solid wall, manual).");
 }
 static void test_hvt_bullet_filter(void) {
  unsigned char image[1]={0},hit[0x1558]={0},definition[0x400]={0},vtable[16]={0};
@@ -268,21 +302,9 @@ int main(void) {
  test_reload_lifetime();
  test_radius_114_b();
  test_hvt_bullet_filter();
- test_hvt_ready_hold();
+ test_hvt_shot_and_ready();
  test_moving_ready_requests(false);
  test_moving_ready_requests(true);
- unsigned char hvt[0x1558]={0};
- assert(!skip_crouched_hvt(hvt,0));
- assert(skip_crouched_hvt(hvt,0x20));
- hvt[0x151e]=1;
- assert(!skip_crouched_hvt(hvt,0x20));
- hvt[0x151e]=0;
- hvt[0x151f]=1;
- assert(!skip_crouched_hvt(hvt,0x20));
- unreadable_address=hvt+0x151e;
- assert(skip_crouched_hvt(hvt,0x20));
- unreadable_address=NULL;
- puts("HVT stance regression: PASS (standing, crouched, surrendered, cuffed and unreadable state)");
  /* Changed timestamp/size remain compatible; wrong image/architecture do not. */
  unsigned char image_fixture[4096]={0};fixture_image=image_fixture;
  IMAGE_DOS_HEADER *dos=(void*)image_fixture;dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=128;

@@ -280,7 +280,53 @@ static void stepped_settings(void) {
     setup();
     reset_module_settings();assert(suppression_fire_rate==5.0f && fire_rate_option==5);
 }
+static void area_shot_radius(void) {
+    for(unsigned version=112;version<=114;version++) {
+        setup();
+        game_114=version==114;
+        tick();
+        uintptr_t h=(uintptr_t)human;
+        uintptr_t command=find_command(h,2);
+        assert(command);
+        U32(h,0x1fc)=0x08; /* Keep the native aim interpolation out of this fixture. */
+        DK2ML_Regs area={.rcx=h,.rdx=command};
+        assert(area_pre(&area,NULL)==DK2ML_CALL_ORIGINAL && firing_human==h);
+
+        unsigned char target[0xe0]={0};
+        size_t flag=version==114?0x53:0x4b;
+        size_t other_flag=version==114?0x4b:0x53;
+        F32(target,0x10)=10.0f;
+        F32(target,0x14)=20.0f;
+        F32(target,0x38)=0.4f;
+        U32(target,0x28)=2;
+        DK2ML_Regs shot={.rcx=h,.rdx=(uintptr_t)target};
+        for(unsigned setting=1;setting<=9;setting+=8) {
+            aim_radius=setting/10.0f;
+            target[other_flag]=2;
+            assert(shot_pre(&shot,NULL)==DK2ML_CALL_ORIGINAL && F32(target,0x38)==0.4f);
+            target[other_flag]=0;
+            target[flag]=2;
+            unsigned char before[sizeof target];
+            memcpy(before,target,sizeof target);
+            assert(shot_pre(&shot,NULL)==DK2ML_CALL_ORIGINAL);
+            assert(F32(target,0x38)==aim_radius);
+            assert(memcmp(before,target,0x38)==0);
+            assert(memcmp(before+0x3c,target+0x3c,sizeof target-0x3c)==0);
+            shot_post(&shot,NULL);
+            assert(memcmp(before,target,sizeof target)==0);
+            target[flag]=0;
+        }
+        area_post(&area,NULL);
+        target[flag]=2;
+        assert(shot_pre(&shot,NULL)==DK2ML_CALL_ORIGINAL && F32(target,0x38)==0.4f);
+    }
+    game_114=false;
+    aim_radius=0.2f;
+    puts("Native area-shot target: PASS (0.1m and 0.9m, other fields preserved, original radius restored).");
+}
+
 int main(void) {
+    area_shot_radius();
     stepped_settings();active_arc_rendering();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");

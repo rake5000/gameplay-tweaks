@@ -22,7 +22,9 @@ static const DK2ML_API *api;
 static uintptr_t image;
 static const uintptr_t *server_slot, *run_client_slot, *run_potential_slot;
 static uintptr_t run_waypoint_type;
+static void (*refresh_waypoint_visuals)(void *);
 extern bool gameplay_hvt_local_session(void);
+extern uint32_t gameplay_reload_completed_run(uintptr_t human);
 static uintptr_t grenade_launch_return;
 static bool inline_clip_names;
 static int clip_mask_offset=0x18, clip_additive_offset=0x50;
@@ -262,9 +264,22 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=moving_throw_client;
     moving_throw_client=0;
-    if(!enabled) return DK2ML_CALL_ORIGINAL;
     uintptr_t client=r->rcx;
     uintptr_t human=find_entity(U(client,0x10));
+    if(refresh_waypoint_visuals) {
+        uint32_t id=gameplay_reload_completed_run(human);
+        if(id && id<12000 && gameplay_hvt_local_session() && *run_client_slot) {
+            uintptr_t a=P(*run_client_slot,0x2e8+(uintptr_t)id*8);
+            /* The server retains a Sprint waypoint to resume running. Bring
+               the stale local Reload waypoint into line with that action. */
+            if(a && P(a,0) && P(P(a,0),8)==run_waypoint_type && U(a,0x10)==id &&
+               U(a,0x220)==U(client,0x10) && U(a,0x1f0)==1) {
+                U(a,0x1f0)=ACTION_SPRINT;
+                refresh_waypoint_visuals((void *)a);
+            }
+        }
+    }
+    if(!enabled) return DK2ML_CALL_ORIGINAL;
     Throw *t=human?find_throw(human):NULL;
     if(can_walk_during_throw(t) && U(human,0x121c)==t->first_command+2)
         moving_throw_client=client;
@@ -663,9 +678,11 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
         run_client_slot=(const uintptr_t *)api->ResolveSymbol("g_pGameClient");
         run_potential_slot=(const uintptr_t *)api->ResolveSymbol("ActionWP_Client::s_potential");
         run_waypoint_type=(uintptr_t)api->ResolveSymbol("ActionWP_Client::GetType");
+        refresh_waypoint_visuals=(void *)api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
         if((uintptr_t)run_client_slot!=image+0x1039c60 ||
            (uintptr_t)run_potential_slot!=image+0x100cf58 ||
            run_waypoint_type!=image+0x97740 ||
+           (uintptr_t)refresh_waypoint_visuals!=image+0x9c430 ||
            api->GetFieldOffset("GUI::Item","m_userData")!=848 ||
            api->GetFieldOffset("GUI::sUserData","id")!=8 ||
            api->GetFieldOffset("GUI::sEventParams","owner")!=0 ||

@@ -143,6 +143,9 @@ static void watch_facing(uintptr_t h) {
 static void reset_facing_watch(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;memset(facing_watch,0,sizeof(facing_watch));
 }
+static bool has_route_to_walk(uintptr_t h) {
+    return U32(h,0x15c)<U32(h,0x180);
+}
 static void finish_facing_watch(uintptr_t h) {
     for(unsigned i=0;i<64;++i) {
         FacingWatch *w=&facing_watch[i];
@@ -150,7 +153,11 @@ static void finish_facing_watch(uintptr_t h) {
         if(w->id!=U32(h,0x10) || (!enabled && !w->reload_locks)) {w->human=0;return;}
         if(w->item!=PTR(h,0x1398) || !reloading(h)) {
             cleanup_native_reload_locks(h,w->reload_locks);
-            if(enabled) release_retired_pie_view(h);w->human=0;
+            if(enabled) release_retired_pie_view(h);
+            w->human=0;
+        } else if(enabled && !(U32(h,0x1fc)&1) && has_route_to_walk(h) &&
+                  U32(h,0x200)==0 && cleanup_native_reload_locks(h,w->reload_locks)) {
+            w->reload_locks=0;
         }
         return;
     }
@@ -249,7 +256,9 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
         (running_transition_human==h && running_transition_action==a);
     uint32_t state=U32(a,0x188);
     uint32_t inherited_locks=state>=1 && state<=3 && U32(h,0x200)==0?(U32(h,0x1fc)&0x18):0;
+    uint32_t previous_flags=U32(h,0x1fc);
     process_reload((void *)h,command);
+    if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
     if(reloading(h)) {
         release_retired_pie_view(h);watch_facing(h);
@@ -270,6 +279,18 @@ static int end_pre(DK2ML_Regs *r,void *u) {
     if(U32(r->rcx,0x188)!=CUSTOM_RELOAD) return DK2ML_CALL_ORIGINAL;
     DK2ML_SetResult(r,1); return DK2ML_SKIP_ORIGINAL;
 }
+#ifdef INSTALL_WAYPOINT_MOVEMENT
+uint32_t gameplay_reload_completed_run(uintptr_t h) {
+    if(!enabled || !eligible(h) || reloading(h)) return 0;
+    uintptr_t actions=PTR(h,0x1530);
+    uint32_t count=U32(h,0x1538);
+    if(!actions || !count || count>256) return 0;
+    uintptr_t a=PTR(actions,0);
+    if(!a || U32(a,0x16c)!=U32(h,0x10) || U32(a,0x13c)!=8 ||
+       (U32(a,0x170)&3)!=2 || U32(a,0x188)!=CUSTOM_RELOAD) return 0;
+    return U32(a,0x10);
+}
+#endif
 /* Native sprint intent stays intact outside the movement calculation. Nothing is
    restored on a later frame, so a new walk/stop order cannot be overwritten. */
 static int move_pre(DK2ML_Regs *r,void *u) {

@@ -621,11 +621,12 @@ static void area_post(DK2ML_Regs *r,void *user) {
 }
 /* state.radius is passed into the real firearm spread calculation. Restrict
    the override to the local target object of our native area-fire invocation;
-   restore it before returning to the command. Enemy/ordinary fire is untouched. */
+   restore it before returning to the command. The 1.14 area command sets
+   the area-fire flag at +0x53; 1.12/1.13 use +0x4b. */
 static int shot_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;uintptr_t t=r->rdx;
     if(!enabled || !firing_human || r->rcx!=firing_human || !t || PTR(t,0)!=0 ||
-       !(*(uint8_t *)(t+0x4b)&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
+       !(*(uint8_t *)(t+(game_114?0x53:0x4b))&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=t;r->scratch[1]=U32(t,0x38);F32(t,0x38)=aim_radius;
     return DK2ML_CALL_ORIGINAL;
 }
