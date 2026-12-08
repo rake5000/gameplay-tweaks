@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#include "hotkeys.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, SPRINT=0x40 };
 enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4, START_NO_MOVEMENT=8, START_WAIT=16 };
@@ -40,8 +41,7 @@ static float precise_distance=3.0f, max_miss=1.2f;
 static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
 static bool enabled=true, regular_enabled=true, angled_enabled=false;
 static bool wait_for_detonation=false;
-static int toggle_key='F';
-static bool was_toggle_key;
+static GT_Hotkey throw_hotkey={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
 extern void gameplay_contact_toggle_notice(const char *message);
 static wchar_t config[MAX_PATH];
 static Throw throws[64];
@@ -602,28 +602,15 @@ static void reset(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
     memset(throws,0,sizeof(throws));
 }
-static bool valid_toggle_key(int key) {
-    // The modifier is fixed to Alt. Reject keys which cannot form a distinct chord.
-    return key>=0x08 && key<=0xfe && key!=VK_SHIFT && key!=VK_CONTROL &&
-           key!=VK_MENU && key!=VK_ESCAPE && key!=VK_LWIN && key!=VK_RWIN &&
-           !(key>=VK_LSHIFT && key<=VK_RMENU);
-}
 static void save_movement(void) {
     if(!config[0])return;
-    wchar_t key[16];
-    swprintf(key,16,L"%d",toggle_key);
     WritePrivateProfileStringW(L"MovingThrows",L"Enabled",enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"RegularEnabled",regular_enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"AngledEnabled",angled_enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"WaitForDetonation",wait_for_detonation?L"1":L"0",config);
-    WritePrivateProfileStringW(L"MovingThrows",L"ToggleKey",key,config);
 }
 static void changed(const DK2ML_Option *option,void *user) {
     (void)user;
-    if(option && option->value==&toggle_key) {
-        if(!valid_toggle_key(toggle_key))toggle_key='F';
-        was_toggle_key=true; // Never toggle on the key press used to bind it.
-    }
     save_movement();
     if(!option || option->value==&enabled) {
         const char *message=enabled?"Throw while moving: ON":"Throw while moving: OFF";
@@ -631,19 +618,9 @@ static void changed(const DK2ML_Option *option,void *user) {
         if(api && api->Log)api->Log("%s",message);
     }
 }
-static bool throw_toggle_edge(bool down,bool alt,bool ctrl,bool shift,bool win,
-                              bool focused,bool menu,bool *was_down) {
-    bool edge=down && !*was_down;*was_down=down;
-    return edge && alt && !ctrl && !shift && !win && focused && !menu;
-}
 static void throw_toggle_frame(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
-    if(throw_toggle_edge((GetAsyncKeyState(toggle_key)&0x8000)!=0,
-                         (GetAsyncKeyState(VK_MENU)&0x8000)!=0,
-                         (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-                         (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,
-                         ((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)!=0,
-                         api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0,&was_toggle_key)) {
+    if(gt_hotkey_poll(&throw_hotkey,api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0)) {
         enabled=!enabled;changed(NULL,NULL);
     }
 }
@@ -667,17 +644,14 @@ static float read_distance(const wchar_t *key,const wchar_t *fallback,float limi
 
 void gameplay_moving_throws_reset(void) {
     enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
-    toggle_key='F';was_toggle_key=true;
+    gt_hotkey_reset(&throw_hotkey);
     precise_distance=3.0f;max_miss=1.2f;
     changed(NULL,NULL);spread_changed(NULL,NULL);
 }
 
 void gameplay_moving_throws_draw(void) {
-    char label[96],key_name[48];
-    UINT scan=MapVirtualKeyA((UINT)toggle_key,MAPVK_VK_TO_VSC);
-    if(!GetKeyNameTextA((LONG)(scan<<16),key_name,sizeof key_name))
-        snprintf(key_name,sizeof key_name,"VK %02X",(unsigned)toggle_key);
-    snprintf(label,sizeof label,"Throw while moving (Alt+%s)###moving_throws_enabled",key_name);
+    char label[144];
+    gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
     if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
     if(checkbox && checkbox("Regular throws while moving",&regular_enabled)) save_movement();
     if(checkbox && checkbox("Angled throws while moving",&angled_enabled)) save_movement();
@@ -723,13 +697,12 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     regular_enabled=GetPrivateProfileIntW(L"MovingThrows",L"RegularEnabled",1,config)!=0;
     angled_enabled=GetPrivateProfileIntW(L"MovingThrows",L"AngledEnabled",0,config)!=0;
     wait_for_detonation=GetPrivateProfileIntW(L"MovingThrows",L"WaitForDetonation",0,config)!=0;
-    toggle_key=(int)GetPrivateProfileIntW(L"MovingThrows",L"ToggleKey",'F',config);
-    if(!valid_toggle_key(toggle_key))toggle_key='F';
+    gt_hotkey_init(&throw_hotkey,config,L"MovingThrows",L"ToggleKey",L"ToggleModifiers");
     DK2ML_Option option={0};
     option.structSize=sizeof(option);
     option.type=DK2ML_OPTION_BOOL;
     option.label="Throw while moving";
-    option.tooltip="Master switch for moving throws. Alt plus the configured key toggles this setting. Changes apply to new throws; active throws finish normally.";
+    option.tooltip="Master switch for moving throws. The configured hotkey toggles this setting. Changes apply to new throws; active throws finish normally.";
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.label="Regular throws while moving";option.value=&regular_enabled;
@@ -741,9 +714,7 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.label="Wait for detonation";option.value=&wait_for_detonation;
     option.tooltip="Use the native wait for the grenade to detonate after throwing. Independent of Moving Throws; changes apply to new throws.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
-    option.type=DK2ML_OPTION_KEY;option.label="Moving throws toggle key (Alt + key)";
-    option.value=&toggle_key;option.tooltip="Default F. Hold Alt and press this key to toggle Moving Throws.";
-    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    if(!gt_hotkey_add_options(loader,&throw_hotkey,"Moving Throws toggle key","Moving Throws modifiers"))return 1;
     const DK2ML_Option heading={
         .structSize=sizeof(DK2ML_Option),
         .type=DK2ML_OPTION_HEADER,

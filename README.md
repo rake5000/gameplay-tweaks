@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.22-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.23-dev.
 
 ## Compatibility
 
@@ -101,3 +101,5 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 0.4.21-dev adds independent regular and angled Moving Throws settings (angled defaults off), a configurable Alt+F master toggle and the existing centered toggle notification. Settings apply to new throws; started throws finish consistently. Includes the 114-B NPC evacuation-to-manual route fix and native deletion of pie commands targeting rescued NPCs; removes the unused pie replacement hooks and successful-deletion debug traces. Smart Throws is deferred. Local build and in-game validation pending.
 
 0.4.22-dev separates the native detonation wait from Moving Throws. Wait for detonation defaults off and applies to eligible regular and angled throws independently of the movement settings. When on, the native fuse wait and subsequent continuation remain in charge; when off, completion skips the wait only after verified release and completion of the native throw command queue. Active throws keep their original movement and wait policies. Local build and in-game validation pending.
+
+0.4.23-dev makes every Gameplay Tweaks hotkey independently configurable in the Modloader manager: Pause On Contact (Ctrl+P), automatic Wait for clear (Ctrl+Shift+P), Solid Characters (Ctrl+B), and Moving Throws (Alt+F). Each has a separate base-key picker and exact modifier selector, including Disabled. Existing Moving Throws ToggleKey settings are retained. The shared in-mission settings display the current chords; module reset restores defaults. Local compilation and in-game validation pending.

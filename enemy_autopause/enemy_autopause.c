@@ -9,7 +9,7 @@
 #include "contact_framing.h"
 #include "native_camera_framing.h"
 #include "resume_guard.h"
-#include "contact_hotkeys.h"
+#include "../gameplay_tweaks/hotkeys.h"
 #include "sdk/include/rake_settings_api.h"
 
 DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
@@ -18,7 +18,9 @@ static const float resume_lockout_min=0.0f,resume_lockout_max=5.0f,resume_lockou
 static float resume_lockout_seconds=1.0f;
 static int64_t pause_command,resume_command;
 static const DK2ML_API *api;
-static bool enabled=true, baseline=true, was_p;
+static bool enabled=true, baseline=true;
+static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.default_modifiers=GT_CTRL};
+static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
 static bool sound_enabled=true,text_enabled=true,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
@@ -189,7 +191,9 @@ static float coordination_read(const wchar_t *key,float fallback,float low,float
     return end==value || *end || !isfinite(result)?fallback:fmaxf(low,fminf(high,result));
 }
 static void draw_module_settings(void) {
-    if(imgui_checkbox("Auto-pause on enemy contact (Ctrl+P)",&enabled))changed(NULL,NULL);
+    char label[144];
+    gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
+    if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
     if(imgui_slider("Unpause delay",(int)coord_float_type,&resume_lockout_seconds,&resume_lockout_min,&resume_lockout_max,"%.1f s",0))save();
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
@@ -201,7 +205,8 @@ static void draw_module_settings(void) {
         if(mode_changed)save();
         if(framing_mode!=FRAME_ENEMY_ONLY && imgui_checkbox("Allow automatic zoom out",&auto_zoom_out))save();
     }
-    if(imgui_checkbox("Place Wait for clear (Ctrl+Shift+P)",&wait_enabled))wait_changed();
+    gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
+    if(imgui_checkbox(label,&wait_enabled))wait_changed();
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
     if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.2f m",0))save();
@@ -217,6 +222,7 @@ static void draw_module_settings(void) {
 }
 static void reset_module_settings(void){
  enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
+ gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
  framing_mode=FRAME_MINIMUM;
  resume_lockout_seconds=resume_lockout_default;
  coord_radius=7.5f;coord_extra=coord_teammate_m=0.30f;coord_code=2;
@@ -426,13 +432,11 @@ static void command_post(DK2ML_Regs *regs,void *user) {
 static void frame(const DK2ML_Event *event,void *user) {
     (void)user;
     bool focused=api->IsGameFocused()!=0;
-    int hotkey=contact_hotkey((GetAsyncKeyState('P')&0x8000)!=0,
-        (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,
-        (GetAsyncKeyState(VK_MENU)&0x8000)!=0,
-        ((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)!=0,
-        focused,api->IsGameMenuOpen()!=0,&was_p);
-    if(hotkey==1){enabled=!enabled;changed(NULL,NULL);}
-    if(hotkey==2){wait_enabled=!wait_enabled;wait_changed();}
+    bool menu=api->IsGameMenuOpen()!=0;
+    bool pause_pressed=gt_hotkey_poll(&pause_hotkey,focused,menu);
+    bool wait_pressed=gt_hotkey_poll(&wait_hotkey,focused,menu);
+    if(pause_pressed){enabled=!enabled;changed(NULL,NULL);}
+    if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
         bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
         void *context=*imgui_context;
@@ -621,22 +625,24 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         auto_zoom_out=GetPrivateProfileIntW(L"AutoPause",L"AutoZoomOut",1,settings)!=0;
     }
     else settings[0]=0;
+    gt_hotkey_init(&pause_hotkey,settings,L"AutoPause",L"ToggleKey",L"ToggleModifiers");
+    gt_hotkey_init(&wait_hotkey,settings,L"AutoPause",L"WaitToggleKey",L"WaitToggleModifiers");
     DK2ML_Option option={0};
     option.structSize=sizeof option;option.type=DK2ML_OPTION_HEADER;
     option.label="Pause On Contact";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     if(api->PublishInterface("Rake5000.Settings.PauseOnContact",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 6;
     option.structSize=sizeof option;option.type=DK2ML_OPTION_BOOL;
-    option.label="Auto-pause on enemy contact (Ctrl+P)";
+    option.label="Auto-pause on enemy contact";
     option.tooltip="Pauses on new contact or after 2 game seconds out of squad sight. Single player only.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Allow automatic zoom out","Place Wait for clear (Ctrl+Shift+P)"};
+    const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Allow automatic zoom out","Place Wait for clear"};
     const char *tips[]={"Contact warning plus a quiet unavailable tone on the first blocked resume. Uses Windows app audio volume.",
         "Shows a brief enemy-contact message when auto-pause triggers.",
         "With several contacts, selects the enemy nearest to the current camera center.",
         "If both cannot fit at the current zoom, zoom out only as far as necessary, within camera limits.",
-        "Ctrl+Shift+P toggles automatic placement. Reuses an unfinished clear marker within 0.3m along the same remaining route."};
+        "The configured Wait for clear hotkey toggles automatic placement. Reuses an unfinished clear marker within 0.3m along the same remaining route."};
     bool *values[]={&sound_enabled,&text_enabled,&pan_enabled,&auto_zoom_out,&wait_enabled};
     for(unsigned i=0;i<sizeof values/sizeof values[0];i++) {
         option.label=labels[i];option.tooltip=tips[i];option.value=values[i];
@@ -660,11 +666,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.label="Unpause delay";option.tooltip="How long you must wait before you can unpause after enemy contact. Set 0 to unpause as soon as the pause takes effect.";
     option.value=&resume_lockout_seconds;option.min=resume_lockout_min;option.max=resume_lockout_max;option.format="%.1f s";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    if(!gt_hotkey_add_options(api,&pause_hotkey,"Pause On Contact toggle key","Pause On Contact modifiers") ||
+       !gt_hotkey_add_options(api,&wait_hotkey,"Automatic Wait for clear toggle key","Automatic Wait for clear modifiers"))return 6;
     contact_chime(chime);
     contact_denial_sound(denied_sound);
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
         api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
-    api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; Ctrl+P toggles; sound=%d text=%d pan=%d",
+    api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; configurable hotkeys; sound=%d text=%d pan=%d",
              resume_lockout_seconds,enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
     return 0;
 }

@@ -90,7 +90,7 @@ static void test_angled_throws(void) {
 }
 
 static void test_throw_settings(void) {
-    assert(enabled && regular_enabled && !angled_enabled && !wait_for_detonation && toggle_key=='F');
+    assert(enabled && regular_enabled && !angled_enabled && !wait_for_detonation && throw_hotkey.key=='F' && throw_hotkey.modifiers==GT_ALT);
     assert(moving_geometry_enabled(THROW_REGULAR) && !moving_geometry_enabled(THROW_ANGLED));
     angled_enabled=true;regular_enabled=false;
     assert(moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
@@ -98,22 +98,40 @@ static void test_throw_settings(void) {
     assert(!moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
     enabled=true;regular_enabled=true;angled_enabled=false;
     assert(!moving_geometry_enabled(THROW_INVALID));
-    bool held=false;
-    assert(throw_toggle_edge(true,true,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(false,true,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,true,true,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,true,true,false,false,true,false,&held));
-    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,false,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,false,false,&held));
-    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
-    assert(valid_toggle_key('F') && !valid_toggle_key(VK_MENU) && !valid_toggle_key(VK_CONTROL));
-    puts("PASS: regular/angled defaults and independent preferences, master switch, exact Alt hotkey edge and focus/menu guards");
+    GT_Hotkey h={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
+    for(int mods=0;mods<8;mods++){
+        h.modifiers=mods;h.was_down=false;
+        assert(gt_hotkey_edge(&h,true,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,false,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods^GT_CTRL,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,false,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods,false,true,true));
+        assert(!gt_hotkey_edge(&h,true,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,false,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods,false,false,false));
+        assert(!gt_hotkey_edge(&h,true,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,false,mods,false,true,false));
+        assert(!gt_hotkey_edge(&h,true,mods,true,true,false));
+    }
+    h.modifiers=GT_DISABLED;h.was_down=false;
+    assert(!gt_hotkey_edge(&h,true,0,false,true,false));
+    h.key=VK_MENU;h.modifiers=99;gt_hotkey_validate(&h);
+    assert(h.key=='F' && h.modifiers==GT_ALT);
+    assert(gt_valid_key('F') && !gt_valid_key(VK_MENU) && !gt_valid_key(VK_CONTROL));
+    wchar_t dir[MAX_PATH],file[MAX_PATH];
+    assert(GetTempPathW(MAX_PATH,dir) && GetTempFileNameW(dir,L"gtk",0,file));
+    gt_hotkey_init(&h,file,L"Hotkeys",L"Key",L"Modifiers");
+    assert(h.key=='F' && h.modifiers==GT_ALT && h.was_down);
+    h.key='K';h.modifiers=GT_CTRL|GT_SHIFT;gt_hotkey_changed(NULL,&h);
+    GT_Hotkey loaded={.default_key='F',.default_modifiers=GT_ALT};
+    gt_hotkey_init(&loaded,file,L"Hotkeys",L"Key",L"Modifiers");
+    assert(loaded.key=='K' && loaded.modifiers==(GT_CTRL|GT_SHIFT));
+    gt_hotkey_reset(&loaded);
+    gt_hotkey_init(&h,file,L"Hotkeys",L"Key",L"Modifiers");
+    assert(h.key=='F' && h.modifiers==GT_ALT);assert(DeleteFileW(file));
+    puts("PASS: regular/angled defaults and independent preferences, master switch, all modifier combinations, disabled bindings, key validation, persistence and focus/menu guards");
 }
 /* Exercise both independent policies through the real hook callbacks. */
 static void test_detonation_wait(void) {

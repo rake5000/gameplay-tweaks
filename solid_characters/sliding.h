@@ -58,7 +58,7 @@ static bool segment_clear_radius(Position a,Position b,const Position *obstacles
     double len=distance_xz(a,b);
     return len<1e-8||human_clear(a,(b.x-a.x)/len,(b.z-a.z)/len,len,obstacles,count,radius);
 }
-static bool slide_hotkey(bool down,bool ctrl,bool shift,bool alt,bool win,bool focused,bool menu,bool *was_down) {
+static inline bool slide_hotkey(bool down,bool ctrl,bool shift,bool alt,bool win,bool focused,bool menu,bool *was_down) {
     bool edge=down&&!*was_down;*was_down=down;
     return edge&&ctrl&&!shift&&!alt&&!win&&focused&&!menu;
 }
