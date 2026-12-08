@@ -1,0 +1,7 @@
+Gameplay Tweaks original Rake5000 source, headers, tests, build scripts and original mod files are licensed under the PolyForm Noncommercial License 1.0.0.
+
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Required Notice: Copyright (c) 2026 Rake5000.
+
+The bundled Door Kickers 2 Modloader SDK headers and derived SDK declarations retain their MIT license; see enemy_autopause/sdk/LICENSE and friendly_fire_prevention/sdk/LICENSE. Third-party code and assets are not covered by this project's license.

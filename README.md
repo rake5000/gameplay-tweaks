@@ -81,3 +81,7 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 0.4.6 relocates `DK2FriendlyFiringLanes.ini` to the Friendly Fire Prevention Modloader configuration directory. An existing game-root INI is migrated when no destination file exists; existing destination settings are never overwritten. No other gameplay behavior changes. The 0.4.6-dev candidate passed local regression and exact-build validation and all seven in-game acceptance checks on 114-B.
 
 0.4.8 makes Moving Suppression's aiming radius affect the area of fire while retaining the game's weapon and trooper spread. Friendly Fire Prevention keeps the weapon raised when a visible HVT blocks a shot, allows fire over crouching HVTs at another target, and ignores HVTs screened by solid cover. Reloading on the move retains upper body turning and clears the reload icon on completion. The brief stop at a planned reload waypoint remains a known issue.
+
+## License
+
+Rake5000 source, tests, build scripts and original mod files use [PolyForm Noncommercial 1.0.0](PolyForm-Noncommercial-1.0.0.txt). See [LICENSE](LICENSE) for the required copyright notice. The bundled DK2 Modloader SDK headers and derived SDK declarations retain their MIT license (see [enemy_autopause/sdk/LICENSE](enemy_autopause/sdk/LICENSE) and [friendly_fire_prevention/sdk/LICENSE](friendly_fire_prevention/sdk/LICENSE)). Third-party code and assets retain their respective licenses.
