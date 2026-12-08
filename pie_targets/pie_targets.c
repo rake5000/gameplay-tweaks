@@ -50,8 +50,7 @@ static uintptr_t pie_ptr(uintptr_t p){uintptr_t v=0;pie_read(p,&v,8);return v;}
 static unsigned pie_u32(uintptr_t p){unsigned v=0;pie_read(p,&v,4);return v;}
 static unsigned char pie_byte(uintptr_t p){unsigned char v=0;pie_read(p,&v,1);return v;}
 static bool pie_alive(uintptr_t p){float health=0;return pie_read(p+0x28,&health,4)&&health>0;}
-// This is reached only after the native ray hit was verified as Human_Client.
-int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
+static int pie_target_allowed_for_owner(uintptr_t human,unsigned owner_id){
  uintptr_t templ=pie_ptr(human+0x20);unsigned type=pie_u32(templ+0x100);
  bool native=type==1&&!pie_byte(templ+0x37d)&&!pie_byte(human+0x332);
  if(native||!pie_enabled)return native;
@@ -62,7 +61,7 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
     replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
- unsigned owner_id=pie_u32(waypoint+0x220),id=pie_u32(human+0x10);
+ unsigned id=pie_u32(human+0x10);
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
@@ -73,6 +72,117 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  uintptr_t authoritative=pie_ptr(server+0x2e8+8*(uintptr_t)id);
  if(!authoritative||pie_u32(authoritative+0x10)!=id||pie_u32(authoritative+0x138)==4)return false;
  return true;
+}
+// The bridge reaches this only after a native Human_Client ray hit.
+int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
+ return pie_target_allowed_for_owner(human,pie_u32(waypoint+0x220));
+}
+
+// 114-B: use the native main-list deletion routine, not a local visual hide.
+// A successful new pin replaces previous look actions at its anchor, including
+// a still-triggered previous look when the new pin is at the current cursor.
+// Other action types, future anchors, branch edits, loading and replay stay native.
+static void (*pie_delete_waypoint)(void*,void*);
+static bool pie_replacement_ready;
+static bool pie_is_look(unsigned type){return type>=4&&type<=6;}
+static bool pie_superseded(uintptr_t old,uintptr_t pin,unsigned owner,unsigned cursor){
+ unsigned flags=pie_u32(old+0x170),index=pie_u32(old+0x184),anchor=pie_u32(pin+0x184);
+ return old&&old!=pin&&pie_is_look(pie_u32(old+0x13c))&&
+        pie_u32(old+0x16c)==owner&&!(flags&17)&&
+        (index==anchor||((flags&2)&&anchor==cursor&&index<anchor));
+}
+static uintptr_t pie_previous_look(uintptr_t owner,uintptr_t pin,unsigned id){
+ unsigned count=pie_u32(owner+0x1538);
+ uintptr_t list=pie_ptr(owner+0x1530),previous=0;
+ if(!list||!count||count>4096)return 0;
+ // Do not touch the list unless the successful pin is actually in it.
+ for(unsigned i=0;i<count;i++){
+  uintptr_t old=pie_ptr(list+8*(uintptr_t)i);
+  if(old==pin)return previous;
+  if(pie_superseded(old,pin,id,pie_u32(owner+0x15c)))previous=old;
+ }
+ return 0;
+}
+static bool pie_extended_pin(unsigned target,unsigned id){
+ if(!pie_enabled||!pie_installed||!pie_114_b||!pie_api->IsReplaying||!target||target>=12000)return false;
+ uintptr_t client=pie_ptr(pie_image+0x1039c60);
+ if(!client)return false;
+ uintptr_t human=pie_ptr(client+0x2e8+8*(uintptr_t)target);
+ if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+0xaa3b0)return false;
+ uintptr_t templ=pie_ptr(human+0x20);
+ if(!templ)return false;
+ // Normal enemy targeting is not part of this extension.
+ if(pie_u32(templ+0x100)==1&&!pie_byte(templ+0x37d)&&!pie_byte(human+0x332))return false;
+ return pie_target_allowed_for_owner(human,id)!=0;
+}
+static void pie_retire_previous(uintptr_t owner,uintptr_t pin,unsigned expected_target){
+ if(!pie_replacement_ready||!owner||!pin)return;
+ if(!pie_is_look(pie_u32(pin+0x13c))||pie_u32(pin+0x140)!=expected_target||
+    (pie_u32(pin+0x170)&17))return;
+ unsigned id=pie_u32(pin+0x16c);
+ uintptr_t server=pie_ptr(pie_image+0x103bc18);
+ if(!server||!id||id>=12000||pie_ptr(server+0x2e8+8*(uintptr_t)id)!=owner||
+    pie_u32(owner+0x10)!=id||pie_ptr(pie_ptr(owner)+8)!=pie_image+0x2a2320||
+    !pie_alive(owner)||!pie_extended_pin(expected_target,id))return;
+ for(unsigned n=0;n<4096;n++){
+  uintptr_t previous=pie_previous_look(owner,pin,id);
+  if(!previous)break;
+  unsigned before=pie_u32(owner+0x1538);
+  pie_delete_waypoint((void*)owner,(void*)previous);
+  // Native deletion can decline; never spin or use a cached list pointer.
+  if(pie_u32(owner+0x1538)>=before)break;
+ }
+}
+static int pie_create_pre(DK2ML_Regs *r,void *u){
+ (void)u;r->scratch[0]=0;r->scratch[1]=0;
+ // Only the explicit client creation event, not plan loading or path merge.
+ if(!pie_replacement_ready||!r->stack||r->stack[0]!=pie_image+0x2ac5b8||
+    (uint8_t)r->r9||(uint8_t)DK2ML_Arg(r,4))return DK2ML_CALL_ORIGINAL;
+ uintptr_t a=(uintptr_t)r->r8;
+ unsigned target=pie_u32(a+4);
+ if(a&&pie_is_look(pie_u32(a))&&pie_extended_pin(target,pie_u32(a+0x30))){
+  r->scratch[0]=r->rcx;r->scratch[1]=target;
+ }
+ return DK2ML_CALL_ORIGINAL;
+}
+static void pie_create_post(DK2ML_Regs *r,void *u){
+ (void)u;if(r->scratch[0]&&r->rax)pie_retire_previous((uintptr_t)r->scratch[0],(uintptr_t)r->rax,(unsigned)r->scratch[1]);
+}
+static int pie_edit_pre(DK2ML_Regs *r,void *u){
+ (void)u;r->scratch[0]=r->rcx;r->scratch[1]=pie_u32((uintptr_t)r->rcx+0x140);
+ return DK2ML_CALL_ORIGINAL;
+}
+static void pie_edit_post(DK2ML_Regs *r,void *u){
+ (void)u;uintptr_t pin=(uintptr_t)r->scratch[0];
+ if(!pie_replacement_ready||!pin)return;
+ unsigned target=pie_u32(pin+0x140),id=pie_u32(pin+0x16c);
+ if(!id||id>=12000||target==(unsigned)r->scratch[1]||!pie_extended_pin(target,id))return;
+ uintptr_t server=pie_ptr(pie_image+0x103bc18);
+ if(server)pie_retire_previous(pie_ptr(server+0x2e8+8*(uintptr_t)id),pin,target);
+}
+static bool pie_install_replacement(void){
+ static const unsigned char create_call[]={0xe8,0x68,0x08,0x01,0x00};
+ static const unsigned char deletion[]={0x48,0x89,0x6c,0x24,0x18,0x57,0x48,0x83,0xec,0x20,0x48,0x63,0x81,0x38,0x15,0x00,0x00};
+ static const unsigned char edit_head[]={0x48,0x8b,0xc4,0x55,0x57,0x48,0x8d,0x68,0xa1,0x48,0x81,0xec,0x98,0,0,0};
+ unsigned char check[sizeof deletion];
+ void *create=pie_api->ResolveSymbol("Human_Server::OnPlayerRequestedWaypointCreation");
+ void *edit=pie_api->ResolveSymbol("ActionWP_Server::OnClientChangedAction");
+ if((uintptr_t)create!=pie_image+0x2bce20||(uintptr_t)edit!=pie_image+0x294790||
+    (uintptr_t)pie_api->ResolveSymbol("Human_Server::GetType")!=pie_image+0x2a2320||
+    pie_api->GetFieldOffset("Human_Server","m_actionWaypoints")!=0x1528||
+    pie_api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c||
+    pie_api->GetFieldOffset("sActionWP","type")!=0||
+    pie_api->GetFieldOffset("sActionWP","targetId")!=4||
+    pie_api->GetFieldOffset("sActionWP","flags")!=0x34||
+    pie_api->GetFieldOffset("sActionWP","wpIndex")!=0x48||
+    !pie_read(pie_image+0x2ac5b3,check,sizeof create_call)||memcmp(check,create_call,sizeof create_call)||
+    !pie_read(pie_image+0x2bdec0,check,sizeof deletion)||memcmp(check,deletion,sizeof deletion)||
+    !pie_read((uintptr_t)edit,check,sizeof edit_head)||memcmp(check,edit_head,sizeof edit_head))return false;
+ pie_delete_waypoint=(void*) (pie_image+0x2bdec0);
+ if(pie_api->CreateSafeHook(create,pie_create_pre,pie_create_post,NULL)!=DK2ML_OK||
+    pie_api->CreateSafeHook(edit,pie_edit_pre,pie_edit_post,NULL)!=DK2ML_OK||
+    pie_api->EnableHook(create)!=DK2ML_OK||pie_api->EnableHook(edit)!=DK2ML_OK)return false;
+ pie_replacement_ready=true;return true;
 }
 static void pie_changed(const DK2ML_Option *o,void *u){
  (void)o;(void)u;if(pie_config[0])WritePrivateProfileStringW(L"PieTargets",L"Enabled",pie_enabled?L"1":L"0",pie_config);
@@ -194,5 +304,6 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
   if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  }
  if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,&pie_settings)!=DK2ML_OK)return 1;
+ if(pie_114_b)pie_api->Log("Pie replacement: %s",pie_install_replacement()?"ready":"unavailable: native contract or hook registration failed");
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }

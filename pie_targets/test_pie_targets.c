@@ -48,7 +48,31 @@ static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *v
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u){
  assert(type==DK2ML_EVENT_FRAME&&fn==pie_frame&&!u);subscribed++;return DK2ML_OK;
 }
+static void test_pie_replacement(void){
+ unsigned char owner[0x1558]={0},old[0x190]={0},pin[0x190]={0},future[0x190]={0},other[0x190]={0};
+ uintptr_t h=(uintptr_t)owner,a=(uintptr_t)old,b=(uintptr_t)pin,c=(uintptr_t)future,d=(uintptr_t)other;
+ uintptr_t list[]={a,d,b,c};
+ put64(h+0x1530,(uintptr_t)list);put32(h+0x1538,4);put32(h+0x15c,8);
+ for(unsigned i=0;i<4;i++){put32(list[i]+0x13c,6);put32(list[i]+0x16c,1);put32(list[i]+0x184,8);}
+ put32(b+0x140,2);put32(c+0x184,9);put32(d+0x13c,13);
+ assert(pie_previous_look(h,b,1)==a);
+ put32(a+0x184,6);assert(!pie_previous_look(h,b,1));
+ put32(a+0x170,2);assert(pie_previous_look(h,b,1)==a);
+ put32(a+0x170,3);assert(!pie_previous_look(h,b,1));
+ put32(a+0x170,2);put32(h+0x15c,7);assert(!pie_previous_look(h,b,1));
+ put32(h+0x15c,8);put32(a+0x16c,2);assert(!pie_previous_look(h,b,1));
+ put32(a+0x16c,1);put32(a+0x184,8);assert(pie_previous_look(h,b,1)==a);
+ list[2]=c;assert(!pie_previous_look(h,b,1)); // Failed/unlisted/branch pin.
+ list[2]=b;list[0]=d;list[1]=a;
+ assert(pie_previous_look(h,b,1)==a);
+ // Model native deletion and then extraction: no superseded point remains.
+ list[1]=b;list[2]=c;put32(h+0x1538,3);
+ assert(!pie_previous_look(h,b,1));list[1]=c;put32(h+0x1538,2);
+ assert(list[0]==d&&list[1]==c); // Unrelated action and future pie survive.
+ puts("Pie replacement: same anchor, active previous look, failed/branch pin, extraction and future actions.");
+}
 int main(void){
+ test_pie_replacement();
  pie_image=(uintptr_t)VirtualAlloc(NULL,0x1476000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(pie_image);
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),h=(uintptr_t)calloc(1,0x10c0),op=(uintptr_t)calloc(1,0x10c0),a=(uintptr_t)calloc(1,0x250),t=(uintptr_t)calloc(1,0x400),ot=(uintptr_t)calloc(1,0x400),sh=(uintptr_t)calloc(1,0x1558),vt=(uintptr_t)calloc(1,32);
  assert(c&&s&&h&&op&&a&&t&&ot&&sh&&vt);pie_hidden=fake_hidden;
