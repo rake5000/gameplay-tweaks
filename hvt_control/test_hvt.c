@@ -856,8 +856,21 @@ int main(void){
  assert(npc_pre(&think,NULL)==DK2ML_SKIP_ORIGINAL&&integer(sh+0x180)==2&&transition_sends==evac_sends+2);
  assert(!control_record(sh,false)->evacuation_path_sync);
  native_stop=evac_old_stop;native_send_waypoints_113=NULL;
- // A later explicit manual order can still take back control.
+ // A later explicit manual order can still take back control. The route
+ // decoder must skip the evacuation prefix, just as it skips Follow's.
  assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ assert(control_record(sh,false)->follow_handoff&&!control_record(sh,false)->evacuation_handoff);
+ setint(sh+0x180,6);setint(sh+0x15c,0);
+ hvt_finish_main_path_114_b(sh+0x1a0,3,2);assert(integer(sh+0x15c)==0);
+ hvt_finish_main_path_114_b(sh+0x148,3,0);assert(integer(sh+0x15c)==0);
+ hvt_finish_main_path_114_b(sh+0x148,3,2);assert(integer(sh+0x15c)==3&&!control_record(sh,false)->follow_handoff);
+ hvt_finish_main_path_114_b(sh+0x148,4,1);assert(integer(sh+0x15c)==3);
+ // Evacuation entered without an earlier manual order also hands off once.
+ set_direct_order(sh,false);assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(control_record(sh,false)->evacuation_handoff);
+ assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
+ setint(sh+0x15c,4);hvt_finish_main_path_114_b(sh+0x148,2,2);
+ assert(integer(sh+0x15c)==4&&!control_record(sh,false)->follow_handoff);
  setint(c+0x290,2);
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  setint(c+0x290,1);

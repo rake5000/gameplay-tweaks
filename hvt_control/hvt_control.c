@@ -77,7 +77,7 @@ static BehaviorKey civilian_default_key={"Civilian",0},civilian_combat_key={"Civ
 static BehaviorKey hvt_default_key={"HVT",0},hvt_combat_key={"HVT Combat",0},controlled_key={"BeingControlled",0};
 typedef struct {
  uintptr_t human,brain,current,normal,combat;unsigned id,owner;int fog;
- bool active,baseline,revoked,follow_handoff,evacuation_path_sync;HvtLosClock clock;
+ bool active,baseline,revoked,follow_handoff,evacuation_path_sync,evacuation_handoff;HvtLosClock clock;
 } ControlRecord;
 static ControlRecord control_records[512];
 static unsigned los_revocations,los_reacquisitions;
@@ -300,7 +300,7 @@ static void set_direct_order(uintptr_t human,bool active){
 static void release_rescued_hvt(uintptr_t h){
  if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
  *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
- ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;r->evacuation_path_sync=false;}
+ ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;r->follow_handoff=false;r->evacuation_path_sync=false;r->evacuation_handoff=false;}
 }
 // The native rescue function is inlined in 1.13. Its type assignment must
 // happen before release, just like the original CleanupForInactive hook.
@@ -321,12 +321,19 @@ static void prepare_direct_order(void*human){
  uintptr_t h=(uintptr_t)human;
  if(!direct_eligible(h))return;
  if(layout==&layout_114_b&&hostage_template(h)){
-  ControlRecord *r=control_record(h,false);if(r)r->evacuation_path_sync=false;
+  ControlRecord *r=control_record(h,false);
+  if(r){
+   // A manual command wins over the pending evacuation sync. Preserve the
+   // AI-route prefix handoff until the first nonempty main-path decode.
+   r->evacuation_path_sync=false;
+   if(r->evacuation_handoff){r->follow_handoff=true;r->evacuation_handoff=false;}
+  }
  }
  if(!has_direct_order(h))make_controllable(human);
  set_direct_order(h,true);
 }
-// Retire the Follow prefix after the decoder applies the first manual edit.
+// Retire the obsolete native AI prefix after the decoder applies the first manual edit.
+// Follow and evacuation share the same one-shot cursor handoff.
 void hvt_finish_follow_handoff(uintptr_t h,int first,int count,int mode){
  if((mode!=0&&mode!=2)||first<0||count<=0||!direct_eligible(h)||!has_direct_order(h))return;
  ControlRecord *r=control_record(h,false);
@@ -713,7 +720,7 @@ bool hvt_follow_block_113(void *human){
   ControlRecord *r=control_record(h,false);if(r&&r->revoked&&!byte(h+0x151f)&&!byte(h+0x1520))return true;
   if(direct_eligible(h)){
    r=control_record(h,true);
-   if(r){r->follow_handoff=true;r->evacuation_path_sync=false;}
+   if(r){r->follow_handoff=true;r->evacuation_path_sync=false;r->evacuation_handoff=false;}
   }
   set_direct_order(h,false);
  }
@@ -732,10 +739,13 @@ static int evacuate_pre(DK2ML_Regs *regs,void *user){
  if(layout==&layout_114_b&&direct_eligible(h)&&hostage_template(h)){
   bool had_manual=has_direct_order(h);
   set_direct_order(h,false);
-  ControlRecord *r=control_record(h,had_manual);
+  ControlRecord *r=control_record(h,true);
   if(r){
    r->evacuation_path_sync=r->evacuation_path_sync||had_manual||r->follow_handoff;
    r->follow_handoff=false;
+   // Record native evacuation even if no manual path existed before it.
+   // The next nonempty main route replaces this AI-generated route prefix.
+   r->evacuation_handoff=true;
   }
  }
  return DK2ML_CALL_ORIGINAL;
