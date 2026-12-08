@@ -71,6 +71,7 @@ static int64_t running,badguy,disconnected,notice_flags;
 
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
 #include "auto_wait_native.h"
+#include "partial_spotter_native.h"
 
 /* TEMPORARY: bounded read-only native camera trace. No new native bindings. */
 static struct {
@@ -144,6 +145,7 @@ static void native_diag_poll(void *client){
 }
 
 static void reset(void) {
+    partial_reset();
     native_diag.pending=false;
     wait_count=0;
     denial_played=false;
@@ -517,7 +519,11 @@ static void frame(const DK2ML_Event *event,void *user) {
             ContactPoint spotter;
             uint32_t spotter_id=UINT32_MAX;
             bool found=framing_mode!=FRAME_ENEMY_ONLY&&find_contact_spotter(target_id,chosen,&spotter,&spotter_id);
-            api->Log("CONTACTROUTE enemy_id=%u mode=%d auto_zoom=%d spotter_found=%d spotter_id=%u enemy=(%.4f,%.4f,%.4f)",target_id,framing_mode,(int)auto_zoom_out,(int)found,spotter_id,chosen.x,chosen.y,chosen.z);
+            const char *source=found?"full-native":"none";
+            if(!found&&framing_mode!=FRAME_ENEMY_ONLY&&partial_find_spotter(server,target_id,&spotter,&spotter_id)){
+                found=true;source="partial-native";
+            }
+            api->Log("CONTACTROUTE enemy_id=%u mode=%d auto_zoom=%d spotter_found=%d spotter_id=%u source=%s enemy=(%.4f,%.4f,%.4f)",target_id,framing_mode,(int)auto_zoom_out,(int)found,spotter_id,source,chosen.x,chosen.y,chosen.z);
             if(found)api->Log("CONTACTROUTE spotter=(%.4f,%.4f,%.4f)",spotter.x,spotter.y,spotter.z);
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
@@ -674,6 +680,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     contact_denial_sound(denied_sound);
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
         api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
+    partial_spotter_supported=partial_native_init();
+    api->Log("CONTACTROUTE partial-native binding %s",partial_spotter_supported?"ready":"unavailable; ordinary lookup retained");
     api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; configurable hotkeys; sound=%d text=%d pan=%d",
              resume_lockout_seconds,enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
     return 0;
