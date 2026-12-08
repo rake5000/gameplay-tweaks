@@ -21,7 +21,7 @@ static void *wait_find(void *list,int head_offset,int next_offset,int owner_offs
 }
 /* Select a living, controllable operator whose native visibility list
  * contains this exact enemy. Independent of automatic Wait for clear. */
-static bool find_contact_spotter(uint32_t enemy,ContactPoint target,ContactPoint *position){
+static bool find_contact_spotter(uint32_t enemy,ContactPoint target,ContactPoint *position,uint32_t *selected_id){
     void *head=AT(void *,wait_server_list,w_head),*node=AT(void *,wait_server_list,w_next);
     double best=HUGE_VAL;uint32_t best_id=UINT32_MAX;
     for(unsigned n=0;node&&node!=head&&n<12000;n++){
@@ -42,6 +42,7 @@ static bool find_contact_spotter(uint32_t enemy,ContactPoint target,ContactPoint
             best=d;best_id=id;*position=point;
         }
     }
+    *selected_id=best_id;
     return isfinite(best);
 }
 static void wait_collect(const uint32_t *enemies,unsigned count) {

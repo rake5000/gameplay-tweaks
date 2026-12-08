@@ -349,7 +349,9 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
         if(framing_mode!=FRAME_ENEMY_ONLY&&spotter){
             bool (*frame_mode)(float,float,float,float,float,float,bool,int)=(void*)GetProcAddress(toc,"DK2RTSCamera_FrameContactMode");
             if(frame_mode){
-                if(frame_mode(enemy.x,enemy.y,enemy.z,spotter->x,spotter->y,spotter->z,auto_zoom_out,framing_mode))return;
+                bool handled=frame_mode(enemy.x,enemy.y,enemy.z,spotter->x,spotter->y,spotter->z,auto_zoom_out,framing_mode);
+                api->Log("CONTACTROUTE toc adaptive returned=%d",(int)handled);
+                if(handled)return;
             }else{
                 bool (*frame)(float,float,float,float,float,float,bool)=(void*)GetProcAddress(toc,"DK2RTSCamera_FrameContact");
                 if(frame&&frame(enemy.x,enemy.y,enemy.z,spotter->x,spotter->y,spotter->z,auto_zoom_out)){
@@ -361,12 +363,15 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
                 }
             }
         }
+        api->Log("CONTACTROUTE toc legacy attempt reason=%s",framing_mode==FRAME_ENEMY_ONLY?"enemy-only selected":!spotter?"no spotter":"adaptive unavailable or rejected");
         bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(toc,"DK2RTSCamera_PanToContact");
         if(!pan) {
             api->Log("Camera pan unavailable: compatible Tactical Orbit Camera integration is required");
             return;
         }
-        if(pan(enemy.x,enemy.z))return;
+        bool handled=pan(enemy.x,enemy.z);
+        api->Log("CONTACTROUTE toc legacy returned=%d",(int)handled);
+        if(handled)return;
         // TOC is inactive or failed to initialize. Use the native camera.
     }
     native_diag_begin(client,enemy,spotter,toc!=NULL);
@@ -504,7 +509,10 @@ static void frame(const DK2ML_Event *event,void *user) {
         }
         if(pan_enabled && target_id!=UINT32_MAX){
             ContactPoint spotter;
-            bool found=framing_mode!=FRAME_ENEMY_ONLY&&find_contact_spotter(target_id,chosen,&spotter);
+            uint32_t spotter_id=UINT32_MAX;
+            bool found=framing_mode!=FRAME_ENEMY_ONLY&&find_contact_spotter(target_id,chosen,&spotter,&spotter_id);
+            api->Log("CONTACTROUTE enemy_id=%u mode=%d auto_zoom=%d spotter_found=%d spotter_id=%u enemy=(%.4f,%.4f,%.4f)",target_id,framing_mode,(int)auto_zoom_out,(int)found,spotter_id,chosen.x,chosen.y,chosen.z);
+            if(found)api->Log("CONTACTROUTE spotter=(%.4f,%.4f,%.4f)",spotter.x,spotter.y,spotter.z);
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
     }
