@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.21-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.22-dev.
 
 ## Compatibility
 
@@ -18,7 +18,7 @@ Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.21-dev.
 | Friendly Fire Prevention | Prevents friendly-fire obstructions and protects HVTs from trooper bullets. |
 | Solid Characters | Character collision and separation. |
 | Reload While Moving | Standing troops can reload while walking; sprinting slows to walking during reloads. On 114-B, troopers can keep crouch-walking through planned reload waypoints. |
-| Moving Throws | Continue walking during hand throws; separate regular (on) and angled (off) preferences, Alt+F master toggle, and independent distance-based throw spread. |
+| Moving Throws | Continue walking during hand throws; separate regular (on) and angled (off) preferences, Alt+F master toggle, independent detonation waiting (off by default), and distance-based throw spread. |
 | Moving Suppression | Suppress an area while walking until the next action waypoint. Another suppression waypoint retargets. Supports primary and secondary firearms. |
 | Increased Suppression | Adjustable global near-miss suppression and suppressive-fire buildup, affecting both sides independently of Moving Suppression. |
 | Pause On Contact | Automatically pause on newly detected enemy contacts, with configurable feedback. |
@@ -99,3 +99,5 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 Rake5000 source, tests, build scripts and original mod files use [PolyForm Noncommercial 1.0.0](PolyForm-Noncommercial-1.0.0.txt). See [LICENSE](LICENSE) for the required copyright notice. The bundled DK2 Modloader SDK headers and derived SDK declarations retain their MIT license (see [enemy_autopause/sdk/LICENSE](enemy_autopause/sdk/LICENSE) and [friendly_fire_prevention/sdk/LICENSE](friendly_fire_prevention/sdk/LICENSE)). Third-party code and assets retain their respective licenses.
 
 0.4.21-dev adds independent regular and angled Moving Throws settings (angled defaults off), a configurable Alt+F master toggle and the existing centered toggle notification. Settings apply to new throws; started throws finish consistently. Includes the 114-B NPC evacuation-to-manual route fix and native deletion of pie commands targeting rescued NPCs; removes the unused pie replacement hooks and successful-deletion debug traces. Smart Throws is deferred. Local build and in-game validation pending.
+
+0.4.22-dev separates the native detonation wait from Moving Throws. Wait for detonation defaults off and applies to eligible regular and angled throws independently of the movement settings. When on, the native fuse wait and subsequent continuation remain in charge; when off, completion skips the wait only after verified release and completion of the native throw command queue. Active throws keep their original movement and wait policies. Local build and in-game validation pending.

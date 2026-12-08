@@ -9,7 +9,7 @@
 #include "waypoint_movement.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, SPRINT=0x40 };
-enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4 };
+enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4, START_NO_MOVEMENT=8, START_WAIT=16 };
 typedef struct Vec3 { float x,y,z; } Vec3;
 typedef enum ThrowGeometry { THROW_INVALID, THROW_REGULAR, THROW_ANGLED } ThrowGeometry;
 typedef struct Throw {
@@ -18,7 +18,7 @@ typedef struct Throw {
     uint32_t slot, initial_count;
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
-    bool angled;
+    bool angled, movement_allowed, wait_for_detonation;
 } Throw;
 
 static const DK2ML_API *api;
@@ -39,6 +39,7 @@ static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
 static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
 static bool enabled=true, regular_enabled=true, angled_enabled=false;
+static bool wait_for_detonation=false;
 static int toggle_key='F';
 static bool was_toggle_key;
 extern void gameplay_contact_toggle_notice(const char *message);
@@ -156,13 +157,14 @@ static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
 static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
     r->scratch[0]=0;
-    if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
+    if(U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=find_entity(U(a,0x16c));
+    if(throw_exclusion(h,a) || U(h,0x1218)!=U(h,0x121c))
+        return DK2ML_CALL_ORIGINAL;
     ThrowGeometry geometry=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150));
-    if(!moving_geometry_enabled(geometry))return DK2ML_CALL_ORIGINAL;
-    const char *why=throw_exclusion(h,a);
+    bool allow_movement=moving_geometry_enabled(geometry);
     bool stationary_start=false;
-    if(!why) {
+    if(allow_movement) {
         bool standing=(U(h,0x1fc)&STAND)!=0;
         bool has_path=U(h,0x15c)<U(h,0x180);
         bool started_while_moving=collision_start && entering_from_movement==a;
@@ -175,16 +177,20 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
             stationary_start=queued_run_for(h,next) && U(next,0x184)>=U(h,0x15c);
         }
         if(!stationary_start && (!has_path || (standing && !started_while_moving)))
-            why="no eligible movement";
+            allow_movement=false;
     }
-    if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
-    if(why)return DK2ML_CALL_ORIGINAL;
-    bool angled=geometry==THROW_ANGLED;
+    // With both modifications off, leave the entire action native.
+    if(!allow_movement && wait_for_detonation)return DK2ML_CALL_ORIGINAL;
+    // A stationary throw may still need tracking solely to bypass fuse waiting.
+    // Latch both policies for the lifetime of the action.
     r->scratch[0]=h;
     r->scratch[1]=a;
     r->scratch[2]=U(h,0x1218);
-    r->scratch[3]=(entering_from_run==a?START_FROM_RUN:0) |
-                  (stationary_start?START_STATIONARY:0) | (angled?START_ANGLED:0);
+    r->scratch[3]=((allow_movement && entering_from_run==a)?START_FROM_RUN:0) |
+                  ((stationary_start || !allow_movement)?START_STATIONARY:0) |
+                  (geometry==THROW_ANGLED?START_ANGLED:0) |
+                  (!allow_movement?START_NO_MOVEMENT:0) |
+                  (wait_for_detonation?START_WAIT:0);
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -222,7 +228,9 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .slot=slot,.initial_count=U(item,0x3c),
             .initial_position=V(h,0x6c),
             .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
-            .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled};
+            .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled,
+            .movement_allowed=(r->scratch[3]&START_NO_MOVEMENT)==0,
+            .wait_for_detonation=(r->scratch[3]&START_WAIT)!=0};
         return;
     }
 }
@@ -253,7 +261,7 @@ static bool room_before_next_action(const Throw *t) {
 static bool can_walk_during_throw(const Throw *t) {
     /* A late route can begin during the native weapon switch, before
        the grenade command reaches the front of the same owned queue. */
-    return t && U(t->action,0x174)==0 && own_queue(t) &&
+    return t && t->movement_allowed && U(t->action,0x174)==0 && own_queue(t) &&
            U(t->human,0x15c)<U(t->human,0x180) && room_before_next_action(t);
 }
 
@@ -285,7 +293,8 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     /* Do not let Run retype the exact live throw. Its identity is already
        checked by find_throw. Require an available route and owned commands
        for the less precise match against a potential waypoint on the body. */
-    bool defer=t && t->human_id==owner && U(t->action,0x174)==0 &&
+    bool defer=t && t->movement_allowed && !t->wait_for_detonation &&
+               t->human_id==owner && U(t->action,0x174)==0 &&
                (active_throw || (body_potential && t->stationary_start &&
                                  own_queue(t) && U(h,0x15c)<U(h,0x180)));
     if(!defer) return DK2ML_CALL_ORIGINAL;
@@ -401,7 +410,7 @@ static int snapshot_pre(DK2ML_Regs *r,void *user) {
 static int throw_command_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     Throw *t=find_throw(r->rcx);
-    if(t && (!t->stationary_start || t->late_walk_started) && own_queue(t) &&
+    if(t && t->movement_allowed && (!t->stationary_start || t->late_walk_started) && own_queue(t) &&
        U(t->human,0x121c)==t->first_command+2 && command(t->human,t->first_command+2)==r->rdx &&
        P(t->human,0x1398)==t->item && U(r->rdx,4)==0) {
         Vec3 origin=V(r->rdx,0x10), pos=V(t->human,0x6c);
@@ -493,7 +502,7 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
            U(t->human,0x121c)!=t->first_command+2) continue;
         angled=t->angled;
         if(t->released || (!t->stationary_start && !t->windup_seen)) continue;
-        if(t->windup_seen || t->late_walk_started) {
+        if(t->movement_allowed && (t->windup_seen || t->late_walk_started)) {
             Vec3 pos=V(t->human,0x6c);
             Vec3 delta={pos.x-t->windup_position.x,pos.y-t->windup_position.y,pos.z-t->windup_position.z};
             Vec3 *origin=(Vec3 *)(t->item+0x40);
@@ -543,30 +552,30 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
     uintptr_t a=r->rcx,h=find_entity(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
     if(!t || t->action!=a || U(a,0x188)!=1 || U(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
-    if(t->stationary_start && (U(h,0x1218)!=t->end_command ||
-       U(h,0x15c)>=U(h,0x180) || !room_before_next_action(t))) {
+    if(U(h,0x1218)!=t->end_command)return DK2ML_CALL_ORIGINAL;
+    if(t->stationary_start && (U(h,0x15c)>=U(h,0x180) || !room_before_next_action(t)))
         t->deferred_run=false;
-        return DK2ML_CALL_ORIGINAL;
-    }
     /* Verify release through the native inventory decrement as well. The
        recovered command queue can be empty even after cancellation. */
     bool released=t->released || (P(h,0x12c0+t->slot*8)==t->item &&
                                   U(t->item,0x3c)==t->initial_count-1);
     if(U(h,0x121c)!=U(h,0x1218)) {
-        // The grenade can be airborne while the native weapon-restore
-        // commands are still running. Leave those commands in charge and
-        // keep ActionGrenade from switching to a fuse-timed wait.
+        // Keep the native weapon restore sequence in charge. For moving
+        // throws, let it finish before handing off to native fuse waiting.
         if(!released || !own_queue(t)) return DK2ML_CALL_ORIGINAL;
         DK2ML_SetResult(r,0);
         return DK2ML_SKIP_ORIGINAL;
     }
     uintptr_t next=next_pending_action(h,a);
     bool next_run=queued_run_for(h,next) && U(next,0x184)<=U(h,0x15c)+1;
-    bool resume_running=!next_run && (t->deferred_run || (!t->stationary_start && t->resume_running)) &&
+    bool resume_running=t->movement_allowed && !next_run &&
+                        (t->deferred_run || (!t->stationary_start && t->resume_running)) &&
                         U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
+    bool wait=t->wait_for_detonation;
     *t=(Throw){0};
-    if(!released) return DK2ML_CALL_ORIGINAL;
+    // Native ActionGrenade owns the wait and its subsequent continuation.
+    if(!released || wait) return DK2ML_CALL_ORIGINAL;
 
     /* Bypass the native fuse-wait branch before it publishes the wait marker.
        The projectile and its fuse already run independently. */
@@ -606,6 +615,7 @@ static void save_movement(void) {
     WritePrivateProfileStringW(L"MovingThrows",L"Enabled",enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"RegularEnabled",regular_enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"AngledEnabled",angled_enabled?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"WaitForDetonation",wait_for_detonation?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"ToggleKey",key,config);
 }
 static void changed(const DK2ML_Option *option,void *user) {
@@ -656,7 +666,7 @@ static float read_distance(const wchar_t *key,const wchar_t *fallback,float limi
 }
 
 void gameplay_moving_throws_reset(void) {
-    enabled=regular_enabled=true;angled_enabled=false;
+    enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
     toggle_key='F';was_toggle_key=true;
     precise_distance=3.0f;max_miss=1.2f;
     changed(NULL,NULL);spread_changed(NULL,NULL);
@@ -671,6 +681,7 @@ void gameplay_moving_throws_draw(void) {
     if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
     if(checkbox && checkbox("Regular throws while moving",&regular_enabled)) save_movement();
     if(checkbox && checkbox("Angled throws while moving",&angled_enabled)) save_movement();
+    if(checkbox && checkbox("Wait for detonation",&wait_for_detonation)) save_movement();
     if(slider && slider("Precise throw distance",float_type,&precise_distance,&zero,&range_limit,"%.1f m",0))
         spread_changed(NULL,NULL);
     if(slider && slider("Maximum miss radius at 20 m",float_type,&max_miss,&zero,&miss_limit,"%.2f m",0))
@@ -711,6 +722,7 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     enabled=GetPrivateProfileIntW(L"MovingThrows",L"Enabled",1,config)!=0;
     regular_enabled=GetPrivateProfileIntW(L"MovingThrows",L"RegularEnabled",1,config)!=0;
     angled_enabled=GetPrivateProfileIntW(L"MovingThrows",L"AngledEnabled",0,config)!=0;
+    wait_for_detonation=GetPrivateProfileIntW(L"MovingThrows",L"WaitForDetonation",0,config)!=0;
     toggle_key=(int)GetPrivateProfileIntW(L"MovingThrows",L"ToggleKey",'F',config);
     if(!valid_toggle_key(toggle_key))toggle_key='F';
     DK2ML_Option option={0};
@@ -725,6 +737,9 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.label="Angled throws while moving";option.value=&angled_enabled;
     option.tooltip="Allow moving throws with a lateral launch offset. Near walls or doorways the moving trajectory can become obstructed.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.label="Wait for detonation";option.value=&wait_for_detonation;
+    option.tooltip="Use the native wait for the grenade to detonate after throwing. Independent of Moving Throws; changes apply to new throws.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.type=DK2ML_OPTION_KEY;option.label="Moving throws toggle key (Alt + key)";
     option.value=&toggle_key;option.tooltip="Default F. Hold Alt and press this key to toggle Moving Throws.";

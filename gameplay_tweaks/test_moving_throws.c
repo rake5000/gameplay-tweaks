@@ -90,7 +90,7 @@ static void test_angled_throws(void) {
 }
 
 static void test_throw_settings(void) {
-    assert(enabled && regular_enabled && !angled_enabled && toggle_key=='F');
+    assert(enabled && regular_enabled && !angled_enabled && !wait_for_detonation && toggle_key=='F');
     assert(moving_geometry_enabled(THROW_REGULAR) && !moving_geometry_enabled(THROW_ANGLED));
     angled_enabled=true;regular_enabled=false;
     assert(moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
@@ -115,9 +115,85 @@ static void test_throw_settings(void) {
     assert(valid_toggle_key('F') && !valid_toggle_key(VK_MENU) && !valid_toggle_key(VK_CONTROL));
     puts("PASS: regular/angled defaults and independent preferences, master switch, exact Alt hotkey edge and focus/menu guards");
 }
+/* Exercise both independent policies through the real hook callbacks. */
+static void test_detonation_wait(void) {
+    uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
+    uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
+    uintptr_t actions[]={a};
+    assert(h && a && server && item);
+    server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
+    U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
+    U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
+    U(h,0x180)=20;U(h,0x1538)=1;P(h,0x1530)=(uintptr_t)actions;
+    P(h,0x12c0+8)=item;P(h,0x1398)=item;
+    U(item,0x3c)=2;
+    const uint32_t first=30;
+    for(unsigned angled=0;angled<2;angled++)for(unsigned move=0;move<2;move++)
+    for(unsigned wait=0;wait<2;wait++){
+        enabled=move!=0;regular_enabled=angled_enabled=true;
+        wait_for_detonation=wait!=0;
+        U(a,0x188)=0;U(h,0x15c)=0;U(h,0x180)=20;
+        U(h,0x1218)=U(h,0x121c)=first;U(h,0x1fc)=0;
+        V(h,0x6c)=V(a,0x178)=(Vec3){10,0,10};
+        V(a,0x144)=angled?(Vec3){10,1,11}:(Vec3){10,1,10};
+        V(a,0x150)=(Vec3){20,0,10};
+        DK2ML_Regs collision={.rcx=h,.rdx=a},start={.rcx=a},walk={.rcx=h};
+        DK2ML_Regs cmd={.rcx=h,.rdx=command(h,first+2)},release={.rcx=item},finish={.rcx=a};
+        collision_pre(&collision,NULL);U(h,0x1fc)=STAND;
+        grenade_action_pre(&start,NULL);collision_post(&collision,NULL);
+        if(!move && wait){
+            assert(!start.scratch[0]); // Entirely vanilla, including fuse waiting.
+            continue;
+        }
+        assert(start.scratch[0]==h);
+        assert(((start.scratch[3]&START_NO_MOVEMENT)==0)==(move!=0));
+        assert(((start.scratch[3]&START_WAIT)!=0)==(wait!=0));
+        U(a,0x188)=1;U(h,0x1218)=first+5;
+        U(command(h,first),0)=17;U(command(h,first+1),0)=0;
+        U(command(h,first+2),0)=2;U(command(h,first+3),0)=0;U(command(h,first+4),0)=17;
+        U(command(h,first+2),4)=0;U(command(h,first+2),0x58)=1;
+        action_post(&start,NULL);
+        Throw *tracked=find_throw(h);assert(tracked && tracked->movement_allowed==(move!=0));
+        assert(tracked->wait_for_detonation==(wait!=0));
+        // Toggling settings during an action must not change its policy.
+        enabled=!enabled;wait_for_detonation=!wait_for_detonation;
+        movement_pre(&walk,NULL);
+        assert(((U(h,0x1fc)&STAND)==0)==(move!=0));
+        movement_post(&walk,NULL);
+        U(h,0x121c)=first+2;V(cmd.rdx,0x10)=V(a,0x144);
+        V(h,0x6c)=(Vec3){11,0,10};
+        throw_command_pre(&cmd,NULL);
+        assert(V(cmd.rdx,0x10).x==(move?11:10));
+        assert(finish_pre(&finish,NULL)==DK2ML_CALL_ORIGINAL); // Not released.
+        V(item,0x40)=V(cmd.rdx,0x10);V(item,0x50)=V(a,0x150);
+        release_for_item(&release,item,false);
+        assert(tracked->released);
+        assert(finish_pre(&finish,NULL)==DK2ML_SKIP_ORIGINAL && finish.rax==0);
+        U(h,0x121c)=first+5;
+        int result=finish_pre(&finish,NULL);
+        assert(result==(wait?DK2ML_CALL_ORIGINAL:DK2ML_SKIP_ORIGINAL));
+        if(!wait)assert(finish.rax==1);
+        assert(!find_throw(h));
+    }
+    // Stationary no-wait also works with no path and must not invent movement.
+    enabled=false;wait_for_detonation=false;U(a,0x188)=0;
+    U(h,0x180)=U(h,0x15c);U(h,0x1218)=U(h,0x121c)=first;
+    DK2ML_Regs start={.rcx=a},finish={.rcx=a};
+    grenade_action_pre(&start,NULL);assert(start.scratch[0]==h && (start.scratch[3]&START_NO_MOVEMENT));
+    U(a,0x188)=1;U(h,0x1218)=first+5;action_post(&start,NULL);
+    Throw *tracked=find_throw(h);assert(tracked);tracked->released=true;
+    U(h,0x121c)=first+5;
+    assert(finish_pre(&finish,NULL)==DK2ML_SKIP_ORIGINAL && finish.rax==1);
+    memset(throws,0,sizeof throws);server_slot=NULL;
+    enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
+    free((void*)h);free((void*)a);free((void*)server);free((void*)item);
+    puts("PASS: regular/angled, moving/stationary and native/no detonation wait combinations; latched policy, release and queue guards");
+}
+
 int main(void) {
     test_throw_settings();
     test_angled_throws();
+    test_detonation_wait();
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);
     assert(h && a && server && item);
@@ -144,21 +220,21 @@ int main(void) {
     assert(!throw_exclusion(h,a));
     V(h,0x6c)=(Vec3){0};
     V(a,0x144)=(Vec3){0,1,1};
-    action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]); // Default angled throws stay native.
+    action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT)); // No walking; skip wait.
     assert(throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED);
     assert(!throw_exclusion(h,a));
     assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
     V(a,0x144)=(Vec3){0,1,0};assert(!throw_exclusion(h,a));
     V(a,0x144)=(Vec3){1,1,0};assert(!throw_exclusion(h,a));
-    U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
+    U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
     // Modern collision dispatches ActionGrenade after setting the stop bit.
     DK2ML_Regs collision={.rcx=h,.rdx=a};
-    grenade_action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
+    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
     U(h,0x1fc)=0;collision_pre(&collision,NULL);
     U(h,0x1fc)=STAND;grenade_action_pre(&action_regs,NULL);
     assert(action_regs.scratch[0]==h && action_regs.scratch[2]==first);
     collision_post(&collision,NULL);
-    grenade_action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);
+    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
     U(h,0x1fc)=SPRINT;U(h,0x204)=70;
     collision_pre(&collision,NULL);
     U(h,0x1fc)=STAND;U(h,0x204)=0;
@@ -316,7 +392,7 @@ int main(void) {
            late_origin.z==stationary_origin.z-0.25f);
     assert(memcmp(&release_target,(const void *)(item+0x50),sizeof(Vec3))==0);
     U(h,0x180)=U(h,0x15c);
-    assert(finish_pre(&finish_regs,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==0);
     assert(!stationary->deferred_run);
     U(h,0x180)=20;
     stationary->deferred_run=true;
@@ -341,7 +417,7 @@ int main(void) {
     U(a,0x188)=0; U(h,0x121c)=U(h,0x1218)=first;
     U(planned_run,0x174)=1;
     grenade_action_pre(&action_regs,NULL);
-    assert(!action_regs.scratch[0]);
+    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
     U(planned_run,0x174)=0;
     grenade_action_pre(&action_regs,NULL);
     assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY));
