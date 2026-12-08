@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.28-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.29-dev.
 
 ## Compatibility
 
@@ -113,3 +113,5 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 0.4.27-dev removes the temporary contact-routing and native-camera diagnostics after in-game validation of 0.4.26-dev with Tactical Orbit Camera enabled and disabled: six partial and two identified contacts, eight adaptive zoom-outs, fresh native observer evidence from two troopers, and successful contacts after a mission restart. Framing, observer cache, guards, automatic Wait for clear, and other features remain unchanged. Startup compatibility reporting retained; clean build and smoke test pending.
 
 0.4.28-dev is a temporary 114-B pie lifecycle diagnostic candidate. PIE-TRACE logs native create/edit/delete, client path notification and server path modification with owner action-list snapshots. No intentional gameplay changes. Remove the trace after diagnosis. Local compilation and runtime validation pending.
+
+0.4.29-dev corrects automatic wait/coordination placement at an exact route endpoint: use the terminal cursor index instead of the incoming segment, so the hold sorts after previously planned final-vertex actions. Keep endpoint arc-length and duplicate detection consistent. PIE-TRACE remains available for runtime validation. The native execution and manual pie replacement behavior still require in-game confirmation.
