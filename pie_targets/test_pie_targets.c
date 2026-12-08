@@ -71,8 +71,45 @@ static void test_pie_replacement(void){
  assert(list[0]==d&&list[1]==c); // Unrelated action and future pie survive.
  puts("Pie replacement: same anchor, active previous look, failed/branch pin, extraction and future actions.");
 }
+static unsigned evacuation_delete_calls;
+static void fake_evacuation_delete(void *owner,void *action){
+ uintptr_t h=(uintptr_t)owner;
+ unsigned count=pie_u32(h+0x1538);
+ uintptr_t *list=(uintptr_t*)pie_ptr(h+0x1530);
+ for(unsigned i=0;i<count;i++)if(list[i]==(uintptr_t)action){
+  memmove(list+i,list+i+1,(count-i-1)*sizeof(*list));
+  put32(h+0x1538,count-1);evacuation_delete_calls++;return;
+ }
+ assert(0);
+}
+static void fake_evacuation_decline(void *owner,void *action){(void)owner;(void)action;evacuation_delete_calls++;}
+static void test_pie_evacuation(void){
+ unsigned char owner[0x1558]={0},actions[7][0x190]={{0}};
+ uintptr_t h=(uintptr_t)owner,list[7];
+ for(unsigned i=0;i<7;i++){
+  list[i]=(uintptr_t)actions[i];
+  put32(list[i]+0x13c,6);put32(list[i]+0x16c,1);put32(list[i]+0x140,2);
+  put32(list[i]+0x184,i);
+ }
+ put64(h+0x1530,(uintptr_t)list);put32(h+0x1538,7);
+ // Two pinned looks at different anchors; a separate look, unpinned look,
+ // interaction action, foreign owner and excluded branch/deleted entry survive.
+ put32(list[1]+0x140,3);put32(list[2]+0x140,0);
+ put32(list[3]+0x13c,13);put32(list[4]+0x16c,9);put32(list[5]+0x170,1);
+ pie_delete_waypoint=fake_evacuation_delete;
+ assert(pie_delete_evacuated_looks(h,1,2)==2&&evacuation_delete_calls==2);
+ assert(pie_u32(h+0x1538)==5);
+ for(unsigned i=0;i<5;i++)assert(list[i]==(uintptr_t)actions[i+1]);
+ assert(pie_delete_evacuated_looks(h,1,2)==0&&evacuation_delete_calls==2);
+ pie_delete_waypoint=fake_evacuation_decline;
+ assert(pie_delete_evacuated_looks(h,1,3)==0&&evacuation_delete_calls==3);
+ assert(pie_u32(h+0x1538)==5);
+ pie_delete_waypoint=NULL;
+ puts("Pie evacuation: targeted native deletion, multiple anchors, unrelated actions retained, repeated cleanup and refusal.");
+}
 int main(void){
  test_pie_replacement();
+ test_pie_evacuation();
  pie_image=(uintptr_t)VirtualAlloc(NULL,0x1476000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(pie_image);
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),h=(uintptr_t)calloc(1,0x10c0),op=(uintptr_t)calloc(1,0x10c0),a=(uintptr_t)calloc(1,0x250),t=(uintptr_t)calloc(1,0x400),ot=(uintptr_t)calloc(1,0x400),sh=(uintptr_t)calloc(1,0x1558),vt=(uintptr_t)calloc(1,32);
  assert(c&&s&&h&&op&&a&&t&&ot&&sh&&vt);pie_hidden=fake_hidden;
