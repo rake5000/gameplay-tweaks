@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.14-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.15-dev.
 
 ## Compatibility
 
@@ -89,3 +89,5 @@ Deployment uses the local maintenance scripts, which build, test, stage and vali
 0.4.13-dev prevents vertical character cropping in the four dual-character contact framing modes by fitting each entity origin and a point 1.9 m above it. Balanced and enemy-weighted preferences use torso height (1.0 m). When both cannot fit, prioritize the enemy's vertical extent, then its torso. Enemy only, settings, camera limits and existing transitions remain unchanged. Pair with Tactical Orbit Camera 1.0.21-dev for the new height-aware behavior while TOC owns the camera. Focused shared C tests passed on Linux; Windows and in-game validation pending.
 
 0.4.14-dev adds temporary CONTACTCAM diagnostics for native camera framing. Logs spotter selection, guard failures, solver output, requested position, and four timed observations of the actual camera. No framing behavior changes. Remove the diagnostics after resolving the native camera issue.
+
+0.4.15-dev fixes native stock-camera contact framing on exact 114-B. Archived EXE/PDB evidence: Camera::MoveToPoint_Add (RVA 1a1aa0) queues m_pos, Camera::Update (1a1ba0) applies normal beauty-mode rotation, Matrix::ToRotation (233ec0) constructs that rotation, and GameClient::UpdateCamera sets near clipping from actual camera height. The stock adapter solves pan and zoom in the native base coordinate space, including the zoom-dependent beauty transform and raw camera bounds. Genuine freelook still retains the previous fallback. Enemy-only native centering uses the corrected base coordinates without changing base zoom. TOC, shared solver and older native paths are unchanged. Existing CONTACTCAM diagnostics retained until in-game confirmation. Focused stock model tests (500 generated arrangements and logged contact geometry, with a rotation test double) passed on Linux; Windows build, native initialization and in-game movement/collision behavior remain to be tested.

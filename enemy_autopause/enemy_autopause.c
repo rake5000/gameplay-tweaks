@@ -7,6 +7,7 @@
 #include "contact.h"
 #include "feedback.h"
 #include "contact_framing.h"
+#include "native_camera_framing.h"
 #include "resume_guard.h"
 #include "contact_hotkeys.h"
 #include "sdk/include/rake_settings_api.h"
@@ -61,6 +62,8 @@ static int off_human_type,off_head,off_next,off_owner,off_clients,off_client_sta
 static int off_origin,off_camera,off_eye,off_view;
 static int off_projection,off_near_plane,off_bounds,off_beauty,off_freelook;
 static bool native_frame_supported;
+static int off_base_pos,off_min_height,off_pitch_at_max,off_beauty_angles;
+static StockRotation native_stock_rotation;
 static uint32_t client_size;
 static int64_t running,badguy,disconnected,notice_flags;
 
@@ -92,6 +95,12 @@ static void native_diag_snapshot(void *client,const char *label){
         memcpy(view,camera+off_view,sizeof view);
         memcpy(projection,camera+off_projection,sizeof projection);
         FrameCamera f;
+        ContactPoint base_pos=AT(ContactPoint,camera,off_base_pos);
+        ContactPoint angles=AT(ContactPoint,camera,off_beauty_angles);
+        api->Log("CONTACTCAM #%u %s base=(%.4f,%.4f,%.4f) beauty=%u freelook=%u min_height=%.4f pitch_at_max=%.4f beauty_angles=(%.4f,%.4f,%.4f)",
+            native_diag.serial,label,base_pos.x,base_pos.y,base_pos.z,(unsigned)AT(unsigned char,camera,off_beauty),
+            (unsigned)AT(unsigned char,client,off_freelook),AT(float,camera,off_min_height),AT(float,camera,off_pitch_at_max),
+            angles.x,angles.y,angles.z);
         float near_plane=AT(float,camera,off_near_plane);
         bool matrix_ok=frame_from_view(view,projection,near_plane,0,&f);
         api->Log("CONTACTCAM #%u %s projection=(%.5f,%.5f) near=%.5f max_height_field=%.5f matrix_ok=%d",
@@ -244,47 +253,92 @@ static void init_native_framing(void){
     off_bounds=api->GetFieldOffset("Camera","m_bounds");
     off_beauty=api->GetFieldOffset("Camera","m_beautyMode");
     off_freelook=api->GetFieldOffset("GameClient","m_freelook");
+    off_base_pos=api->GetFieldOffset("Camera","m_pos");
+    off_min_height=api->GetFieldOffset("Camera","m_minHeight");
+    off_pitch_at_max=api->GetFieldOffset("Camera","m_pitchAngleAtMaxZoom");
+    off_beauty_angles=api->GetFieldOffset("Camera","m_beautyAngles");
+    /* Exact 114-B PDB and disassembly: Matrix::ToRotation is pure matrix
+       construction. The native camera calls it before its view multiplication. */
+    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
+    void *rotation=api->ResolveSymbol("?ToRotation@Matrix@@QEAAXQEBM@Z");
+    static const unsigned char head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x08,0x57,0x48,0x81,0xec,0x80,0x00,0x00,0x00};
+    unsigned char actual_head[sizeof head];SIZE_T got=0;
+    bool rotation_ok=(uintptr_t)rotation==image+0x233ec0&&
+        ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,sizeof actual_head,&got)&&
+        got==sizeof actual_head&&!memcmp(actual_head,head,sizeof head);
+    native_stock_rotation=rotation_ok?(StockRotation)rotation:NULL;
     native_frame_supported=api->GetTypeSize("Camera")==376&&off_camera==0x107294&&
         off_view==48&&off_eye==24&&off_projection==180&&off_bounds==120&&
         off_beauty==252&&off_freelook==0x107594&&
-        off_near_plane>=0&&off_near_plane+4<=376&&
+        off_near_plane==148&&off_base_pos==12&&off_min_height==112&&
+        off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
+        (uintptr_t)move_to_point==image+0x1a1aa0&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
     api->Log("CONTACTCAM init supported=%d size=%u camera=%d eye=%d view=%d projection=%d bounds=%d near=%d beauty=%d freelook=%d",
         (int)native_frame_supported,(unsigned)api->GetTypeSize("Camera"),off_camera,off_eye,off_view,off_projection,off_bounds,off_near_plane,off_beauty,off_freelook);
+    api->Log("CONTACTCAM stock binding pos=%d min_height=%d pitch=%d beauty_angles=%d rotation_ok=%d",
+        off_base_pos,off_min_height,off_pitch_at_max,off_beauty_angles,(int)rotation_ok);
     if(!native_frame_supported)api->Log("Pause On Contact: native framing unavailable; legacy pan retained");
 #endif
 }
-static bool native_frame_contact(void *client,ContactPoint enemy,ContactPoint spotter){
+static FramePoint native_point(ContactPoint p){return (FramePoint){p.x,p.y,p.z};}
+static bool native_frame_model(void *client,StockFrame *s){
     if(!native_frame_supported)return native_diag_fail("native layout unsupported");
     unsigned char *camera=(unsigned char *)client+off_camera;
-    if(AT(bool,camera,off_beauty)||AT(bool,client,off_freelook))return native_diag_fail("beauty or freelook active");
+    if(AT(unsigned char,client,off_freelook))return native_diag_fail("native freelook active");
+    /* Beauty mode is the normal stock zoom-linked camera tilt, not freelook. */
     float view[16],projection[16];memcpy(view,camera+off_view,sizeof view);
     memcpy(projection,camera+off_projection,sizeof projection);
-    FrameCamera c;
-    if(!frame_from_view(view,projection,AT(float,camera,off_near_plane),0,&c))return native_diag_fail("view/projection/near validation failed");
+    FrameCamera rendered;
+    if(!frame_from_view(view,projection,AT(float,camera,off_near_plane),0,&rendered))
+        return native_diag_fail("view/projection/near validation failed");
     ContactPoint actual=AT(ContactPoint,camera,off_eye);
-    float max_height=AT(float,camera,off_bounds+16);
-    if(!isfinite(actual.x)||!isfinite(actual.y)||!isfinite(actual.z)||
-       !isfinite(max_height)||max_height<=0||
-       fabs(c.eye.x-actual.x)>.05||fabs(c.eye.y-actual.y)>.05||fabs(c.eye.z-actual.z)>.05)return native_diag_fail("actual eye mismatch or invalid maximum height");
-    c.max_extra=fmax(0,(max_height-actual.y)/c.back.y);
-    FrameResult r;
-    if(!frame_contact_mode(&c,(FramePoint){enemy.x,enemy.y,enemy.z},
-        (FramePoint){spotter.x,spotter.y,spotter.z},auto_zoom_out,framing_mode,&r))return native_diag_fail("solver failed");
-    api->Log("CONTACTCAM #%u solver both=%d pan=(%.5f,%.5f) extra=%.5f max_extra=%.5f",
-        native_diag.serial,(int)r.both,r.dx,r.dz,r.extra,c.max_extra);
-    if(fabs(r.dx)+fabs(r.dz)+r.extra<.00001){
+    if(!frame_finite(native_point(actual))||fabs(rendered.eye.x-actual.x)>.05||
+       fabs(rendered.eye.y-actual.y)>.05||fabs(rendered.eye.z-actual.z)>.05)
+        return native_diag_fail("actual eye mismatch");
+    *s=(StockFrame){0};
+    s->lo=native_point(AT(ContactPoint,camera,off_bounds));
+    s->hi=native_point(AT(ContactPoint,camera,off_bounds+12));
+    s->min_height=AT(float,camera,off_min_height);
+    s->pitch_at_max_zoom=AT(float,camera,off_pitch_at_max);
+    s->beauty=AT(unsigned char,camera,off_beauty)!=0;
+    s->beauty_angles=native_point(AT(ContactPoint,camera,off_beauty_angles));
+    s->rotation=native_stock_rotation;
+    if(!stock_frame_prepare(s,&rendered,native_point(AT(ContactPoint,camera,off_base_pos))))
+        return native_diag_fail("stock beauty/base pose reconstruction failed");
+    return true;
+}
+static bool native_frame_contact(void *client,ContactPoint enemy,ContactPoint spotter){
+    StockFrame s;
+    if(!native_frame_model(client,&s))return false;
+    FramePoint result;bool both;
+    if(!stock_frame_contact(&s,native_point(enemy),native_point(spotter),auto_zoom_out,framing_mode,&result,&both))
+        return native_diag_fail("stock solver failed");
+    double dx=result.x-s.base.eye.x,dz=result.z-s.base.eye.z,extra=result.y-s.base.eye.y;
+    api->Log("CONTACTCAM #%u stock solver both=%d pan=(%.5f,%.5f) height=%.5f extra=%.5f max_height=%.5f",
+        native_diag.serial,(int)both,dx,dz,result.y,extra,s.hi.y);
+    if(fabs(dx)+fabs(dz)+fabs(extra)<.00001){
         native_diag.path="adaptive-no-movement";
         api->Log("CONTACTCAM #%u adaptive no movement",native_diag.serial);
         return true;
     }
     static ContactPoint target;
-    target=(ContactPoint){actual.x+r.dx+c.back.x*r.extra,actual.y+c.back.y*r.extra,actual.z+r.dz+c.back.z*r.extra};
-    if(!isfinite(target.x)||!isfinite(target.y)||!isfinite(target.z))return native_diag_fail("nonfinite target");
-    native_diag_queue("adaptive",target);
-    /* Use the existing stock camera movement queue, not a render override.
-       The native command's altitude behavior must pass in-game acceptance. */
-    move_to_point(camera,&target);
+    target=(ContactPoint){(float)result.x,(float)result.y,(float)result.z};
+    if(!frame_finite(native_point(target)))return native_diag_fail("nonfinite target");
+    native_diag_queue("adaptive-stock",target);
+    /* Queue the native base position. The game owns movement, collision,
+       zoom-dependent beauty rotation and smoothing. */
+    move_to_point((unsigned char *)client+off_camera,&target);
+    return true;
+}
+static bool native_legacy_focus(void *client,ContactPoint enemy){
+    StockFrame s;FramePoint result;
+    if(!native_frame_model(client,&s)||!stock_frame_enemy_only(&s,native_point(enemy),&result))return false;
+    static ContactPoint target;
+    target=(ContactPoint){(float)result.x,(float)result.y,(float)result.z};
+    if(!frame_finite(native_point(target)))return false;
+    native_diag_queue("legacy-stock",target);
+    move_to_point((unsigned char *)client+off_camera,&target);
     return true;
 }
 static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *spotter) {
@@ -319,6 +373,7 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
     if(framing_mode!=FRAME_ENEMY_ONLY&&spotter&&native_frame_contact(client,enemy,*spotter))return;
     if(framing_mode==FRAME_ENEMY_ONLY)api->Log("CONTACTCAM #%u legacy selected",native_diag.serial);
     else if(!spotter)api->Log("CONTACTCAM #%u adaptive skipped: no spotter",native_diag.serial);
+    if(native_frame_supported&&native_legacy_focus(client,enemy))return;
     static ContactPoint target;
     ContactPoint ground;
     if(camera_points(client,enemy,&target,&ground)){

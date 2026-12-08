@@ -1,4 +1,5 @@
 #include "contact_framing.h"
+#include "test_native_camera_framing.h"
 #include <assert.h>
 #include <stdio.h>
 static bool close_to(double a,double b){return fabs(a-b)<0.0002;}
@@ -19,6 +20,7 @@ static bool body_visible(FrameCamera c,FrameResult o,FramePoint p){
     return visible(c,o,p)&&visible(c,o,frame_raise(p,FRAME_BODY_HEIGHT));
 }
 int main(void){
+    test_native_camera_framing();
     FrameCamera c=camera(0,-90,10,90,1,30);FrameResult o;
     FramePoint e={2,0,2},s={-3,0,-2};
     assert(frame_contact(&c,e,s,true,&o)&&o.both&&close_to(o.dx,0)&&close_to(o.dz,0)&&close_to(o.extra,0));
