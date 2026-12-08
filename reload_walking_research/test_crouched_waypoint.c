@@ -1,5 +1,12 @@
 #include <assert.h>
+#define RWM_GAMEPLAY_HOTKEY 1
 #include "reload_while_moving.c"
+
+static unsigned reload_notices;
+void gameplay_contact_toggle_notice(const char *message) {
+    assert(strcmp(message,enabled?"Reload while moving: ON":"Reload while moving: OFF")==0);
+    reload_notices++;
+}
 
 static unsigned reloads;
 static bool begin_reload(void *human,void *command) {
@@ -34,6 +41,15 @@ int main(void) {
     process_reload=begin_reload;
     DK2ML_Regs waypoint={.rcx=a},reload={.rcx=a},move={.rcx=h};
 
+    assert(reload_hotkey.key=='R' && reload_hotkey.modifiers==GT_ALT);
+    reload_toggle();
+    assert(!enabled && reload_notices==1);
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    reload_toggle();
+    assert(enabled && reload_notices==2);
+    reload_hotkey.key='K';reload_hotkey.modifiers=GT_CTRL;
+    reset_module_settings();
+    assert(enabled && reload_hotkey.key=='R' && reload_hotkey.modifiers==GT_ALT);
     assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
     crouched_waypoint_reloads=true;
     U32(h,0x180)=31;

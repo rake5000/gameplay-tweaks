@@ -13,6 +13,11 @@ static uintptr_t human_get_type;
 static const uintptr_t *server_slot;
 static const uintptr_t *input_slot;
 static bool enabled = true;
+#ifdef RWM_GAMEPLAY_HOTKEY
+#include "../gameplay_tweaks/hotkeys.h"
+static GT_Hotkey reload_hotkey={.key='R',.modifiers=GT_ALT,.default_key='R',.default_modifiers=GT_ALT};
+extern void gameplay_contact_toggle_notice(const char *message);
+#endif
 static bool crouched_waypoint_reloads;
 static wchar_t config[MAX_PATH];
 static bool (*imgui_checkbox)(const char *,bool *);
@@ -204,13 +209,34 @@ static void changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
     if(config[0]) WritePrivateProfileStringW(L"Plugin",L"Enabled",enabled?L"1":L"0",config);
 }
+#ifdef RWM_GAMEPLAY_HOTKEY
+static void reload_toggle(void) {
+    enabled=!enabled;
+    changed(NULL,NULL);
+    const char *message=enabled?"Reload while moving: ON":"Reload while moving: OFF";
+    gameplay_contact_toggle_notice(message);
+    if(api && api->Log)api->Log("%s",message);
+}
+static void reload_toggle_frame(const DK2ML_Event *event,void *user) {
+    (void)event;(void)user;
+    if(gt_hotkey_poll(&reload_hotkey,api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0))
+        reload_toggle();
+}
+#endif
 #ifndef RWM_SETTINGS_TITLE
 #define RWM_SETTINGS_TITLE "Reload While Moving"
 #define RWM_RELOAD_LABEL "Enable moving reloads"
 #endif
 static void draw_module_settings(void) {
     r5k_settings_heading(api,imgui_text,RWM_SETTINGS_TITLE,false);
+#ifdef RWM_GAMEPLAY_HOTKEY
+    char reload_label[144];
+    gt_hotkey_label(reload_label,sizeof reload_label,RWM_RELOAD_LABEL,"reload_moving_enabled",&reload_hotkey);
+    if(imgui_checkbox(reload_label,&enabled))changed(NULL,NULL);
+    gt_draw_binding(&reload_hotkey,"Toggle Reload While Moving","gt_reload_binding");
+#else
     if(imgui_checkbox(RWM_RELOAD_LABEL,&enabled))changed(NULL,NULL);
+#endif
 #ifdef RWM_DRAW_RELATED_SETTINGS
     RWM_DRAW_RELATED_SETTINGS();
 #endif
@@ -221,6 +247,9 @@ static void draw_module_settings(void) {
 }
 static void reset_module_settings(void){
  enabled=true;changed(NULL,NULL);
+#ifdef RWM_GAMEPLAY_HOTKEY
+ gt_hotkey_reset(&reload_hotkey);
+#endif
 #ifdef RWM_RESET_RELATED_SETTINGS
  RWM_RESET_RELATED_SETTINGS();
 #endif
@@ -406,6 +435,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
     o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip="Experimental: standing friendly troops reload magazines while moving. Running slows to walking until the reload ends. Reloads with go codes retain normal behavior.";o.value=&enabled;o.onChange=changed;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
+#ifdef RWM_GAMEPLAY_HOTKEY
+    gt_hotkey_init(&reload_hotkey,config,L"Plugin",L"ToggleKey",L"ToggleModifiers");
+    if(!gt_hotkey_add_options(api,&reload_hotkey,"Reload While Moving toggle key","Reload While Moving modifiers"))return 1;
+    if(api->Subscribe(DK2ML_EVENT_FRAME,reload_toggle_frame,NULL)!=DK2ML_OK)return 1;
+#endif
     if(api->PublishInterface("Rake5000.Settings.ReloadWhileMoving",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
     if(!hook("Human_Server::OnActionWaypointCollision",modern?(v114b?0x2be4a0:version==114?0x2d5a80:0x2d52d0):0x2aee70,collision_pre,collision_post) ||
        !hook("ActionWP_Server::DoAction",modern?(v114b?0x294f60:version==114?0x2a7870:0x2a70d0):0x285840,action_pre,action_post) ||

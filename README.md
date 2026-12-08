@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.24-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.25-dev.
 
 ## Compatibility
 
@@ -17,7 +17,7 @@ Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.24-dev.
 | --- | --- |
 | Friendly Fire Prevention | Prevents friendly-fire obstructions and protects HVTs from trooper bullets. |
 | Solid Characters | Character collision and separation. |
-| Reload While Moving | Standing troops can reload while walking; sprinting slows to walking during reloads. On 114-B, troopers can keep crouch-walking through planned reload waypoints. |
+| Reload While Moving | Configurable Alt+R toggle. Standing troops can reload while walking; sprinting slows to walking during reloads. On 114-B, troopers can keep crouch-walking through planned reload waypoints. |
 | Moving Throws | Continue walking during hand throws; separate regular (on) and angled (off) preferences, Alt+F master toggle, independent detonation waiting (off by default), and distance-based throw spread. |
 | Moving Suppression | Suppress an area while walking until the next action waypoint. Another suppression waypoint retargets. Supports primary and secondary firearms. |
 | Increased Suppression | Adjustable global near-miss suppression and suppressive-fire buildup, affecting both sides independently of Moving Suppression. |
@@ -105,3 +105,5 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 0.4.23-dev makes every Gameplay Tweaks hotkey independently configurable in the Modloader manager: Pause On Contact (Ctrl+P), automatic Wait for clear (Ctrl+Shift+P), Solid Characters (Ctrl+B), and Moving Throws (Alt+F). Each has a separate base-key picker and exact modifier selector, including Disabled. Existing Moving Throws ToggleKey settings are retained. The shared in-mission settings display the current chords; module reset restores defaults. Local compilation and in-game validation pending.
 
 0.4.24-dev adds QOL-style full-chord assignment buttons to the shared in-mission Gameplay Tweaks settings for all four hotkeys. Click the binding and press the desired chord; Escape cancels and unmodified Backspace/Delete disables the binding. Capture is limited to the visible settings page while the game menu is open and focused. The Modloader settings and in-mission controls use the same persistent values. Local compilation and in-game validation pending.
+
+0.4.25-dev adds a configurable Alt+R toggle for Reload While Moving, using the shared Gameplay Tweaks hotkey handler, both settings menus, persistent key/modifier preferences, reset-to-default support, and the same centered ON/OFF notification as Moving Throws. The toggle uses the existing reload enable/disable behavior; no new reload mechanics. Local compilation and in-game validation pending.
