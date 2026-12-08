@@ -5,6 +5,7 @@
 #define DESCRIPTION gameplay_reload_description
 #define RWM_SETTINGS_TITLE "Reload and Throw While Moving"
 #define RWM_RELOAD_LABEL "Reload while moving"
+#define RWM_GAMEPLAY_HOTKEY 1
 #include "waypoint_movement.h"
 #define INSTALL_WAYPOINT_MOVEMENT gameplay_hook_waypoint_movement
 extern void gameplay_moving_throws_draw(void);

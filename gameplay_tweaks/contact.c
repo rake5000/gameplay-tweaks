@@ -6,3 +6,10 @@
 #include "waypoint_movement.h"
 #define GAMEPLAY_SUITE_BUILD 1
 #include "../enemy_autopause/enemy_autopause.c"
+/* Use the exact same centered two-second notification as the contact toggle. */
+void gameplay_contact_toggle_notice(const char *message) {
+    if(!message)return;
+    snprintf(notification,sizeof notification,"%s",message);
+    notification_is_contact=false;
+    notification_until=GetTickCount64()+2000;
+}

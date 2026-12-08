@@ -15,6 +15,12 @@ static WaitPlacement wait_placement_distance(ContactPoint current,const ContactP
             return result;
         }
         result.point=p;remaining-=length;current=p;
+        // At the terminal vertex the path cursor is count. A hold at the
+        // end must sort after the pre-existing final-vertex actions, not
+        // on the incoming segment. Native waits may become look actions
+        // and advance to count when triggered; placing them before a
+        // planned final pie can strand that pie behind the active action.
+        if(i==count-1)result.segment=count;
         if(remaining<=0.000001f)return result;
     }
     return result;
@@ -31,6 +37,21 @@ static bool wait_route_distance(ContactPoint current,const ContactPoint *points,
         float dx=marker.point.x-current.x,dz=marker.point.z-current.z;
         if(!isfinite(dx) || !isfinite(dz) || marker.segment!=next || dx*dx+dz*dz>0.0001f)return false;
         *distance=0;return true;
+    }
+    // The terminal cursor sentinel is an exact endpoint, not another
+    // segment. Keep its arc-length semantics for duplicate detection and
+    // spotter/teammate coordination, including paths that double back.
+    if(marker.segment==count) {
+        double ex=(double)marker.point.x-points[count-1].x;
+        double ez=(double)marker.point.z-points[count-1].z;
+        if(!isfinite(ex)||!isfinite(ez)||ex*ex+ez*ez>0.00010001)return false;
+        double along=0;
+        for(int i=next;i<count;i++) {
+            double len=hypot((double)points[i].x-current.x,(double)points[i].z-current.z);
+            if(!isfinite(len))return false;
+            along+=len;current=points[i];
+        }
+        *distance=along;return true;
     }
     if(marker.segment<next-1 || marker.segment>=count-1)return false;
     double along=0;

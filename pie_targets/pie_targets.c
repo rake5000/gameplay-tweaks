@@ -50,8 +50,7 @@ static uintptr_t pie_ptr(uintptr_t p){uintptr_t v=0;pie_read(p,&v,8);return v;}
 static unsigned pie_u32(uintptr_t p){unsigned v=0;pie_read(p,&v,4);return v;}
 static unsigned char pie_byte(uintptr_t p){unsigned char v=0;pie_read(p,&v,1);return v;}
 static bool pie_alive(uintptr_t p){float health=0;return pie_read(p+0x28,&health,4)&&health>0;}
-// This is reached only after the native ray hit was verified as Human_Client.
-int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
+static int pie_target_allowed_for_owner(uintptr_t human,unsigned owner_id){
  uintptr_t templ=pie_ptr(human+0x20);unsigned type=pie_u32(templ+0x100);
  bool native=type==1&&!pie_byte(templ+0x37d)&&!pie_byte(human+0x332);
  if(native||!pie_enabled)return native;
@@ -62,7 +61,7 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
     replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
- unsigned owner_id=pie_u32(waypoint+0x220),id=pie_u32(human+0x10);
+ unsigned id=pie_u32(human+0x10);
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
@@ -73,6 +72,134 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
  uintptr_t authoritative=pie_ptr(server+0x2e8+8*(uintptr_t)id);
  if(!authoritative||pie_u32(authoritative+0x10)!=id||pie_u32(authoritative+0x138)==4)return false;
  return true;
+}
+// The bridge reaches this only after a native Human_Client ray hit.
+int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
+ return pie_target_allowed_for_owner(human,pie_u32(waypoint+0x220));
+}
+
+// 114-B: delete native commands on evacuation, rather than hiding or clearing the target.
+static void (*pie_delete_waypoint)(void*,void*);
+static bool pie_evacuation_ready;
+static bool pie_is_look(unsigned type){return type>=4&&type<=6;}
+// Rescue sets Human_Server's runtime type to 4 before CleanupForInactive.
+// Delete only main-list look commands whose target is that rescued NPC.
+static uintptr_t pie_evacuated_look(uintptr_t owner,unsigned owner_id,unsigned target_id){
+ unsigned count=pie_u32(owner+0x1538);
+ uintptr_t list=pie_ptr(owner+0x1530);
+ if(!owner_id||!target_id||!list||!count||count>4096)return 0;
+ for(unsigned i=0;i<count;i++){
+  uintptr_t action=pie_ptr(list+8*(uintptr_t)i);
+  if(action&&pie_is_look(pie_u32(action+0x13c))&&
+     pie_u32(action+0x140)==target_id&&pie_u32(action+0x16c)==owner_id&&
+     !(pie_u32(action+0x170)&17))return action;
+ }
+ return 0;
+}
+static unsigned pie_delete_evacuated_looks(uintptr_t owner,unsigned owner_id,unsigned target_id){
+ unsigned removed=0;
+ if(!pie_delete_waypoint)return 0;
+ for(unsigned n=0;n<4096;n++){
+  uintptr_t action=pie_evacuated_look(owner,owner_id,target_id);
+  if(!action)break;
+  unsigned before=pie_u32(owner+0x1538);
+  pie_delete_waypoint((void*)owner,(void*)action);
+  if(pie_u32(owner+0x1538)>=before){
+   if(pie_api&&pie_api->Log)pie_api->Log("Pie Targeting: evacuation deletion declined owner=%u target=%u",owner_id,target_id);
+   break;
+  }
+  removed++;
+ }
+ return removed;
+}
+static bool pie_rescued_npc(uintptr_t human){
+ if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+0x2a2320||
+    pie_u32(human+0x138)!=4)return false;
+ uintptr_t templ=pie_ptr(human+0x20);
+ if(!templ)return false;
+ unsigned type=pie_u32(templ+0x100);
+ return type==2||type==3||((type==0||type==1)&&pie_byte(templ+0x37d));
+}
+static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
+ (void)u;
+ if(!pie_evacuation_ready||!pie_installed)return DK2ML_CALL_ORIGINAL;
+ uintptr_t target=(uintptr_t)r->rcx;
+ if(!pie_rescued_npc(target))return DK2ML_CALL_ORIGINAL;
+ uintptr_t client=pie_ptr(pie_image+0x1039c60),server=pie_ptr(pie_image+0x103bc18);
+ if(!client||!server||pie_ptr(pie_image+0x13acc68)||pie_u32(client+0x7e208)!=8||
+    pie_u32(client+0x290)!=1||!pie_ptr(client+0x28)||!pie_ptr(server+0x28)||
+    pie_ptr(client+0xfe300+0x18))return DK2ML_CALL_ORIGINAL;
+ unsigned target_id=pie_u32(target+0x10),index=pie_u32(client+0x10583c);
+ if(!target_id||target_id>=12000||index>=4||
+    pie_ptr(server+0x2e8+8*(uintptr_t)target_id)!=target)return DK2ML_CALL_ORIGINAL;
+ // The authoritative entity table is stable here, before native rescue cleanup.
+ // Scan only locally owned troopers. Read the list anew after each deletion.
+ for(unsigned id=1;id<12000;id++){
+  if(id==target_id)continue;
+  uintptr_t owner=pie_ptr(server+0x2e8+8*(uintptr_t)id);
+  if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+0x2a2320||
+     pie_u32(owner+0x10)!=id||!pie_alive(owner)||!(pie_u32(owner+0x13c)&(1u<<index)))continue;
+  uintptr_t templ=pie_ptr(owner+0x20);
+  if(!templ||pie_u32(templ+0x100)!=0)continue;
+  pie_delete_evacuated_looks(owner,id,target_id);
+ }
+ return DK2ML_CALL_ORIGINAL;
+}
+static bool pie_diag_field(const char *type,const char *field,int32_t expected){
+ int32_t actual=pie_api->GetFieldOffset(type,field);
+ if(actual!=expected)pie_api->Log("Pie Targeting: field %s::%s expected=%d actual=%d",type,field,(int)expected,(int)actual);
+ return actual==expected;
+}
+static bool pie_diag_symbol(const char *name,void *actual,uintptr_t rva){
+ if((uintptr_t)actual==pie_image+rva)return true;
+ pie_api->Log("Pie Targeting: symbol %s expected=%p actual=%p",name,(void*)(pie_image+rva),actual);
+ return false;
+}
+static bool pie_diag_bytes(uintptr_t address,const unsigned char *expected,size_t n){
+ unsigned char check[32];
+ if(n>sizeof check||!pie_read(address,check,n)){
+  pie_api->Log("Pie Targeting: read failed at %p",(void*)address);return false;
+ }
+ for(size_t i=0;i<n;i++)if(check[i]!=expected[i]){
+  pie_api->Log("Pie Targeting: signature mismatch rva=0x%llx expected=%02x actual=%02x",
+   (unsigned long long)(address+i-pie_image),(unsigned)expected[i],(unsigned)check[i]);
+  return false;
+ }
+ return true;
+}
+static bool pie_bind_deletion(void){
+ static const unsigned char deletion[]={0x48,0x89,0x6c,0x24,0x18,0x57,0x48,0x83,0xec,0x20,0x48,0x63,0x81,0x38,0x15,0x00,0x00};
+ bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),0x2a2320);
+ valid=pie_diag_field("Human_Server","m_actionWaypoints",0x1528)&&valid;
+ valid=pie_diag_field("ActionWP_Server","m_action",0x13c)&&valid;
+ valid=pie_diag_field("sActionWP","type",0)&&valid;
+ valid=pie_diag_field("sActionWP","targetId",4)&&valid;
+ valid=pie_diag_field("sActionWP","ownerId",0x30)&&valid;
+ valid=pie_diag_field("sActionWP","flags",0x34)&&valid;
+ valid=pie_diag_bytes(pie_image+0x2bdec0,deletion,sizeof deletion)&&valid;
+ if(valid)pie_delete_waypoint=(void*)(pie_image+0x2bdec0);
+ return valid;
+}
+static bool pie_register_hook(const char *name,void *target,DK2ML_PreFn pre,DK2ML_PostFn post){
+ DK2ML_Status status=pie_api->CreateSafeHook(target,pre,post,NULL);
+ if(status!=DK2ML_OK){
+  pie_api->Log("Pie Targeting: %s CreateSafeHook failed (%d)",name,(int)status);return false;
+ }
+ status=pie_api->EnableHook(target);
+ if(status!=DK2ML_OK)pie_api->Log("Pie Targeting: %s EnableHook failed (%d)",name,(int)status);
+ return status==DK2ML_OK;
+}
+static bool pie_install_evacuation(void){
+ static const unsigned char rescue_type[]={0xc7,0x86,0x38,1,0,0,4,0,0,0};
+ static const unsigned char rescue_call[]={0xe9,0xff,0xf9,0xff,0xff};
+ if(!pie_delete_waypoint)return false;
+ void *cleanup=pie_api->ResolveSymbol("Human_Server::CleanupForInactive");
+ bool valid=pie_diag_symbol("Human_Server::CleanupForInactive",cleanup,0x2aba70);
+ valid=pie_diag_bytes(pie_image+0x2ac05d,rescue_type,sizeof rescue_type)&&valid;
+ valid=pie_diag_bytes(pie_image+0x2ac06c,rescue_call,sizeof rescue_call)&&valid;
+ if(!valid)return false;
+ pie_evacuation_ready=pie_register_hook("evacuation",cleanup,pie_evacuation_pre,NULL);
+ return pie_evacuation_ready;
 }
 static void pie_changed(const DK2ML_Option *o,void *u){
  (void)o;(void)u;if(pie_config[0])WritePrivateProfileStringW(L"PieTargets",L"Enabled",pie_enabled?L"1":L"0",pie_config);
@@ -194,5 +321,9 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
   if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  }
  if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,&pie_settings)!=DK2ML_OK)return 1;
+ if(pie_114_b){
+  pie_bind_deletion();
+  pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
+ }
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }

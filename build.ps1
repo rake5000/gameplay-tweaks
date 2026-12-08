@@ -33,10 +33,14 @@ function Invoke-SuiteTest {
     if($LASTEXITCODE -ne 0){throw "$Name failed with exit code $LASTEXITCODE"}
 }
 if($RunTests){
+    Invoke-SuiteTest 'test_crouched_waypoint' @('reload_walking_research/test_crouched_waypoint.c') @('-luser32')
+    Invoke-SuiteTest 'test_contact_framing' @('enemy_autopause/test_contact_framing.c')
+    Invoke-SuiteTest 'test_wait_placement' @('enemy_autopause/test_wait_placement.c')
+    Invoke-SuiteTest 'test_contact_settings' @('enemy_autopause/test_contact_settings.c')
     Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s','suppression_moving_research/test_native_113_bridge.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c',
-        'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
+        'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s') @('-luser32')
     Invoke-SuiteTest 'test_waypoint_movement' @('gameplay_tweaks/test_waypoint_movement.c',
         'gameplay_tweaks/test_waypoint_movement_bridge.s','gameplay_tweaks/waypoint_movement.c',
         'gameplay_tweaks/waypoint_movement_bridge.s')

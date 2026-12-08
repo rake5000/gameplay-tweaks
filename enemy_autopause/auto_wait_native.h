@@ -19,6 +19,32 @@ static void *wait_find(void *list,int head_offset,int next_offset,int owner_offs
     }
     return NULL;
 }
+/* Select a living, controllable operator whose native visibility list
+ * contains this exact enemy. Independent of automatic Wait for clear. */
+static bool find_contact_spotter(uint32_t enemy,ContactPoint target,ContactPoint *position,uint32_t *selected_id){
+    void *head=AT(void *,wait_server_list,w_head),*node=AT(void *,wait_server_list,w_next);
+    double best=HUGE_VAL;uint32_t best_id=UINT32_MAX;
+    for(unsigned n=0;node&&node!=head&&n<12000;n++){
+        void *human=AT(void *,node,w_owner);node=AT(void *,node,w_next);
+        if(!human||AT(int,human,w_type)!=w_good||!(AT(float,human,off_health)>0))continue;
+        uint32_t id=AT(uint32_t,human,off_id);
+        void *client_human=wait_find(human_list,off_head,off_next,off_owner,id);
+        if(!client_human||!AT(bool,client_human,w_controllable))continue;
+        void *view=(unsigned char *)human+w_view;
+        int total=AT(int,view,w_count);uint32_t *ids=AT(uint32_t *,view,w_list);
+        if(total<0||total>12000||(total&&!ids))continue;
+        bool sees=false;
+        for(int i=0;i<total;i++)if(ids[i]==enemy){sees=true;break;}
+        if(!sees)continue;
+        ContactPoint point=AT(ContactPoint,client_human,off_origin);
+        double dx=(double)point.x-target.x,dz=(double)point.z-target.z,d=dx*dx+dz*dz;
+        if(isfinite(point.y)&&isfinite(d)&&(d<best||(d==best&&id<best_id))){
+            best=d;best_id=id;*position=point;
+        }
+    }
+    *selected_id=best_id;
+    return isfinite(best);
+}
 static void wait_collect(const uint32_t *enemies,unsigned count) {
     wait_count=0;wait_expires=GetTickCount64()+3000;
     void *head=AT(void *,wait_server_list,w_head),*node=AT(void *,wait_server_list,w_next);

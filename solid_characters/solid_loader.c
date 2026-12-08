@@ -6,6 +6,7 @@
 #include <wchar.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "sliding.h"
+#include "../gameplay_tweaks/hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 
@@ -13,7 +14,7 @@ DK2ML_PLUGIN_MANIFEST(3,"Solid Characters","0.11.0","Rake5000","",112);
 static const DK2ML_API *api;
 static int health_offset,origin_offset;
 static bool enabled=true,escape=true;
-static bool was_b;
+static GT_Hotkey solid_hotkey={.key='B',.modifiers=GT_CTRL,.default_key='B',.default_modifiers=GT_CTRL};
 static bool leader_priority=true;
 static bool civilian_phasing=true;
 static float civilian_delay_ms=500;
@@ -109,11 +110,7 @@ static void changed(const DK2ML_Option *,void *);
 static void toggle_solid(void) {enabled=!enabled;memset(traffic_pairs,0,sizeof traffic_pairs);memset(civilian_pairs,0,sizeof civilian_pairs);}
 static void frame(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
-    bool down=(GetAsyncKeyState('B')&0x8000)!=0;
-    if(slide_hotkey(down,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0,
-        ((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)!=0,
-        api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0,&was_b)) {
+    if(gt_hotkey_poll(&solid_hotkey,api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0)) {
         toggle_solid();changed(NULL,NULL);notice_until=GetTickCount64()+1800;
         api->Log("Solid Characters: %s",enabled?"ON":"OFF");
     }
@@ -173,7 +170,9 @@ static void changed(const DK2ML_Option *option,void *user) {
 }
 static void draw_module_settings(void) {
     r5k_settings_heading(api,imgui_text,"Solid Characters",false);
-    if(imgui_checkbox("Solid Characters (Ctrl+B)",&enabled))changed(NULL,NULL);
+    char label[128];gt_hotkey_label(label,sizeof label,"Solid Characters","solid_enabled",&solid_hotkey);
+    if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
+    gt_draw_binding(&solid_hotkey,"Toggle Solid Characters","gt_solid_binding");
     if(imgui_checkbox("Leader priority through turns",&leader_priority))changed(NULL,NULL);
     if(imgui_checkbox("Allow characters to move apart",&escape))changed(NULL,NULL);
     if(imgui_checkbox("Pass through blocking civilians after a delay",&civilian_phasing))changed(NULL,NULL);
@@ -185,6 +184,7 @@ static void draw_module_settings(void) {
 static void reset_module_settings(void){
  enabled=escape=leader_priority=civilian_phasing=true;
  character_radius=0.25f;civilian_delay_ms=500.0f;
+ gt_hotkey_reset(&solid_hotkey);
  changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule settings_module={
@@ -240,11 +240,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         enabled=GetPrivateProfileIntW(L"SolidCharacters",L"Enabled",1,settings)!=0;
         escape=GetPrivateProfileIntW(L"SolidCharacters",L"AllowSeparation",1,settings)!=0;
     }
+    gt_hotkey_init(&solid_hotkey,settings,L"SolidCharacters",L"ToggleKey",L"ToggleModifiers");
     DK2ML_Option option={0};option.structSize=sizeof option;
     option.type=DK2ML_OPTION_HEADER;option.label="Solid Characters";
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     if(api->PublishInterface("Rake5000.Settings.SolidCharacters",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 3;
-    option.type=DK2ML_OPTION_BOOL;option.label="Solid Characters (Ctrl+B)";
+    option.type=DK2ML_OPTION_BOOL;option.label="Solid Characters";
     option.tooltip="Living characters block movement. Narrow paths may jam. All co-op players need matching mod settings; multiplayer is untested.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
@@ -263,9 +264,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.tooltip="Live setting: smaller radius allows more overlap. Applies during the current mission. Also available through SOLID in the mission Escape menu.";
     option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
+    if(!gt_hotkey_add_options(api,&solid_hotkey,"Solid Characters toggle key","Solid Characters modifiers"))return 3;
     if(api->CreateSafeHook(target,collision_pre,NULL,NULL)!=DK2ML_OK||api->EnableHook(target)!=DK2ML_OK)return 4;
     if(api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 4;
-    api->Log("Solid Characters ready; enabled=%d separation=%d; Ctrl+B toggles character collision",enabled,escape);
+    api->Log("Solid Characters ready; enabled=%d separation=%d; configurable collision toggle",enabled,escape);
     changed(NULL,NULL);
     return 0;
 }
