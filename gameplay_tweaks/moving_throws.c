@@ -653,6 +653,7 @@ void gameplay_moving_throws_draw(void) {
     char label[144];
     gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
     if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
+    gt_draw_binding(&throw_hotkey,"Toggle Moving Throws","gt_throw_binding");
     if(checkbox && checkbox("Regular throws while moving",&regular_enabled)) save_movement();
     if(checkbox && checkbox("Angled throws while moving",&angled_enabled)) save_movement();
     if(checkbox && checkbox("Wait for detonation",&wait_for_detonation)) save_movement();

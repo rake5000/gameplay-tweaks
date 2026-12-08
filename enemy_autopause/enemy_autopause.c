@@ -194,6 +194,7 @@ static void draw_module_settings(void) {
     char label[144];
     gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
     if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
+    gt_draw_binding(&pause_hotkey,"Toggle Pause On Contact","gt_contact_binding");
     if(imgui_slider("Unpause delay",(int)coord_float_type,&resume_lockout_seconds,&resume_lockout_min,&resume_lockout_max,"%.1f s",0))save();
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
@@ -207,6 +208,7 @@ static void draw_module_settings(void) {
     }
     gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
+    gt_draw_binding(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding");
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
     if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.2f m",0))save();

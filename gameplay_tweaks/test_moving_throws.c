@@ -130,7 +130,27 @@ static void test_throw_settings(void) {
     assert(loaded.key=='K' && loaded.modifiers==(GT_CTRL|GT_SHIFT));
     gt_hotkey_reset(&loaded);
     gt_hotkey_init(&h,file,L"Hotkeys",L"Key",L"Modifiers");
-    assert(h.key=='F' && h.modifiers==GT_ALT);assert(DeleteFileW(file));
+    assert(h.key=='F' && h.modifiers==GT_ALT);
+    h.capturing=true;
+    assert(!gt_capture_key(&h,VK_CONTROL,GT_CTRL,false)&&h.capturing);
+    assert(!gt_capture_key(&h,'Z',0,true)&&h.capturing);
+    assert(gt_capture_key(&h,'K',GT_CTRL|GT_SHIFT,false)&&!h.capturing);
+    assert(h.key=='K'&&h.modifiers==(GT_CTRL|GT_SHIFT)&&h.was_down);
+    h.capturing=true;
+    assert(gt_capture_key(&h,VK_ESCAPE,0,false)&&!h.capturing&&h.key=='K');
+    h.capturing=true;
+    assert(gt_capture_key(&h,VK_DELETE,0,false)&&h.modifiers==GT_DISABLED);
+    gt_hotkey_init(&loaded,file,L"Hotkeys",L"Key",L"Modifiers");
+    assert(loaded.key=='K'&&loaded.modifiers==GT_DISABLED);
+    h.capturing=true;h.frame_serial=3;h.draw_serial=1;
+    gt_capture_check(&h,true,true,false);assert(!h.capturing);
+    h.capturing=true;h.draw_serial=3;
+    gt_capture_check(&h,true,true,true);assert(!h.capturing);
+    h.capturing=true;gt_capture_check(&h,false,true,false);assert(!h.capturing);
+    h.capturing=true;gt_capture_check(&h,true,false,false);assert(!h.capturing);
+    h.capturing=true;gt_hotkey_reset(&h);
+    assert(!h.capturing&&h.key=='F'&&h.modifiers==GT_ALT);
+    assert(DeleteFileW(file));
     puts("PASS: regular/angled defaults and independent preferences, master switch, all modifier combinations, disabled bindings, key validation, persistence and focus/menu guards");
 }
 /* Exercise both independent policies through the real hook callbacks. */
