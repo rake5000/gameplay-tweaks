@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.30-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.31-dev.
 
 ## Compatibility
 
@@ -117,3 +117,5 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 0.4.29-dev corrects automatic wait/coordination placement at an exact route endpoint: use the terminal cursor index instead of the incoming segment, so the hold sorts after previously planned final-vertex actions. Keep endpoint arc-length and duplicate detection consistent. PIE-TRACE remains available for runtime validation. The native execution and manual pie replacement behavior still require in-game confirmation.
 
 0.4.30-dev updates Contact defaults: auto-pause/sound/pan/auto-zoom/wait/coordination enabled, text disabled, 0.5 s unpause delay, Enemy-focused framing, 3.0 m nearby radius, Delta coordination, both travel distances 0.3 m. Delay max 3 s, travel max 1 m, radius and both travel distances snap to 0.1 m in both menus and on load. Spotter travel min 0.1 m; teammate travel min 0 m. Saved preferences are retained within these constraints, including legacy camera settings; reset applies new defaults. Contact binding buttons move right; remove the redundant go-code hint. No changes to the preceding wait placement candidate or PIE-TRACE.
+
+0.4.31-dev is the clean release candidate. In-game validation of 0.4.29-dev on 114-B confirmed that the O-created pie (ID 83, index 44) is natively deleted before the automatic endpoint hold (ID 92, index 45) becomes the remaining look action. The user confirmed that the original issue no longer occurs with automatic Wait for clear enabled. Remove all five temporary PIE-TRACE observer hooks and their logging; restore pie_targets.c exactly to its pre-diagnostic source, including the independent NPC evacuation deletion fix and compatibility guards. Preserve endpoint ordering, regression tests and the 0.4.30-dev Contact settings changes. Clean local build, regression suite and smoke test remain pending; not yet promoted to main or Workshop.
