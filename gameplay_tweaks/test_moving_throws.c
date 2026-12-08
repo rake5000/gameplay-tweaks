@@ -153,7 +153,7 @@ static void test_throw_settings(void) {
     assert(DeleteFileW(file));
     puts("PASS: regular/angled defaults and independent preferences, master switch, all modifier combinations, disabled bindings, key validation, persistence and focus/menu guards");
 }
-/* Exercise both independent policies through the real hook callbacks. */
+/* Exercise master gating and both subordinate policies through the real callbacks. */
 static void test_detonation_wait(void) {
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
@@ -166,9 +166,9 @@ static void test_detonation_wait(void) {
     P(h,0x12c0+8)=item;P(h,0x1398)=item;
     U(item,0x3c)=2;
     const uint32_t first=30;
-    for(unsigned angled=0;angled<2;angled++)for(unsigned move=0;move<2;move++)
-    for(unsigned wait=0;wait<2;wait++){
-        enabled=move!=0;regular_enabled=angled_enabled=true;
+    for(unsigned master=0;master<2;master++)for(unsigned angled=0;angled<2;angled++)
+    for(unsigned move=0;move<2;move++)for(unsigned wait=0;wait<2;wait++){
+        enabled=master!=0;regular_enabled=angled_enabled=move!=0;
         wait_for_detonation=wait!=0;
         U(a,0x188)=0;U(h,0x15c)=0;U(h,0x180)=20;
         U(h,0x1218)=U(h,0x121c)=first;U(h,0x1fc)=0;
@@ -179,8 +179,13 @@ static void test_detonation_wait(void) {
         DK2ML_Regs cmd={.rcx=h,.rdx=command(h,first+2)},release={.rcx=item},finish={.rcx=a};
         collision_pre(&collision,NULL);U(h,0x1fc)=STAND;
         grenade_action_pre(&start,NULL);collision_post(&collision,NULL);
-        if(!move && wait){
+        if(!master || (!move && wait)){
             assert(!start.scratch[0]); // Entirely vanilla, including fuse waiting.
+            U(a,0x188)=1;U(h,0x1218)=first+5;
+            action_post(&start,NULL);assert(!find_throw(h));
+            U(h,0x121c)=first+5;
+            assert(finish_pre(&finish,NULL)==DK2ML_CALL_ORIGINAL);
+            assert(wait_for_detonation==(wait!=0)); // Remember subordinate preference.
             continue;
         }
         assert(start.scratch[0]==h);
@@ -214,7 +219,7 @@ static void test_detonation_wait(void) {
         assert(!find_throw(h));
     }
     // Stationary no-wait also works with no path and must not invent movement.
-    enabled=false;wait_for_detonation=false;U(a,0x188)=0;
+    enabled=true;regular_enabled=angled_enabled=false;wait_for_detonation=false;U(a,0x188)=0;
     U(h,0x180)=U(h,0x15c);U(h,0x1218)=U(h,0x121c)=first;
     DK2ML_Regs start={.rcx=a},finish={.rcx=a};
     grenade_action_pre(&start,NULL);assert(start.scratch[0]==h && (start.scratch[3]&START_NO_MOVEMENT));
@@ -225,7 +230,7 @@ static void test_detonation_wait(void) {
     memset(throws,0,sizeof throws);server_slot=NULL;
     enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
     free((void*)h);free((void*)a);free((void*)server);free((void*)item);
-    puts("PASS: regular/angled, moving/stationary and native/no detonation wait combinations; latched policy, release and queue guards");
+    puts("PASS: master OFF restores native throws and waiting; master ON regular/angled moving/stationary and wait combinations; latched policy, release and queue guards");
 }
 
 int main(void) {

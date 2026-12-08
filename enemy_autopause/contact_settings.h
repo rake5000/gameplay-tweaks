@@ -17,6 +17,15 @@ static inline float contact_tenths(float value,float low,float high,float fallba
     if(!isfinite(value))value=fallback;
     return fmaxf(low,fminf(high,roundf(value*10.0f)*0.1f));
 }
+// Slider and loader widgets both operate on integer tenths of a metre.
+static inline int contact_distance_ticks(float value,float low,float high,float fallback) {
+    return (int)lroundf(contact_tenths(value,low,high,fallback)*10.0f);
+}
+static inline float contact_distance_metres(int ticks,int low,int high) {
+    if(ticks<low)ticks=low;
+    if(ticks>high)ticks=high;
+    return (float)ticks/10.0f;
+}
 static inline int contact_saved_framing(int saved,int legacy_keep) {
     if(saved>=0&&saved<FRAME_MODE_COUNT)return saved;
     if(legacy_keep==0||legacy_keep==1)return frame_setting_mode(saved,legacy_keep!=0);

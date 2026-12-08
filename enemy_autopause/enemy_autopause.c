@@ -35,7 +35,8 @@ static const char *coord_names[]={"Alpha","Bravo","Charlie","Delta"};
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static bool (*imgui_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
 static bool (*imgui_combo_array)(const char *,int *,const char *const *,int,int);
-static int64_t coord_float_type;
+static int64_t coord_float_type,coord_int_type=-1,coord_no_input;
+static int coord_radius_ticks=30,coord_extra_ticks=3,coord_teammate_ticks=3;
 static unsigned char chime[CONTACT_SOUND_BYTES];
 static unsigned char denied_sound[DENIED_SOUND_BYTES];
 static bool denial_played;
@@ -87,6 +88,9 @@ static void normalize_contact_settings(void) {
     coord_radius=contact_tenths(coord_radius,CONTACT_RADIUS_MIN,CONTACT_RADIUS_MAX,CONTACT_RADIUS_DEFAULT);
     coord_extra=contact_tenths(coord_extra,CONTACT_SPOTTER_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
     coord_teammate_m=contact_tenths(coord_teammate_m,CONTACT_TEAMMATE_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
+    coord_radius_ticks=contact_distance_ticks(coord_radius,CONTACT_RADIUS_MIN,CONTACT_RADIUS_MAX,CONTACT_RADIUS_DEFAULT);
+    coord_extra_ticks=contact_distance_ticks(coord_extra,CONTACT_SPOTTER_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
+    coord_teammate_ticks=contact_distance_ticks(coord_teammate_m,CONTACT_TEAMMATE_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
     resume_lockout_seconds=fmaxf(resume_lockout_min,fminf(resume_lockout_max,resume_lockout_seconds));
 }
 static void save(void) {
@@ -128,6 +132,27 @@ static float coordination_read(const wchar_t *key,float fallback,float low,float
     wchar_t *end;float result=wcstof(value,&end);
     return end==value || *end || !isfinite(result)?fallback:fmaxf(low,fminf(high,result));
 }
+static void distance_ticks_changed(const DK2ML_Option *option,void *user) {
+    (void)option;(void)user;
+    coord_radius=contact_distance_metres(coord_radius_ticks,5,300);
+    coord_extra=contact_distance_metres(coord_extra_ticks,1,10);
+    coord_teammate_m=contact_distance_metres(coord_teammate_ticks,0,10);
+    save();
+}
+static void draw_distance(const char *label,int *ticks,int min,int max,float *metres) {
+    if(coord_int_type<0){
+        float low=min/10.0f,high=max/10.0f;
+        if(imgui_slider(label,(int)coord_float_type,metres,&low,&high,"%.1f m",0))save();
+        return;
+    }
+    // A literal format displays metres for an integer slider. Disable text
+    // entry for that format; older ImGui versions display integer dm instead.
+    char format[32];
+    if(coord_no_input)snprintf(format,sizeof format,"%d.%d m",*ticks/10,*ticks%10);
+    else snprintf(format,sizeof format,"%%d dm");
+    if(imgui_slider(label,(int)coord_int_type,ticks,&min,&max,format,(int)coord_no_input))
+        distance_ticks_changed(NULL,NULL);
+}
 static void draw_module_settings(void) {
     char label[144];
     gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
@@ -148,16 +173,14 @@ static void draw_module_settings(void) {
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
-    float radius_min=CONTACT_RADIUS_MIN,radius_max=CONTACT_RADIUS_MAX,extra_min=CONTACT_SPOTTER_MIN,extra_max=CONTACT_TRAVEL_MAX;
-    if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.1f m",0))save();
+    draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
     bool code_changed=imgui_combo_array
         ? imgui_combo_array(coordination_label,&coord_code,coord_names,4,-1)
         : imgui_combo_legacy(coordination_label,&coord_code,coordination_item,NULL,4,-1);
     if(code_changed)save();
-    if(imgui_slider("Spotter travel beyond Wait for clear",(int)coord_float_type,&coord_extra,&extra_min,&extra_max,"%.1f m",0))save();
-    float teammate_min=CONTACT_TEAMMATE_MIN,teammate_max=CONTACT_TRAVEL_MAX;
-    if(imgui_slider("Nearby teammate travel distance",(int)coord_float_type,&coord_teammate_m,&teammate_min,&teammate_max,"%.1f m",0))save();
+    draw_distance("Spotter travel beyond Wait for clear",&coord_extra_ticks,1,10,&coord_extra);
+    draw_distance("Nearby teammate travel distance",&coord_teammate_ticks,0,10,&coord_teammate_m);
 }
 static void reset_module_settings(void){
  enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
@@ -478,6 +501,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
 #endif
     if(!imgui_slider || (!imgui_combo_array&&!imgui_combo_legacy) ||
        api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
+    if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_S32",&coord_int_type)!=DK2ML_OK){
+        coord_int_type=-1;
+        api->Log("Pause On Contact: integer slider type unavailable; using rounded float distance controls.");
+    }
+    if(api->GetEnumValue("ImGuiSliderFlags_","ImGuiSliderFlags_NoInput",&coord_no_input)!=DK2ML_OK)
+        coord_no_input=0;
     imgui_context=api->ResolveSymbol("GImGui");
     imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
     off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
@@ -573,14 +602,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Coordinate nearby teammates with go codes";option.tooltip="When a new clear marker is placed, nearby friendlies advance along their routes before holding; the spotter holds farther along his route.";option.value=&coord_enabled;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker.";option.value=&coord_radius;option.min=CONTACT_RADIUS_MIN;option.max=CONTACT_RADIUS_MAX;option.format="%.1f m";
+    option.type=DK2ML_OPTION_INT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker, in 0.1 m steps (10 dm = 1 m).";option.value=&coord_radius_ticks;option.min=5;option.max=300;option.format="%d dm";option.onChange=distance_ticks_changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Uses native go codes, shared with manually placed orders.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;
+    option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Uses native go codes, shared with manually placed orders.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. Skipped when there is no distinct point beyond the clear marker.";option.value=&coord_extra;option.min=CONTACT_SPOTTER_MIN;option.max=CONTACT_TRAVEL_MAX;option.format="%.1f m";option.choices=NULL;option.choiceCount=0;
+    option.type=DK2ML_OPTION_INT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. In 0.1 m steps (10 dm = 1 m). Skipped when no distinct point exists.";option.value=&coord_extra_ticks;option.min=1;option.max=10;option.format="%d dm";option.choices=NULL;option.choiceCount=0;option.onChange=distance_ticks_changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding. Set 0 to hold at the current position.";option.value=&coord_teammate_m;option.min=CONTACT_TEAMMATE_MIN;option.max=CONTACT_TRAVEL_MAX;option.format="%.1f m";
+    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding, in 0.1 m steps (10 dm = 1 m). Set 0 to hold at the current position.";option.value=&coord_teammate_ticks;option.min=0;option.max=10;option.format="%d dm";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    option.type=DK2ML_OPTION_FLOAT;option.onChange=changed;
     option.label="Unpause delay";option.tooltip="How long you must wait before you can unpause after enemy contact. Set 0 to unpause as soon as the pause takes effect.";
     option.value=&resume_lockout_seconds;option.min=resume_lockout_min;option.max=resume_lockout_max;option.format="%.1f s";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;

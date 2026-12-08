@@ -35,6 +35,8 @@ static int clip_mask_offset=0x18, clip_additive_offset=0x50;
 static uintptr_t grenade_target_type;
 static uintptr_t human_type;
 static bool (*checkbox)(const char *,bool *);
+static void (*throw_begin_disabled)(bool),(*throw_end_disabled)(void);
+static void (*throw_indent)(float),(*throw_unindent)(float);
 static bool (*slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
@@ -157,7 +159,9 @@ static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
 static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
     r->scratch[0]=0;
-    if(U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
+    // The master switch restores all native movement and fuse-wait behavior
+    // for new throws. Already tracked actions keep their latched policy.
+    if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=find_entity(U(a,0x16c));
     if(throw_exclusion(h,a) || U(h,0x1218)!=U(h,0x121c))
         return DK2ML_CALL_ORIGINAL;
@@ -654,9 +658,22 @@ void gameplay_moving_throws_draw(void) {
     gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
     if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
     gt_draw_binding(&throw_hotkey,"Toggle Moving Throws","gt_throw_binding");
-    if(checkbox && checkbox("Regular throws while moving",&regular_enabled)) save_movement();
-    if(checkbox && checkbox("Angled throws while moving",&angled_enabled)) save_movement();
-    if(checkbox && checkbox("Wait for detonation",&wait_for_detonation)) save_movement();
+    bool indent=throw_indent && throw_unindent;
+    bool disabled_scope=!enabled && throw_begin_disabled && throw_end_disabled;
+    if(indent)throw_indent(0);
+    if(disabled_scope)throw_begin_disabled(true);
+    if(enabled || disabled_scope) {
+        if(checkbox && checkbox("Regular throws while moving",&regular_enabled) && enabled) save_movement();
+        if(checkbox && checkbox("Angled throws while moving",&angled_enabled) && enabled) save_movement();
+        if(checkbox && checkbox("Wait for detonation",&wait_for_detonation) && enabled) save_movement();
+    }else if(gt_text){
+        gt_text("Regular throws while moving: %s (inactive)",regular_enabled?"ON":"OFF");
+        gt_text("Angled throws while moving: %s (inactive)",angled_enabled?"ON":"OFF");
+        gt_text("Wait for detonation: %s (inactive)",wait_for_detonation?"ON":"OFF");
+    }
+    if(disabled_scope)throw_end_disabled();
+    if(indent)throw_unindent(0);
+    if(gt_text)gt_text("Grenade Throw Inaccuracy");
     if(slider && slider("Precise throw distance",float_type,&precise_distance,&zero,&range_limit,"%.1f m",0))
         spread_changed(NULL,NULL);
     if(slider && slider("Maximum miss radius at 20 m",float_type,&max_miss,&zero,&miss_limit,"%.2f m",0))
@@ -703,19 +720,19 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.structSize=sizeof(option);
     option.type=DK2ML_OPTION_BOOL;
     option.label="Throw while moving";
-    option.tooltip="Master switch for moving throws. The configured hotkey toggles this setting. Changes apply to new throws; active throws finish normally.";
+    option.tooltip="Master switch for all movement and detonation-wait changes. OFF restores native throwing and fuse waiting for new throws. Active throws keep their original policy. Grenade inaccuracy is independent.";
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
-    option.label="Regular throws while moving";option.value=&regular_enabled;
-    option.tooltip="Allow movement during standard hand throws.";
-    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
-    option.label="Angled throws while moving";option.value=&angled_enabled;
-    option.tooltip="Allow moving throws with a lateral launch offset. Near walls or doorways the moving trajectory can become obstructed.";
-    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
-    option.label="Wait for detonation";option.value=&wait_for_detonation;
-    option.tooltip="Use the native wait for the grenade to detonate after throwing. Independent of Moving Throws; changes apply to new throws.";
-    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     if(!gt_hotkey_add_options(loader,&throw_hotkey,"Moving Throws toggle key","Moving Throws modifiers"))return 1;
+    option.label="Regular throws while moving (when enabled)";option.value=&regular_enabled;
+    option.tooltip="Allow movement during standard hand throws while the master switch is ON. Preference is retained when OFF.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.label="Angled throws while moving (when enabled)";option.value=&angled_enabled;
+    option.tooltip="Allow moving throws with a lateral launch offset while the master switch is ON. Near walls or doorways the trajectory can become obstructed.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.label="Wait for detonation (when enabled)";option.value=&wait_for_detonation;
+    option.tooltip="Use native fuse waiting while Moving Throws is ON. With the master switch OFF, native waiting always applies regardless of this preference.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     const DK2ML_Option heading={
         .structSize=sizeof(DK2ML_Option),
         .type=DK2ML_OPTION_HEADER,
@@ -747,6 +764,10 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     server_slot=api->ResolveSymbol("g_pGameServer");
     checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
+    throw_begin_disabled=(void*)api->ResolveSymbol("ImGui::BeginDisabled");
+    throw_end_disabled=(void*)api->ResolveSymbol("ImGui::EndDisabled");
+    throw_indent=(void*)api->ResolveSymbol("ImGui::Indent");
+    throw_unindent=(void*)api->ResolveSymbol("ImGui::Unindent");
     int64_t slider_type=0;
     if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&slider_type)!=DK2ML_OK) return 1;
     float_type=(int)slider_type;
