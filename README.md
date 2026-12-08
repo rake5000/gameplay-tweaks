@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.27-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.28-dev.
 
 ## Compatibility
 
@@ -111,3 +111,5 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 0.4.26-dev fixes partial ("???") contact camera framing on 114-B. The native Human_Server::OnVisEntityInView callback's partial-spotting branch sets target m_wasPartiallySpottedThisFrame before bypassing m_entitiesInView. An optional exact-build-guarded read-only hook records the first native flag transition and its actual observer ID. If ordinary visibility lookup fails and the client identifies a partial contact, the camera can use a living controllable observer from a matching recent native record (up to 1000 simulation ms; matching mission/server and target identity). No nearest-unit inference, no TOC changes, no change to automatic Wait for clear. Temporary CONTACTROUTE/TOCCAM traces retained; focused cache tests passed on Linux, native hook and in-game validation pending.
 
 0.4.27-dev removes the temporary contact-routing and native-camera diagnostics after in-game validation of 0.4.26-dev with Tactical Orbit Camera enabled and disabled: six partial and two identified contacts, eight adaptive zoom-outs, fresh native observer evidence from two troopers, and successful contacts after a mission restart. Framing, observer cache, guards, automatic Wait for clear, and other features remain unchanged. Startup compatibility reporting retained; clean build and smoke test pending.
+
+0.4.28-dev is a temporary 114-B pie lifecycle diagnostic candidate. PIE-TRACE logs native create/edit/delete, client path notification and server path modification with owner action-list snapshots. No intentional gameplay changes. Remove the trace after diagnosis. Local compilation and runtime validation pending.
