@@ -152,7 +152,7 @@ static inline void gt_capture_scan(GT_Hotkey *h) {
         if(edge && gt_capture_key(h,key,gt_current_modifiers(),gt_win_down()))break;
     }
 }
-static inline void gt_draw_binding(GT_Hotkey *h,const char *label,const char *id) {
+static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char *id,float offset_em) {
     if(!h->ui_api||(!gt_button_plain&&!gt_button_ex)||!gt_text||!gt_same_line)return;
     gt_capture_check(h,h->ui_api->IsGameFocused()!=0,h->ui_api->IsGameMenuOpen()!=0,
         (GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0);
@@ -171,11 +171,15 @@ static inline void gt_draw_binding(GT_Hotkey *h,const char *label,const char *id
     float em=gt_text_line_height?gt_text_line_height():18.0f;
     const GT_HotkeyVec size={17.0f*em,0};
     if(gt_align_text)gt_align_text();
-    gt_text("%s",label);gt_same_line(17.5f*em,-1);
+    gt_text("%s",label);gt_same_line(offset_em*em,-1);
     bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
     if(clicked){
         if(h->capturing)h->capturing=false;
         else if(h->ui_api->IsGameFocused()&&h->ui_api->IsGameMenuOpen())gt_capture_begin(h);
     }
     if(h->capturing)gt_text("Press a key with optional Ctrl/Shift/Alt. Esc cancels; Backspace/Delete clears.");
+}
+
+static inline void gt_draw_binding(GT_Hotkey *h,const char *label,const char *id) {
+    gt_draw_binding_at(h,label,id,17.5f);
 }

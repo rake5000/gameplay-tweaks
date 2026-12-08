@@ -7,6 +7,7 @@
 #include "contact.h"
 #include "feedback.h"
 #include "contact_framing.h"
+#include "contact_settings.h"
 #include "native_camera_framing.h"
 #include "resume_guard.h"
 #include "../gameplay_tweaks/hotkeys.h"
@@ -14,22 +15,22 @@
 
 DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
 static ResumeGuard resume_guard;
-static const float resume_lockout_min=0.0f,resume_lockout_max=5.0f,resume_lockout_default=1.0f;
-static float resume_lockout_seconds=1.0f;
+static const float resume_lockout_min=0.0f,resume_lockout_max=CONTACT_DELAY_MAX,resume_lockout_default=CONTACT_DELAY_DEFAULT;
+static float resume_lockout_seconds=CONTACT_DELAY_DEFAULT;
 static int64_t pause_command,resume_command;
 static const DK2ML_API *api;
 static bool enabled=true, baseline=true;
 static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.default_modifiers=GT_CTRL};
 static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
-static bool sound_enabled=true,text_enabled=true,pan_enabled=true,wait_enabled=true;
+static bool sound_enabled=true,text_enabled=CONTACT_TEXT_DEFAULT,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
-static int framing_mode=FRAME_MINIMUM;
+static int framing_mode=CONTACT_FRAMING_DEFAULT;
 static const char *framing_names[]={"Minimum movement","Balanced","Enemy-biased","Enemy-focused","Enemy only"};
 static bool old_toc_warning;
-static float coord_radius=7.5f,coord_extra=0.3f;
-static float coord_teammate_m=0.30f;
-static int coord_code=2;
+static float coord_radius=CONTACT_RADIUS_DEFAULT,coord_extra=CONTACT_TRAVEL_DEFAULT;
+static float coord_teammate_m=CONTACT_TRAVEL_DEFAULT;
+static int coord_code=CONTACT_CODE_DEFAULT;
 static const char *coord_names[]={"Alpha","Bravo","Charlie","Delta"};
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static bool (*imgui_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
@@ -82,7 +83,14 @@ static void reset(void) {
     last_time=-1; baseline=true;
     if(notification_is_contact)notification_until=0;
 }
+static void normalize_contact_settings(void) {
+    coord_radius=contact_tenths(coord_radius,CONTACT_RADIUS_MIN,CONTACT_RADIUS_MAX,CONTACT_RADIUS_DEFAULT);
+    coord_extra=contact_tenths(coord_extra,CONTACT_SPOTTER_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
+    coord_teammate_m=contact_tenths(coord_teammate_m,CONTACT_TEAMMATE_MIN,CONTACT_TRAVEL_MAX,CONTACT_TRAVEL_DEFAULT);
+    resume_lockout_seconds=fmaxf(resume_lockout_min,fminf(resume_lockout_max,resume_lockout_seconds));
+}
 static void save(void) {
+    normalize_contact_settings();
     const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut"};
     bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,framing_mode!=FRAME_ENEMY_ONLY,auto_zoom_out};
     bool ok=settings[0]!=0;
@@ -124,7 +132,7 @@ static void draw_module_settings(void) {
     char label[144];
     gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
     if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
-    gt_draw_binding(&pause_hotkey,"Toggle Pause On Contact","gt_contact_binding");
+    gt_draw_binding_at(&pause_hotkey,"Toggle Pause On Contact","gt_contact_binding",20.0f);
     if(imgui_slider("Unpause delay",(int)coord_float_type,&resume_lockout_seconds,&resume_lockout_min,&resume_lockout_max,"%.1f s",0))save();
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
@@ -138,26 +146,26 @@ static void draw_module_settings(void) {
     }
     gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
-    gt_draw_binding(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding");
+    gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
-    float radius_min=0.5f,radius_max=30,extra_min=0.05f,extra_max=3;
-    if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.2f m",0))save();
+    float radius_min=CONTACT_RADIUS_MIN,radius_max=CONTACT_RADIUS_MAX,extra_min=CONTACT_SPOTTER_MIN,extra_max=CONTACT_TRAVEL_MAX;
+    if(imgui_slider("Nearby teammate radius",(int)coord_float_type,&coord_radius,&radius_min,&radius_max,"%.1f m",0))save();
     const char *coordination_label="Coordination go code";
     bool code_changed=imgui_combo_array
         ? imgui_combo_array(coordination_label,&coord_code,coord_names,4,-1)
         : imgui_combo_legacy(coordination_label,&coord_code,coordination_item,NULL,4,-1);
     if(code_changed)save();
-    if(imgui_slider("Spotter travel beyond Wait for clear",(int)coord_float_type,&coord_extra,&extra_min,&extra_max,"%.2f m",0))save();
-    float teammate_min=0,teammate_max=3;
-    if(imgui_slider("Nearby teammate travel distance",(int)coord_float_type,&coord_teammate_m,&teammate_min,&teammate_max,"%.2f m",0))save();
-    imgui_text("Go codes also affect your manual orders.");
+    if(imgui_slider("Spotter travel beyond Wait for clear",(int)coord_float_type,&coord_extra,&extra_min,&extra_max,"%.1f m",0))save();
+    float teammate_min=CONTACT_TEAMMATE_MIN,teammate_max=CONTACT_TRAVEL_MAX;
+    if(imgui_slider("Nearby teammate travel distance",(int)coord_float_type,&coord_teammate_m,&teammate_min,&teammate_max,"%.1f m",0))save();
 }
 static void reset_module_settings(void){
- enabled=sound_enabled=text_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
+ enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
+ text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
- framing_mode=FRAME_MINIMUM;
+ framing_mode=CONTACT_FRAMING_DEFAULT;
  resume_lockout_seconds=resume_lockout_default;
- coord_radius=7.5f;coord_extra=coord_teammate_m=0.30f;coord_code=2;
+ coord_radius=CONTACT_RADIUS_DEFAULT;coord_extra=coord_teammate_m=CONTACT_TRAVEL_DEFAULT;coord_code=CONTACT_CODE_DEFAULT;
  changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule settings_module={
@@ -520,20 +528,21 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         enabled=GetPrivateProfileIntW(L"AutoPause",L"Enabled",1,settings)!=0;
         resume_lockout_seconds=coordination_read(L"ResumeLockoutSeconds",resume_lockout_default,resume_lockout_min,resume_lockout_max);
         sound_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactSound",1,settings)!=0;
-        text_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactText",1,settings)!=0;
+        text_enabled=GetPrivateProfileIntW(L"AutoPause",L"ContactText",CONTACT_TEXT_DEFAULT,settings)!=0;
         coord_enabled=GetPrivateProfileIntW(L"AutoPause",L"Coordination",1,settings)!=0;
-        coord_radius=coordination_read(L"CoordinationRadius",7.5f,0.5f,30);
-        coord_teammate_m=coordination_read(L"CoordinationTeammateTravelCm",30,0,300)/100.0f;
-        coord_extra=coordination_read(L"CoordinationExtra",0.3f,0.05f,3);
-        coord_code=(int)GetPrivateProfileIntW(L"AutoPause",L"CoordinationCode",2,settings);
-        if(coord_code<0 || coord_code>3)coord_code=2;
+        coord_radius=coordination_read(L"CoordinationRadius",CONTACT_RADIUS_DEFAULT,CONTACT_RADIUS_MIN,CONTACT_RADIUS_MAX);
+        coord_teammate_m=coordination_read(L"CoordinationTeammateTravelCm",CONTACT_TRAVEL_DEFAULT*100.0f,CONTACT_TEAMMATE_MIN*100.0f,CONTACT_TRAVEL_MAX*100.0f)/100.0f;
+        coord_extra=coordination_read(L"CoordinationExtra",CONTACT_TRAVEL_DEFAULT,CONTACT_SPOTTER_MIN,CONTACT_TRAVEL_MAX);
+        coord_code=(int)GetPrivateProfileIntW(L"AutoPause",L"CoordinationCode",CONTACT_CODE_DEFAULT,settings);
+        if(coord_code<0 || coord_code>3)coord_code=CONTACT_CODE_DEFAULT;
         wait_enabled=GetPrivateProfileIntW(L"AutoPause",L"WaitForClear",1,settings)!=0;
         pan_enabled=GetPrivateProfileIntW(L"AutoPause",L"PanCamera",1,settings)!=0;
-        framing_mode=frame_setting_mode((int)GetPrivateProfileIntW(L"AutoPause",L"CameraFramingMode",-1,settings),
-            GetPrivateProfileIntW(L"AutoPause",L"KeepSpotterInFrame",1,settings)!=0);
+        framing_mode=contact_saved_framing((int)GetPrivateProfileIntW(L"AutoPause",L"CameraFramingMode",-1,settings),
+            (int)GetPrivateProfileIntW(L"AutoPause",L"KeepSpotterInFrame",-1,settings));
         auto_zoom_out=GetPrivateProfileIntW(L"AutoPause",L"AutoZoomOut",1,settings)!=0;
     }
     else settings[0]=0;
+    normalize_contact_settings();
     gt_hotkey_init(&pause_hotkey,settings,L"AutoPause",L"ToggleKey",L"ToggleModifiers");
     gt_hotkey_init(&wait_hotkey,settings,L"AutoPause",L"WaitToggleKey",L"WaitToggleModifiers");
     DK2ML_Option option={0};
@@ -564,13 +573,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Coordinate nearby teammates with go codes";option.tooltip="When a new clear marker is placed, nearby friendlies advance along their routes before holding; the spotter holds farther along his route.";option.value=&coord_enabled;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker.";option.value=&coord_radius;option.min=0.5f;option.max=30;option.format="%.2f m";
+    option.type=DK2ML_OPTION_FLOAT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker.";option.value=&coord_radius;option.min=CONTACT_RADIUS_MIN;option.max=CONTACT_RADIUS_MAX;option.format="%.1f m";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Uses native go codes, shared with manually placed orders.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. Skipped when there is no distinct point beyond the clear marker.";option.value=&coord_extra;option.min=0.05f;option.max=3;option.format="%.2f m";option.choices=NULL;option.choiceCount=0;
+    option.type=DK2ML_OPTION_FLOAT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. Skipped when there is no distinct point beyond the clear marker.";option.value=&coord_extra;option.min=CONTACT_SPOTTER_MIN;option.max=CONTACT_TRAVEL_MAX;option.format="%.1f m";option.choices=NULL;option.choiceCount=0;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding. Set 0 to hold at the current position.";option.value=&coord_teammate_m;option.min=0;option.max=3;option.format="%.2f m";
+    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding. Set 0 to hold at the current position.";option.value=&coord_teammate_m;option.min=CONTACT_TEAMMATE_MIN;option.max=CONTACT_TRAVEL_MAX;option.format="%.1f m";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.label="Unpause delay";option.tooltip="How long you must wait before you can unpause after enemy contact. Set 0 to unpause as soon as the pause takes effect.";
     option.value=&resume_lockout_seconds;option.min=resume_lockout_min;option.max=resume_lockout_max;option.format="%.1f s";
