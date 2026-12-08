@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 #include <wchar.h>
+#include <stdio.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 
@@ -17,7 +18,7 @@ typedef struct Throw {
     uint32_t slot, initial_count;
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
-    bool angled, angled_walk_logged;
+    bool angled;
 } Throw;
 
 static const DK2ML_API *api;
@@ -37,10 +38,12 @@ static bool (*slider)(const char *,int,void *,const void *,const void *,const ch
 static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
 static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
-static bool enabled=true;
+static bool enabled=true, regular_enabled=true, angled_enabled=false;
+static int toggle_key='F';
+static bool was_toggle_key;
+extern void gameplay_contact_toggle_notice(const char *message);
 static wchar_t config[MAX_PATH];
 static Throw throws[64];
-static uint32_t last_angled_reject_id;
 /* A collision can replace the active running waypoint before the throw starts. */
 static _Thread_local uintptr_t entering_from_run;
 static _Thread_local uintptr_t entering_from_movement;
@@ -100,6 +103,11 @@ static const char *geometry_exclusion(Vec3 pos,Vec3 origin,Vec3 target) {
            geometry==THROW_ANGLED?"corner throw geometry":NULL;
 }
 
+static bool moving_geometry_enabled(ThrowGeometry geometry) {
+    return enabled && ((geometry==THROW_REGULAR && regular_enabled) ||
+                       (geometry==THROW_ANGLED && angled_enabled));
+}
+
 static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
     if(!h || U(a,0x13c)!=ACTION_THROW || U(h,0x138)!=0) return "not a friendly hand throw";
     if(U(a,0x174)!=0 || (U(a,0x170)&7)!=2) return "synchronized or inactive action";
@@ -150,6 +158,8 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     r->scratch[0]=0;
     if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=find_entity(U(a,0x16c));
+    ThrowGeometry geometry=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150));
+    if(!moving_geometry_enabled(geometry))return DK2ML_CALL_ORIGINAL;
     const char *why=throw_exclusion(h,a);
     bool stationary_start=false;
     if(!why) {
@@ -168,14 +178,8 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
             why="no eligible movement";
     }
     if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
-    bool angled=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED;
-    if(why) {
-        if(angled && api && api->Log && last_angled_reject_id!=U(a,0x10)) {
-            last_angled_reject_id=U(a,0x10);
-            api->Log("THROW-DIAG angled action=%u not tracked: %s",U(a,0x10),why);
-        }
-        return DK2ML_CALL_ORIGINAL;
-    }
+    if(why)return DK2ML_CALL_ORIGINAL;
+    bool angled=geometry==THROW_ANGLED;
     r->scratch[0]=h;
     r->scratch[1]=a;
     r->scratch[2]=U(h,0x1218);
@@ -201,7 +205,7 @@ static void action_post(DK2ML_Regs *r,void *user) {
        U(command(h,first+4),0)!=17) {
         /* Do not assume a special native sequence is interchangeable. */
         if(angled && api && api->Log)
-            api->Log("THROW-DIAG angled action=%u unsupported queue count=%u head_delta=%u types=%u/%u/%u/%u/%u",
+            api->Log("Moving Throws: angled action=%u unsupported queue count=%u head_delta=%u types=%u/%u/%u/%u/%u",
                      U(a,0x10),tail-first,U(h,0x121c)-first,
                      U(command(h,first),0),U(command(h,first+1),0),
                      U(command(h,first+2),0),U(command(h,first+3),0),
@@ -219,9 +223,6 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .initial_position=V(h,0x6c),
             .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
             .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled};
-        if(angled && api && api->Log)
-            api->Log("THROW-DIAG angled action=%u tracked queue=5 stationary=%u resume_run=%u",
-                     U(a,0x10),(unsigned)throws[i].stationary_start,(unsigned)throws[i].resume_running);
         return;
     }
 }
@@ -260,7 +261,7 @@ static bool can_walk_during_throw(const Throw *t) {
    retype the active throw in place, before server waypoint creation. */
 static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     (void)user;
-    if(!enabled || (uint32_t)r->rdx!=81 || !r->rcx || !r->r8 ||
+    if((uint32_t)r->rdx!=81 || !r->rcx || !r->r8 ||
        U(r->r8,0x10)!=ACTION_SPRINT || !server_slot || !run_client_slot ||
        !run_potential_slot || !gameplay_hvt_local_session()) return DK2ML_CALL_ORIGINAL;
     uintptr_t wheel=P(r->rcx,8),client=*run_client_slot;
@@ -312,7 +313,6 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
             }
         }
     }
-    if(!enabled) return DK2ML_CALL_ORIGINAL;
     Throw *t=human?find_throw(human):NULL;
     if(can_walk_during_throw(t) && U(human,0x121c)==t->first_command+2)
         moving_throw_client=client;
@@ -367,13 +367,8 @@ static void blend_post(DK2ML_Regs *r,void *user) {
 
 static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     r->scratch[0]=0;
-    if(!enabled) return DK2ML_CALL_ORIGINAL;
     Throw *t=find_throw(r->rcx);
     if(!can_walk_during_throw(t)) return DK2ML_CALL_ORIGINAL;
-    if(update_movement && t->angled && !t->angled_walk_logged) {
-        t->angled_walk_logged=true;
-        if(api && api->Log)api->Log("THROW-DIAG angled action=%u movement allowed",t->action_id);
-    }
     if(update_movement && t->stationary_start && !t->late_walk_started && !t->released) {
         /* Native windup already chose its launch origin. Measure movement
            from the transition and move that origin only at release. */
@@ -509,8 +504,6 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
         }
         t->windup_seen=false;
         t->released=true;
-        if(angled && api && api->Log)
-            api->Log("THROW-DIAG angled action=%u released moving=%u",t->action_id,(unsigned)moving);
         break;
     }
     if(allow_spread && !angled) apply_spread(r,item,moving);
@@ -563,7 +556,7 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
         // The grenade can be airborne while the native weapon-restore
         // commands are still running. Leave those commands in charge and
         // keep ActionGrenade from switching to a fuse-timed wait.
-        if(!enabled || !released || !own_queue(t)) return DK2ML_CALL_ORIGINAL;
+        if(!released || !own_queue(t)) return DK2ML_CALL_ORIGINAL;
         DK2ML_SetResult(r,0);
         return DK2ML_SKIP_ORIGINAL;
     }
@@ -573,7 +566,7 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
                         U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
     *t=(Throw){0};
-    if(!enabled || !released) return DK2ML_CALL_ORIGINAL;
+    if(!released) return DK2ML_CALL_ORIGINAL;
 
     /* Bypass the native fuse-wait branch before it publishes the wait marker.
        The projectile and its fuse already run independently. */
@@ -599,11 +592,50 @@ static int grenade_action_pre(DK2ML_Regs *r,void *user) {
 static void reset(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
     memset(throws,0,sizeof(throws));
-    last_angled_reject_id=0;
+}
+static bool valid_toggle_key(int key) {
+    // The modifier is fixed to Alt. Reject keys which cannot form a distinct chord.
+    return key>=0x08 && key<=0xfe && key!=VK_SHIFT && key!=VK_CONTROL &&
+           key!=VK_MENU && key!=VK_ESCAPE && key!=VK_LWIN && key!=VK_RWIN &&
+           !(key>=VK_LSHIFT && key<=VK_RMENU);
+}
+static void save_movement(void) {
+    if(!config[0])return;
+    wchar_t key[16];
+    swprintf(key,16,L"%d",toggle_key);
+    WritePrivateProfileStringW(L"MovingThrows",L"Enabled",enabled?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"RegularEnabled",regular_enabled?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"AngledEnabled",angled_enabled?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"ToggleKey",key,config);
 }
 static void changed(const DK2ML_Option *option,void *user) {
-    (void)option;(void)user;
-    WritePrivateProfileStringW(L"MovingThrows",L"Enabled",enabled?L"1":L"0",config);
+    (void)user;
+    if(option && option->value==&toggle_key) {
+        if(!valid_toggle_key(toggle_key))toggle_key='F';
+        was_toggle_key=true; // Never toggle on the key press used to bind it.
+    }
+    save_movement();
+    if(!option || option->value==&enabled) {
+        const char *message=enabled?"Throw while moving: ON":"Throw while moving: OFF";
+        gameplay_contact_toggle_notice(message);
+        if(api && api->Log)api->Log("%s",message);
+    }
+}
+static bool throw_toggle_edge(bool down,bool alt,bool ctrl,bool shift,bool win,
+                              bool focused,bool menu,bool *was_down) {
+    bool edge=down && !*was_down;*was_down=down;
+    return edge && alt && !ctrl && !shift && !win && focused && !menu;
+}
+static void throw_toggle_frame(const DK2ML_Event *event,void *user) {
+    (void)event;(void)user;
+    if(throw_toggle_edge((GetAsyncKeyState(toggle_key)&0x8000)!=0,
+                         (GetAsyncKeyState(VK_MENU)&0x8000)!=0,
+                         (GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
+                         (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,
+                         ((GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)!=0,
+                         api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0,&was_toggle_key)) {
+        enabled=!enabled;changed(NULL,NULL);
+    }
 }
 
 static void spread_changed(const DK2ML_Option *option,void *user) {
@@ -624,12 +656,21 @@ static float read_distance(const wchar_t *key,const wchar_t *fallback,float limi
 }
 
 void gameplay_moving_throws_reset(void) {
-    enabled=true;precise_distance=3.0f;max_miss=1.2f;
+    enabled=regular_enabled=true;angled_enabled=false;
+    toggle_key='F';was_toggle_key=true;
+    precise_distance=3.0f;max_miss=1.2f;
     changed(NULL,NULL);spread_changed(NULL,NULL);
 }
 
 void gameplay_moving_throws_draw(void) {
-    if(checkbox && checkbox("Throw while moving",&enabled)) changed(NULL,NULL);
+    char label[96],key_name[48];
+    UINT scan=MapVirtualKeyA((UINT)toggle_key,MAPVK_VK_TO_VSC);
+    if(!GetKeyNameTextA((LONG)(scan<<16),key_name,sizeof key_name))
+        snprintf(key_name,sizeof key_name,"VK %02X",(unsigned)toggle_key);
+    snprintf(label,sizeof label,"Throw while moving (Alt+%s)###moving_throws_enabled",key_name);
+    if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
+    if(checkbox && checkbox("Regular throws while moving",&regular_enabled)) save_movement();
+    if(checkbox && checkbox("Angled throws while moving",&angled_enabled)) save_movement();
     if(slider && slider("Precise throw distance",float_type,&precise_distance,&zero,&range_limit,"%.1f m",0))
         spread_changed(NULL,NULL);
     if(slider && slider("Maximum miss radius at 20 m",float_type,&max_miss,&zero,&miss_limit,"%.2f m",0))
@@ -668,12 +709,25 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     if(!dir || wcslen(dir)+13>=MAX_PATH) return 1;
     swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
     enabled=GetPrivateProfileIntW(L"MovingThrows",L"Enabled",1,config)!=0;
+    regular_enabled=GetPrivateProfileIntW(L"MovingThrows",L"RegularEnabled",1,config)!=0;
+    angled_enabled=GetPrivateProfileIntW(L"MovingThrows",L"AngledEnabled",0,config)!=0;
+    toggle_key=(int)GetPrivateProfileIntW(L"MovingThrows",L"ToggleKey",'F',config);
+    if(!valid_toggle_key(toggle_key))toggle_key='F';
     DK2ML_Option option={0};
     option.structSize=sizeof(option);
     option.type=DK2ML_OPTION_BOOL;
     option.label="Throw while moving";
-    option.tooltip="Walk during regular and angled hand throws, then resume running if already running. Applies to items using the standard throw command sequence.";
+    option.tooltip="Master switch for moving throws. Alt plus the configured key toggles this setting. Changes apply to new throws; active throws finish normally.";
     option.value=&enabled;option.onChange=changed;
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.label="Regular throws while moving";option.value=&regular_enabled;
+    option.tooltip="Allow movement during standard hand throws.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.label="Angled throws while moving";option.value=&angled_enabled;
+    option.tooltip="Allow moving throws with a lateral launch offset. Near walls or doorways the moving trajectory can become obstructed.";
+    if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.type=DK2ML_OPTION_KEY;option.label="Moving throws toggle key (Alt + key)";
+    option.value=&toggle_key;option.tooltip="Default F. Hold Alt and press this key to toggle Moving Throws.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     const DK2ML_Option heading={
         .structSize=sizeof(DK2ML_Option),
@@ -765,6 +819,7 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
              modern?grenade_action_pre:finish_pre,modern?action_post:NULL) ||
        !hook("Human_Client::Update",modern?(v114b?0xaf0e0:version==114?0xaee80:0xaea10):0xb08a0,client_update_pre,client_update_post) ||
        !hook("KHM::CAnimationManager::UpdateAnimation",modern?(v114b?0x224dc0:version==114?0x230d40:0x230570):0x21cb40,blend_pre,blend_post) ||
-       api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset,NULL)!=DK2ML_OK) return 1;
+       api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset,NULL)!=DK2ML_OK ||
+       api->Subscribe(DK2ML_EVENT_FRAME,throw_toggle_frame,NULL)!=DK2ML_OK) return 1;
     return 0;
 }

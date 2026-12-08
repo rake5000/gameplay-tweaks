@@ -5,6 +5,7 @@
 static bool test_local_session=true;
 bool gameplay_hvt_local_session(void) { return test_local_session; }
 uint32_t gameplay_reload_completed_run(uintptr_t human) { (void)human; return 0; }
+void gameplay_contact_toggle_notice(const char *message) { (void)message; }
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@ uint32_t gameplay_reload_completed_run(uintptr_t human) { (void)human; return 0;
 /* Use the production start, movement, windup, release and finish callbacks
    rather than merely testing a translated vector. */
 static void test_angled_throws(void) {
+    angled_enabled=true;
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
     uintptr_t vtable[2]={0,456},actions[]={a};
@@ -44,6 +46,7 @@ static void test_angled_throws(void) {
         U(h,0x1218)=first+6;action_post(&start,NULL);assert(!find_throw(h));
         U(h,0x1218)=first+5;action_post(&start,NULL);
         Throw *tracked=find_throw(h);assert(tracked && tracked->angled && tracked->resume_running);
+        enabled=false; // A started throw finishes consistently across a toggle.
         movement_pre(&move,NULL);assert(!(U(h,0x1fc)&STAND));
         movement_post(&move,NULL);assert(U(h,0x1fc)&STAND);
         U(h,0x121c)=first+2;
@@ -63,6 +66,7 @@ static void test_angled_throws(void) {
         U(h,0x121c)=first+5;
         assert(finish_pre(&finish,NULL)==DK2ML_SKIP_ORIGINAL);
         assert(U(a,0x13c)==ACTION_SPRINT && (U(h,0x1fc)&SPRINT) && !(U(h,0x1fc)&STAND));
+        enabled=true;
     }
     /* A no-route angled throw must still keep its native source and finish. */
     U(a,0x13c)=ACTION_THROW;U(a,0x188)=0;
@@ -80,11 +84,39 @@ static void test_angled_throws(void) {
     assert(memcmp((void *)(cmd.rdx+0x10),(void *)(a+0x144),sizeof(Vec3))==0);
     assert(finish_pre(&finish,NULL)==DK2ML_CALL_ORIGINAL);
     memset(throws,0,sizeof throws);server_slot=NULL;human_type=0;
+    angled_enabled=false;
     free((void *)h);free((void *)a);free((void *)server);free((void *)item);
     puts("PASS: angled left/right moving throws, native queue refusal, lateral launch offsets, unchanged target and spread, sprint handoff, stationary preservation");
 }
 
+static void test_throw_settings(void) {
+    assert(enabled && regular_enabled && !angled_enabled && toggle_key=='F');
+    assert(moving_geometry_enabled(THROW_REGULAR) && !moving_geometry_enabled(THROW_ANGLED));
+    angled_enabled=true;regular_enabled=false;
+    assert(moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
+    enabled=false;
+    assert(!moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
+    enabled=true;regular_enabled=true;angled_enabled=false;
+    assert(!moving_geometry_enabled(THROW_INVALID));
+    bool held=false;
+    assert(throw_toggle_edge(true,true,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(false,true,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,true,true,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,true,true,false,false,true,false,&held));
+    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,false,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(false,false,false,false,false,true,false,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,false,false,&held));
+    assert(!throw_toggle_edge(true,true,false,false,false,true,false,&held));
+    assert(valid_toggle_key('F') && !valid_toggle_key(VK_MENU) && !valid_toggle_key(VK_CONTROL));
+    puts("PASS: regular/angled defaults and independent preferences, master switch, exact Alt hotkey edge and focus/menu guards");
+}
 int main(void) {
+    test_throw_settings();
     test_angled_throws();
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);
@@ -112,6 +144,7 @@ int main(void) {
     assert(!throw_exclusion(h,a));
     V(h,0x6c)=(Vec3){0};
     V(a,0x144)=(Vec3){0,1,1};
+    action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]); // Default angled throws stay native.
     assert(throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED);
     assert(!throw_exclusion(h,a));
     assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
