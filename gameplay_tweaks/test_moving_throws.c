@@ -9,7 +9,83 @@ uint32_t gameplay_reload_completed_run(uintptr_t human) { (void)human; return 0;
 #include <stdlib.h>
 #include <stdio.h>
 
+/* Use the production start, movement, windup, release and finish callbacks
+   rather than merely testing a translated vector. */
+static void test_angled_throws(void) {
+    uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
+    uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
+    uintptr_t vtable[2]={0,456},actions[]={a};
+    assert(h && a && server && item);
+    server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
+    P(h,0)=(uintptr_t)vtable;human_type=456;
+    U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
+    U(a,0x170)=2;U(a,0x168)=1;
+    P(h,0x1530)=(uintptr_t)actions;U(h,0x1538)=1;
+    P(h,0x12c0+8)=item;P(h,0x1398)=item;
+    U(item,0x28)=1;U(item,0x2c)=5;U(item,0x3c)=2;
+    const uint32_t first=30;
+    for(int side=-1;side<=1;side+=2) {
+        U(a,0x13c)=ACTION_THROW;U(a,0x188)=0;
+        U(h,0x15c)=0;U(h,0x180)=20;
+        U(h,0x1218)=U(h,0x121c)=first;
+        V(h,0x6c)=(Vec3){10,0,10};V(a,0x178)=V(h,0x6c);
+        V(a,0x144)=(Vec3){10,1,10+(float)side};V(a,0x150)=(Vec3){20,0,10};
+        U(h,0x1fc)=SPRINT;U(h,0x204)=70;
+        DK2ML_Regs collision={.rcx=h,.rdx=a},start={.rcx=a},move={.rcx=h};
+        DK2ML_Regs cmd={.rcx=h,.rdx=command(h,first+2)},release={.rcx=item},finish={.rcx=a};
+        collision_pre(&collision,NULL);
+        U(h,0x1fc)=STAND;U(h,0x204)=0;
+        grenade_action_pre(&start,NULL);collision_post(&collision,NULL);
+        assert(start.scratch[0]==h && (start.scratch[3]&START_ANGLED));
+        U(a,0x188)=1;
+        U(command(h,first),0)=17;U(command(h,first+1),0)=0;
+        U(command(h,first+2),0)=2;U(command(h,first+3),0)=0;U(command(h,first+4),0)=17;
+        U(command(h,first+2),4)=0;U(command(h,first+2),0x58)=1;U(command(h,first+2),0x64)=0;
+        U(h,0x1218)=first+6;action_post(&start,NULL);assert(!find_throw(h));
+        U(h,0x1218)=first+5;action_post(&start,NULL);
+        Throw *tracked=find_throw(h);assert(tracked && tracked->angled && tracked->resume_running);
+        movement_pre(&move,NULL);assert(!(U(h,0x1fc)&STAND));
+        movement_post(&move,NULL);assert(U(h,0x1fc)&STAND);
+        U(h,0x121c)=first+2;
+        V(cmd.rdx,0x10)=V(a,0x144);V(cmd.rdx,0x1c)=V(a,0x150);
+        V(h,0x6c)=(Vec3){11,0.25f,10.5f};
+        throw_command_pre(&cmd,NULL);
+        Vec3 origin=V(cmd.rdx,0x10),target=V(cmd.rdx,0x1c);
+        assert(origin.x==11 && origin.y==1.25f && origin.z==10.5f+side);
+        assert(target.x==20 && target.y==0 && target.z==10);
+        V(item,0x40)=origin;V(item,0x50)=target;
+        V(h,0x6c)=(Vec3){12,0.5f,11};
+        release_for_item(&release,item,true);
+        release_for_item(&release,item,true);
+        assert(tracked->released && !tracked->windup_seen);
+        assert(V(item,0x40).x==12 && V(item,0x40).y==1.5f && V(item,0x40).z==11+side);
+        assert(!release.scratch[0] && memcmp(&target,(void *)(item+0x50),sizeof target)==0);
+        U(h,0x121c)=first+5;
+        assert(finish_pre(&finish,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(U(a,0x13c)==ACTION_SPRINT && (U(h,0x1fc)&SPRINT) && !(U(h,0x1fc)&STAND));
+    }
+    /* A no-route angled throw must still keep its native source and finish. */
+    U(a,0x13c)=ACTION_THROW;U(a,0x188)=0;
+    U(h,0x15c)=U(h,0x180)=0;U(h,0x1fc)=STAND;U(h,0x204)=0;
+    U(h,0x1218)=U(h,0x121c)=first;
+    V(h,0x6c)=V(a,0x178);
+    DK2ML_Regs start={.rcx=a},move={.rcx=h},cmd={.rcx=h,.rdx=command(h,first+2)},finish={.rcx=a};
+    grenade_action_pre(&start,NULL);
+    assert((start.scratch[3]&(START_ANGLED|START_STATIONARY))==(START_ANGLED|START_STATIONARY));
+    U(a,0x188)=1;U(h,0x1218)=first+5;action_post(&start,NULL);
+    assert(find_throw(h) && find_throw(h)->stationary_start);
+    movement_pre(&move,NULL);assert(U(h,0x1fc)&STAND);
+    U(h,0x121c)=first+2;V(cmd.rdx,0x10)=V(a,0x144);
+    throw_command_pre(&cmd,NULL);
+    assert(memcmp((void *)(cmd.rdx+0x10),(void *)(a+0x144),sizeof(Vec3))==0);
+    assert(finish_pre(&finish,NULL)==DK2ML_CALL_ORIGINAL);
+    memset(throws,0,sizeof throws);server_slot=NULL;human_type=0;
+    free((void *)h);free((void *)a);free((void *)server);free((void *)item);
+    puts("PASS: angled left/right moving throws, native queue refusal, lateral launch offsets, unchanged target and spread, sprint handoff, stationary preservation");
+}
+
 int main(void) {
+    test_angled_throws();
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);
     assert(h && a && server && item);
@@ -35,7 +111,10 @@ int main(void) {
     U(a,0x174)=0;
     assert(!throw_exclusion(h,a));
     V(h,0x6c)=(Vec3){0};
-    V(a,0x144)=(Vec3){0,1,1};assert(throw_exclusion(h,a));
+    V(a,0x144)=(Vec3){0,1,1};
+    assert(throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED);
+    assert(!throw_exclusion(h,a));
+    assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
     V(a,0x144)=(Vec3){0,1,0};assert(!throw_exclusion(h,a));
     V(a,0x144)=(Vec3){1,1,0};assert(!throw_exclusion(h,a));
     U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(!action_regs.scratch[0]);

@@ -8,14 +8,16 @@
 #include "waypoint_movement.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, SPRINT=0x40 };
-enum { START_FROM_RUN=1, START_STATIONARY=2 };
+enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4 };
 typedef struct Vec3 { float x,y,z; } Vec3;
+typedef enum ThrowGeometry { THROW_INVALID, THROW_REGULAR, THROW_ANGLED } ThrowGeometry;
 typedef struct Throw {
     uintptr_t human, action, item;
     uint32_t human_id, action_id, first_command, end_command;
     uint32_t slot, initial_count;
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
+    bool angled, angled_walk_logged;
 } Throw;
 
 static const DK2ML_API *api;
@@ -38,6 +40,7 @@ static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
 static bool enabled=true;
 static wchar_t config[MAX_PATH];
 static Throw throws[64];
+static uint32_t last_angled_reject_id;
 /* A collision can replace the active running waypoint before the throw starts. */
 static _Thread_local uintptr_t entering_from_run;
 static _Thread_local uintptr_t entering_from_movement;
@@ -75,17 +78,26 @@ static bool ordinary_target(uint32_t id) {
     return target && grenade_target_type && P(P(target,0),8)==grenade_target_type;
 }
 
-static const char *geometry_exclusion(Vec3 pos,Vec3 origin,Vec3 target) {
-    /* A sideways launch offset needs the original corner positioning.
-       An origin directly above the trooper has no sideways offset. */
+static ThrowGeometry throw_geometry(Vec3 pos,Vec3 origin,Vec3 target) {
+    /* The native action stores its launch origin separately from the
+       planned trooper position. Keep the existing corner classification,
+       but distinguish a valid lateral offset from invalid geometry. */
     float ax=origin.x-pos.x, az=origin.z-pos.z;
     float bx=target.x-pos.x, bz=target.z-pos.z;
     float origin_distance=hypotf(ax,az), target_distance=hypotf(bx,bz);
     if(!isfinite(origin_distance) || !isfinite(target_distance) || target_distance<=0.001f)
-        return "invalid throw geometry";
+        return THROW_INVALID;
     if(origin_distance>0.001f && (ax*bx+az*bz)/(origin_distance*target_distance)<0.64999998f)
-        return "corner throw geometry";
-    return NULL;
+        return THROW_ANGLED;
+    return THROW_REGULAR;
+}
+
+/* Grenade Throw Inaccuracy retains its existing corner exclusion.
+   Movement eligibility is separate. */
+static const char *geometry_exclusion(Vec3 pos,Vec3 origin,Vec3 target) {
+    ThrowGeometry geometry=throw_geometry(pos,origin,target);
+    return geometry==THROW_INVALID?"invalid throw geometry":
+           geometry==THROW_ANGLED?"corner throw geometry":NULL;
 }
 
 static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
@@ -93,7 +105,8 @@ static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
     if(U(a,0x174)!=0 || (U(a,0x170)&7)!=2) return "synchronized or inactive action";
     if(!ordinary_target(U(a,0x140))) return "special throw target";
     if(U(h,0x1230)!=0) return "mounted unit";
-    return geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150));
+    return throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_INVALID?
+           "invalid throw geometry":NULL;
 }
 
 static int collision_pre(DK2ML_Regs *r,void *user) {
@@ -155,12 +168,19 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
             why="no eligible movement";
     }
     if(!why && U(h,0x1218)!=U(h,0x121c)) why="existing command";
-    if(why)return DK2ML_CALL_ORIGINAL;
+    bool angled=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED;
+    if(why) {
+        if(angled && api && api->Log && last_angled_reject_id!=U(a,0x10)) {
+            last_angled_reject_id=U(a,0x10);
+            api->Log("THROW-DIAG angled action=%u not tracked: %s",U(a,0x10),why);
+        }
+        return DK2ML_CALL_ORIGINAL;
+    }
     r->scratch[0]=h;
     r->scratch[1]=a;
     r->scratch[2]=U(h,0x1218);
     r->scratch[3]=(entering_from_run==a?START_FROM_RUN:0) |
-                  (stationary_start?START_STATIONARY:0);
+                  (stationary_start?START_STATIONARY:0) | (angled?START_ANGLED:0);
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -174,10 +194,20 @@ static void action_post(DK2ML_Regs *r,void *user) {
     uintptr_t h=r->scratch[0],a=r->scratch[1];
     if(!h || U(a,0x188)!=1) return;
     uint32_t first=(uint32_t)r->scratch[2],tail=U(h,0x1218);
+    bool angled=(r->scratch[3]&START_ANGLED)!=0;
     if(tail-first!=5 || U(h,0x121c)!=first ||
        U(command(h,first),0)!=17 || U(command(h,first+1),0)!=0 ||
        U(command(h,first+2),0)!=2 || U(command(h,first+3),0)!=0 ||
-       U(command(h,first+4),0)!=17) return;
+       U(command(h,first+4),0)!=17) {
+        /* Do not assume a special native sequence is interchangeable. */
+        if(angled && api && api->Log)
+            api->Log("THROW-DIAG angled action=%u unsupported queue count=%u head_delta=%u types=%u/%u/%u/%u/%u",
+                     U(a,0x10),tail-first,U(h,0x121c)-first,
+                     U(command(h,first),0),U(command(h,first+1),0),
+                     U(command(h,first+2),0),U(command(h,first+3),0),
+                     U(command(h,first+4),0));
+        return;
+    }
     uint32_t slot=U(command(h,first+2),0x58);
     if(slot>=27) return;
     uintptr_t item=P(h,0x12c0+slot*8);
@@ -188,7 +218,10 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .slot=slot,.initial_count=U(item,0x3c),
             .initial_position=V(h,0x6c),
             .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
-            .stationary_start=(r->scratch[3]&START_STATIONARY)!=0};
+            .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled};
+        if(angled && api && api->Log)
+            api->Log("THROW-DIAG angled action=%u tracked queue=5 stationary=%u resume_run=%u",
+                     U(a,0x10),(unsigned)throws[i].stationary_start,(unsigned)throws[i].resume_running);
         return;
     }
 }
@@ -337,6 +370,10 @@ static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     if(!enabled) return DK2ML_CALL_ORIGINAL;
     Throw *t=find_throw(r->rcx);
     if(!can_walk_during_throw(t)) return DK2ML_CALL_ORIGINAL;
+    if(update_movement && t->angled && !t->angled_walk_logged) {
+        t->angled_walk_logged=true;
+        if(api && api->Log)api->Log("THROW-DIAG angled action=%u movement allowed",t->action_id);
+    }
     if(update_movement && t->stationary_start && !t->late_walk_started && !t->released) {
         /* Native windup already chose its launch origin. Measure movement
            from the transition and move that origin only at release. */
@@ -379,6 +416,13 @@ static int throw_command_pre(DK2ML_Regs *r,void *user) {
             origin.x+=pos.x-t->windup_position.x;
             origin.y+=pos.y-t->windup_position.y;
             origin.z+=pos.z-t->windup_position.z;
+        } else if(t->angled) {
+            /* Preserve the native lateral launch offset. Translate the
+               original source by the displacement since action start;
+               do not recenter it as for a regular moving throw. */
+            origin.x+=pos.x-t->initial_position.x;
+            origin.y+=pos.y-t->initial_position.y;
+            origin.z+=pos.z-t->initial_position.z;
         } else {
             /* Preserve the moving-throw facing and original launch height. */
             origin.x=pos.x;
@@ -446,12 +490,13 @@ static void apply_spread(DK2ML_Regs *r,uintptr_t item,bool moving) {
 }
 
 static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
-    bool moving=false;
+    bool moving=false, angled=false;
     for(unsigned i=0;i<64;i++) {
         Throw *t=&throws[i];
         if(t->item!=item || !action_live(t) || !own_queue(t) ||
            P(t->human,0x1398)!=t->item ||
            U(t->human,0x121c)!=t->first_command+2) continue;
+        angled=t->angled;
         if(t->released || (!t->stationary_start && !t->windup_seen)) continue;
         if(t->windup_seen || t->late_walk_started) {
             Vec3 pos=V(t->human,0x6c);
@@ -464,9 +509,11 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
         }
         t->windup_seen=false;
         t->released=true;
+        if(angled && api && api->Log)
+            api->Log("THROW-DIAG angled action=%u released moving=%u",t->action_id,(unsigned)moving);
         break;
     }
-    if(allow_spread) apply_spread(r,item,moving);
+    if(allow_spread && !angled) apply_spread(r,item,moving);
 }
 
 static int release_pre(DK2ML_Regs *r,void *user) {
@@ -552,6 +599,7 @@ static int grenade_action_pre(DK2ML_Regs *r,void *user) {
 static void reset(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
     memset(throws,0,sizeof(throws));
+    last_angled_reject_id=0;
 }
 static void changed(const DK2ML_Option *option,void *user) {
     (void)option;(void)user;
@@ -624,7 +672,7 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.structSize=sizeof(option);
     option.type=DK2ML_OPTION_BOOL;
     option.label="Throw while moving";
-    option.tooltip="Walk during ordinary hand throws, then resume running if already running. Applies to items using the standard throw action.";
+    option.tooltip="Walk during regular and angled hand throws, then resume running if already running. Applies to items using the standard throw command sequence.";
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     const DK2ML_Option heading={
