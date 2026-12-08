@@ -73,80 +73,8 @@ static int64_t running,badguy,disconnected,notice_flags;
 #include "auto_wait_native.h"
 #include "partial_spotter_native.h"
 
-/* TEMPORARY: bounded read-only native camera trace. No new native bindings. */
-static struct {
-    void *client;
-    ULONGLONG started;
-    unsigned serial,sample;
-    bool pending;
-    const char *path;
-    ContactPoint before,target;
-} native_diag;
-static void native_diag_snapshot(void *client,const char *label){
-    unsigned char *camera=(unsigned char *)client+off_camera;
-    ContactPoint eye=AT(ContactPoint,camera,off_eye),back;
-    memcpy(&back,camera+off_view+8*sizeof(float),sizeof back);
-    ContactPoint target,ground={0};
-    bool ground_ok=contact_camera_target((ContactPoint){0},eye,back,&target,&ground);
-    api->Log("CONTACTCAM #%u %s path=%s elapsed=%llu eye=(%.4f,%.4f,%.4f) back=(%.4f,%.4f,%.4f) ground_ok=%d ground=(%.4f,%.4f) delta=(%.4f,%.4f,%.4f) requested=(%.4f,%.4f,%.4f)",
-        native_diag.serial,label,native_diag.path,(unsigned long long)(GetTickCount64()-native_diag.started),
-        eye.x,eye.y,eye.z,back.x,back.y,back.z,(int)ground_ok,ground.x,ground.z,
-        eye.x-native_diag.before.x,eye.y-native_diag.before.y,eye.z-native_diag.before.z,
-        native_diag.target.x,native_diag.target.y,native_diag.target.z);
-    if(native_frame_supported){
-        float view[16],projection[16];
-        memcpy(view,camera+off_view,sizeof view);
-        memcpy(projection,camera+off_projection,sizeof projection);
-        FrameCamera f;
-        ContactPoint base_pos=AT(ContactPoint,camera,off_base_pos);
-        ContactPoint angles=AT(ContactPoint,camera,off_beauty_angles);
-        api->Log("CONTACTCAM #%u %s base=(%.4f,%.4f,%.4f) beauty=%u freelook=%u min_height=%.4f pitch_at_max=%.4f beauty_angles=(%.4f,%.4f,%.4f)",
-            native_diag.serial,label,base_pos.x,base_pos.y,base_pos.z,(unsigned)AT(unsigned char,camera,off_beauty),
-            (unsigned)AT(unsigned char,client,off_freelook),AT(float,camera,off_min_height),AT(float,camera,off_pitch_at_max),
-            angles.x,angles.y,angles.z);
-        float near_plane=AT(float,camera,off_near_plane);
-        bool matrix_ok=frame_from_view(view,projection,near_plane,0,&f);
-        api->Log("CONTACTCAM #%u %s projection=(%.5f,%.5f) near=%.5f max_height_field=%.5f matrix_ok=%d",
-            native_diag.serial,label,projection[0],projection[5],near_plane,AT(float,camera,off_bounds+16),(int)matrix_ok);
-        api->Log("CONTACTCAM #%u %s view rows=(%.4f %.4f %.4f %.4f; %.4f %.4f %.4f %.4f; %.4f %.4f %.4f %.4f; %.4f %.4f %.4f %.4f)",
-            native_diag.serial,label,view[0],view[1],view[2],view[3],view[4],view[5],view[6],view[7],
-            view[8],view[9],view[10],view[11],view[12],view[13],view[14],view[15]);
-        if(matrix_ok)api->Log("CONTACTCAM #%u %s matrix_eye=(%.4f,%.4f,%.4f) eye_error=(%.4f,%.4f,%.4f)",
-            native_diag.serial,label,f.eye.x,f.eye.y,f.eye.z,f.eye.x-eye.x,f.eye.y-eye.y,f.eye.z-eye.z);
-    }
-}
-static void native_diag_begin(void *client,ContactPoint enemy,const ContactPoint *spotter,bool toc_loaded){
-    native_diag.client=client;native_diag.started=GetTickCount64();
-    ++native_diag.serial;native_diag.sample=0;native_diag.pending=true;
-    native_diag.path="native-entry";
-    native_diag.before=AT(ContactPoint,(unsigned char *)client+off_camera,off_eye);
-    native_diag.target=native_diag.before;
-    api->Log("CONTACTCAM #%u mode=%d auto_zoom=%d spotter_found=%d toc_loaded=%d native_supported=%d enemy=(%.4f,%.4f,%.4f)",
-        native_diag.serial,framing_mode,(int)auto_zoom_out,(int)(spotter!=NULL),(int)toc_loaded,(int)native_frame_supported,
-        enemy.x,enemy.y,enemy.z);
-    if(spotter)api->Log("CONTACTCAM #%u spotter=(%.4f,%.4f,%.4f)",native_diag.serial,spotter->x,spotter->y,spotter->z);
-    native_diag_snapshot(client,"before");
-}
-static bool native_diag_fail(const char *reason){
-    api->Log("CONTACTCAM #%u adaptive rejected: %s",native_diag.serial,reason);
-    return false;
-}
-static void native_diag_queue(const char *path,ContactPoint target){
-    native_diag.path=path;native_diag.target=target;
-    api->Log("CONTACTCAM #%u path=%s queued=(%.4f,%.4f,%.4f)",native_diag.serial,path,target.x,target.y,target.z);
-}
-static void native_diag_poll(void *client){
-    static const ULONGLONG times[]={250,750,1500,2500};
-    if(!native_diag.pending)return;
-    if(client!=native_diag.client){native_diag.pending=false;return;}
-    if(GetTickCount64()-native_diag.started<times[native_diag.sample])return;
-    native_diag_snapshot(client,"after");
-    if(++native_diag.sample>=sizeof times/sizeof times[0])native_diag.pending=false;
-}
-
 static void reset(void) {
     partial_reset();
-    native_diag.pending=false;
     wait_count=0;
     denial_played=false;
     resume_guard=(ResumeGuard){0};
@@ -284,28 +212,24 @@ static void init_native_framing(void){
         off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
         (uintptr_t)move_to_point==image+0x1a1aa0&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
-    api->Log("CONTACTCAM init supported=%d size=%u camera=%d eye=%d view=%d projection=%d bounds=%d near=%d beauty=%d freelook=%d",
-        (int)native_frame_supported,(unsigned)api->GetTypeSize("Camera"),off_camera,off_eye,off_view,off_projection,off_bounds,off_near_plane,off_beauty,off_freelook);
-    api->Log("CONTACTCAM stock binding pos=%d min_height=%d pitch=%d beauty_angles=%d rotation_ok=%d",
-        off_base_pos,off_min_height,off_pitch_at_max,off_beauty_angles,(int)rotation_ok);
-    if(!native_frame_supported)api->Log("Pause On Contact: native framing unavailable; legacy pan retained");
+    api->Log("Pause On Contact: native adaptive framing %s",native_frame_supported?"ready":"unavailable; legacy pan retained");
 #endif
 }
 static FramePoint native_point(ContactPoint p){return (FramePoint){p.x,p.y,p.z};}
 static bool native_frame_model(void *client,StockFrame *s){
-    if(!native_frame_supported)return native_diag_fail("native layout unsupported");
+    if(!native_frame_supported)return false;
     unsigned char *camera=(unsigned char *)client+off_camera;
-    if(AT(unsigned char,client,off_freelook))return native_diag_fail("native freelook active");
+    if(AT(unsigned char,client,off_freelook))return false;
     /* Beauty mode is the normal stock zoom-linked camera tilt, not freelook. */
     float view[16],projection[16];memcpy(view,camera+off_view,sizeof view);
     memcpy(projection,camera+off_projection,sizeof projection);
     FrameCamera rendered;
     if(!frame_from_view(view,projection,AT(float,camera,off_near_plane),0,&rendered))
-        return native_diag_fail("view/projection/near validation failed");
+        return false;
     ContactPoint actual=AT(ContactPoint,camera,off_eye);
     if(!frame_finite(native_point(actual))||fabs(rendered.eye.x-actual.x)>.05||
        fabs(rendered.eye.y-actual.y)>.05||fabs(rendered.eye.z-actual.z)>.05)
-        return native_diag_fail("actual eye mismatch");
+        return false;
     *s=(StockFrame){0};
     s->lo=native_point(AT(ContactPoint,camera,off_bounds));
     s->hi=native_point(AT(ContactPoint,camera,off_bounds+12));
@@ -315,7 +239,7 @@ static bool native_frame_model(void *client,StockFrame *s){
     s->beauty_angles=native_point(AT(ContactPoint,camera,off_beauty_angles));
     s->rotation=native_stock_rotation;
     if(!stock_frame_prepare(s,&rendered,native_point(AT(ContactPoint,camera,off_base_pos))))
-        return native_diag_fail("stock beauty/base pose reconstruction failed");
+        return false;
     return true;
 }
 static bool native_frame_contact(void *client,ContactPoint enemy,ContactPoint spotter){
@@ -323,19 +247,12 @@ static bool native_frame_contact(void *client,ContactPoint enemy,ContactPoint sp
     if(!native_frame_model(client,&s))return false;
     FramePoint result;bool both;
     if(!stock_frame_contact(&s,native_point(enemy),native_point(spotter),auto_zoom_out,framing_mode,&result,&both))
-        return native_diag_fail("stock solver failed");
+        return false;
     double dx=result.x-s.base.eye.x,dz=result.z-s.base.eye.z,extra=result.y-s.base.eye.y;
-    api->Log("CONTACTCAM #%u stock solver both=%d pan=(%.5f,%.5f) height=%.5f extra=%.5f max_height=%.5f",
-        native_diag.serial,(int)both,dx,dz,result.y,extra,s.hi.y);
-    if(fabs(dx)+fabs(dz)+fabs(extra)<.00001){
-        native_diag.path="adaptive-no-movement";
-        api->Log("CONTACTCAM #%u adaptive no movement",native_diag.serial);
-        return true;
-    }
+    if(fabs(dx)+fabs(dz)+fabs(extra)<.00001)return true;
     static ContactPoint target;
     target=(ContactPoint){(float)result.x,(float)result.y,(float)result.z};
-    if(!frame_finite(native_point(target)))return native_diag_fail("nonfinite target");
-    native_diag_queue("adaptive-stock",target);
+    if(!frame_finite(native_point(target)))return false;
     /* Queue the native base position. The game owns movement, collision,
        zoom-dependent beauty rotation and smoothing. */
     move_to_point((unsigned char *)client+off_camera,&target);
@@ -347,12 +264,10 @@ static bool native_legacy_focus(void *client,ContactPoint enemy){
     static ContactPoint target;
     target=(ContactPoint){(float)result.x,(float)result.y,(float)result.z};
     if(!frame_finite(native_point(target)))return false;
-    native_diag_queue("legacy-stock",target);
     move_to_point((unsigned char *)client+off_camera,&target);
     return true;
 }
 static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *spotter) {
-    native_diag.pending=false;
     HMODULE toc=GetModuleHandleW(L"Rake5000RTSCamera.dll");
     if(!toc)toc=GetModuleHandleW(L"DK2RTSCamera.addon64");
     if(toc) {
@@ -360,7 +275,6 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
             bool (*frame_mode)(float,float,float,float,float,float,bool,int)=(void*)GetProcAddress(toc,"DK2RTSCamera_FrameContactMode");
             if(frame_mode){
                 bool handled=frame_mode(enemy.x,enemy.y,enemy.z,spotter->x,spotter->y,spotter->z,auto_zoom_out,framing_mode);
-                api->Log("CONTACTROUTE toc adaptive returned=%d",(int)handled);
                 if(handled)return;
             }else{
                 bool (*frame)(float,float,float,float,float,float,bool)=(void*)GetProcAddress(toc,"DK2RTSCamera_FrameContact");
@@ -373,30 +287,21 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
                 }
             }
         }
-        api->Log("CONTACTROUTE toc legacy attempt reason=%s",framing_mode==FRAME_ENEMY_ONLY?"enemy-only selected":!spotter?"no spotter":"adaptive unavailable or rejected");
         bool (*pan)(float,float)=(bool (*)(float,float))GetProcAddress(toc,"DK2RTSCamera_PanToContact");
         if(!pan) {
             api->Log("Camera pan unavailable: compatible Tactical Orbit Camera integration is required");
             return;
         }
         bool handled=pan(enemy.x,enemy.z);
-        api->Log("CONTACTROUTE toc legacy returned=%d",(int)handled);
         if(handled)return;
         // TOC is inactive or failed to initialize. Use the native camera.
     }
-    native_diag_begin(client,enemy,spotter,toc!=NULL);
     if(framing_mode!=FRAME_ENEMY_ONLY&&spotter&&native_frame_contact(client,enemy,*spotter))return;
-    if(framing_mode==FRAME_ENEMY_ONLY)api->Log("CONTACTCAM #%u legacy selected",native_diag.serial);
-    else if(!spotter)api->Log("CONTACTCAM #%u adaptive skipped: no spotter",native_diag.serial);
     if(native_frame_supported&&native_legacy_focus(client,enemy))return;
     static ContactPoint target;
     ContactPoint ground;
     if(camera_points(client,enemy,&target,&ground)){
-        native_diag_queue("legacy",target);
         move_to_point((unsigned char *)client+off_camera,&target);
-    }else{
-        native_diag.path="legacy-target-failed";
-        api->Log("CONTACTCAM #%u legacy target failed",native_diag.serial);
     }
 }
 static bool single_player(void *server) {
@@ -462,7 +367,6 @@ static void frame(const DK2ML_Event *event,void *user) {
     int32_t now=AT(int32_t,server,off_time);
     if (client!=last_client || now<last_time) reset();
     last_client=client; last_time=now;
-    native_diag_poll(client);
     if(enabled && wait_enabled)wait_apply();else wait_count=0;
     bool seed=baseline || !enabled;
     bool trigger=false;
@@ -519,12 +423,9 @@ static void frame(const DK2ML_Event *event,void *user) {
             ContactPoint spotter;
             uint32_t spotter_id=UINT32_MAX;
             bool found=framing_mode!=FRAME_ENEMY_ONLY&&find_contact_spotter(target_id,chosen,&spotter,&spotter_id);
-            const char *source=found?"full-native":"none";
             if(!found&&framing_mode!=FRAME_ENEMY_ONLY&&partial_find_spotter(server,target_id,&spotter,&spotter_id)){
-                found=true;source="partial-native";
+                found=true;
             }
-            api->Log("CONTACTROUTE enemy_id=%u mode=%d auto_zoom=%d spotter_found=%d spotter_id=%u source=%s enemy=(%.4f,%.4f,%.4f)",target_id,framing_mode,(int)auto_zoom_out,(int)found,spotter_id,source,chosen.x,chosen.y,chosen.z);
-            if(found)api->Log("CONTACTROUTE spotter=(%.4f,%.4f,%.4f)",spotter.x,spotter.y,spotter.z);
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
     }
@@ -681,7 +582,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
         api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
     partial_spotter_supported=partial_native_init();
-    api->Log("CONTACTROUTE partial-native binding %s",partial_spotter_supported?"ready":"unavailable; ordinary lookup retained");
+    api->Log("Pause On Contact: partial-contact observer binding %s",partial_spotter_supported?"ready":"unavailable; ordinary lookup retained");
     api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; configurable hotkeys; sound=%d text=%d pan=%d",
              resume_lockout_seconds,enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
     return 0;

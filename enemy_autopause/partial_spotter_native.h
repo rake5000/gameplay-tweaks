@@ -61,7 +61,6 @@ static bool partial_find_spotter(void *server,uint32_t enemy,ContactPoint *posit
     void *client_target=wait_find(human_list,off_head,off_next,off_owner,enemy);
     bool client_partial=client_target&&AT(bool,client_target,partial_client_flag);
     if(!client_partial){
-        api->Log("CONTACTROUTE partial lookup enemy_id=%u client_partial=0",enemy);
         return false;
     }
     void *target=wait_find(wait_server_list,w_head,w_next,w_owner,enemy);
@@ -72,7 +71,6 @@ static bool partial_find_spotter(void *server,uint32_t enemy,ContactPoint *posit
         AT(int32_t,server,off_time),&id,&age);
     ReleaseSRWLockShared(&partial_spotter_lock);
     if(!found){
-        api->Log("CONTACTROUTE partial lookup enemy_id=%u client_partial=1 cache_match=0",enemy);
         return false;
     }
     void *observer=wait_find(wait_server_list,w_head,w_next,w_owner,id);
@@ -80,13 +78,11 @@ static bool partial_find_spotter(void *server,uint32_t enemy,ContactPoint *posit
     if(!partial_is_human(observer)||AT(int,observer,w_type)!=w_good||
        !(AT(float,observer,off_health)>0)||!AT(bool,observer,partial_server_control)||
        !client_observer||!AT(bool,client_observer,w_controllable)||!(AT(float,client_observer,off_health)>0)){
-        api->Log("CONTACTROUTE partial lookup enemy_id=%u cache_match=1 observer_valid=0 spotter_id=%u age=%d",enemy,id,age);
         return false;
     }
     ContactPoint point=AT(ContactPoint,client_observer,off_origin);
     if(!isfinite(point.x)||!isfinite(point.y)||!isfinite(point.z))return false;
     *position=point;*selected_id=id;
-    api->Log("CONTACTROUTE partial lookup enemy_id=%u client_partial=1 cache_match=1 observer_valid=1 spotter_id=%u age=%d",enemy,id,age);
     return true;
 }
 static bool partial_native_init(void){
