@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.39-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.40-dev.
 
 ## Compatibility
 
@@ -148,3 +148,7 @@ Temporary diagnostic for dk2-backlog #24. User confirmed the coordinated teammat
 ## 0.4.39-dev
 
 On 114-B, automatic Wait for Clear and coordination use independent native holds when there is an active pie. Preserve the existing pie entity and its target when the hold is created or reached. Manual go-codes on the active pie keep priority. Retain the waypoint traces for runtime validation.
+
+## 0.4.40-dev
+
+Add bounded 114-B diagnostics around automatic Wait for Clear completion. Record the wait timer, action queue, look lock, and body and aim directions on the server. No gameplay changes.
