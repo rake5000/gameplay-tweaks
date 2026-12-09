@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.40-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.41-dev.
 
 ## Compatibility
 
@@ -152,3 +152,7 @@ On 114-B, automatic Wait for Clear and coordination use independent native holds
 ## 0.4.40-dev
 
 Add bounded 114-B diagnostics around automatic Wait for Clear completion. Record the wait timer, action queue, look lock, and body and aim directions on the server. No gameplay changes.
+
+## 0.4.41-dev
+
+Restore aim from the active pie as an automatic Wait for Clear completes on 114-B. Keep live combat targets and explicit aim locks in control. Preserve the native route and hold completion. Retain the facing traces for runtime validation.

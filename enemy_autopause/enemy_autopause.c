@@ -75,6 +75,7 @@ static int64_t running,badguy,disconnected,notice_flags;
 static bool single_player(void *server);
 #include "auto_wait_native.h"
 #include "wait_facing_trace.h"
+#include "wait_aim_handoff.h"
 #include "partial_spotter_native.h"
 
 static void reset(void) {
@@ -536,6 +537,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         !field(&off_client_state,"sClient","state")) return 3;
     if(!wait_init())return 8;
     wait_facing_init();
+    wait_aim_init();
     if(api->GetTypeSize("Vector3")!=sizeof(ContactPoint) || api->GetTypeSize("Matrix")!=16*sizeof(float))return 3;
     init_native_framing();
     client_size=api->GetTypeSize("sClient");

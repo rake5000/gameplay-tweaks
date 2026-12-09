@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <assert.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,17 +13,18 @@ typedef struct {float x,y,z;} ContactPoint;
 #define GAMEPLAY_SUITE_BUILD 1
 static const DK2ML_API *api;
 static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return false; }
-static int off_id=0x10,off_origin=0x6c;
+static int off_id=0x10,off_origin=0x6c,off_health=0x28;
 static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
 static int w_list=8,w_count=0x10,w_index=0x14;
 static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c;
 static unsigned w_action_size=0x54;
-static int64_t w_wait=7;
+static int64_t w_wait=7,w_waitcode=5;
 static void *server=(void *)1,**server_slot=&server;
 static bool paused;
 static bool single_player(void *s) { return s==server; }
 static bool is_paused(void *s) { assert(s==server); return paused; }
 #include "wait_pie_native.h"
+#include "wait_aim_handoff.h"
 
 static _Alignas(8) unsigned char human[0x1540],pie[0x190],hold[0x190],queued[0x190];
 static void *items[3];
@@ -67,8 +69,77 @@ static void request(int code, bool automatic) {
     assert(wait_creating==NULL);
     assert(wait_is_automatic(hold)==automatic);
 }
+
+static _Alignas(8) unsigned char brain[0x60],target[0x30];
+
+static void *fixture_hold_owner(void *entity) {
+    assert(entity==hold);
+    return human;
+}
+
+static void fixture_pie_direction(const void *action,ContactPoint *direction,float *distance) {
+    assert(action==pie+w_action);
+    *direction=AT(ContactPoint,action,8);
+    *distance=2.0f;
+}
+
+static void test_wait_aim_completion(void) {
+    wait_aim_ready=true;
+    wait_aim_owner=fixture_hold_owner;
+    wait_pie_direction=fixture_pie_direction;
+    AT(void *,human,WAIT_BRAIN)=brain;
+    AT(int,brain,WAIT_BRAIN_TYPE)=WAIT_PLAYER_BRAIN;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id);
+    AT(float,human,WAIT_AIM_DIRECTION+0x24)=0.025f;
+    AT(float,human,WAIT_HEAD_DIRECTION+0x24)=0.05f;
+    AT(ContactPoint,pie,w_action+8)=((ContactPoint){0.0f,0.2f,-1.0f});
+    AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c)=((ContactPoint){1,0,0});
+    AT(unsigned,hold,w_action+w_flags)=2;
+    AT(int,hold,w_action+w_code)=5;
+    layout(hold,pie,8,10);
+
+    DK2ML_Regs completion={.rcx=(uintptr_t)hold};
+    wait_aim_pre(&completion,NULL);
+    assert(completion.scratch[0]==0);  // An untracked hold is untouched.
+    InterlockedExchangePointer(&wait_auto_actions[AT(uint32_t,hold,off_id)],hold);
+    wait_aim_pre(&completion,NULL);
+    assert(completion.scratch[0]==(uintptr_t)hold);
+    completion.rax=1;
+    wait_aim_post(&completion,NULL);
+    assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);  // Still waiting.
+
+    AT(int,hold,w_action+w_code)=0;
+    AT(void *,brain,WAIT_FIREARM_TARGET)=target;
+    AT(float,target,off_health)=100;
+    wait_aim_post(&completion,NULL);
+    assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);
+
+    AT(float,target,off_health)=0;
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=WAIT_LOCK_AIM_DIR;
+    wait_aim_post(&completion,NULL);
+    assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);
+
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=8;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    wait_aim_post(&completion,NULL);
+    assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id);
+    wait_aim_post(&completion,NULL);
+    for (unsigned i=0;i<3;i++) {
+        assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+12*i).z==-1);
+        assert(AT(ContactPoint,human,WAIT_HEAD_DIRECTION+12*i).z==-1);
+    }
+    assert(AT(float,human,WAIT_AIM_DIRECTION+0x24)==0.025f);
+    assert(AT(float,human,WAIT_HEAD_DIRECTION+0x24)==0.05f);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==8);
+    assert(items[0]==hold && items[1]==pie && items[2]==queued);
+    assert(AT(uint32_t,pie,w_action+4)==81);
+    puts("automatic Wait for Clear aim handoff and combat priority passed");
+}
+
 int main(void) {
     wait_pie_init();
+    wait_aim_init();
     wait_pie_ready=true;
     wait_pie_image=0x140000000;
     wait_trigger=trigger;
@@ -125,5 +196,6 @@ int main(void) {
     wait_pie_reset();
     assert(!wait_is_automatic(hold));
     puts("automatic hold creation, pie preservation and collision ordering passed");
+    test_wait_aim_completion();
     return 0;
 }
