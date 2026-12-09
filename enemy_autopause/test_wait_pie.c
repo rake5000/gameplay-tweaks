@@ -16,7 +16,7 @@ static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return fa
 static int off_id=0x10,off_origin=0x6c,off_health=0x28;
 static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
 static int w_list=8,w_count=0x10,w_index=0x14;
-static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c;
+static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c,w_clear=0x50;
 static unsigned w_action_size=0x54;
 static int64_t w_wait=7,w_waitcode=5;
 static void *server=(void *)1,**server_slot=&server;
@@ -83,9 +83,17 @@ static void fixture_pie_direction(const void *action,ContactPoint *direction,flo
     *distance=2.0f;
 }
 
+static unsigned aim_commands;
+
+static void fixture_aim_in_direction(void *owner,const ContactPoint *direction) {
+    assert(owner==human && direction->x==0 && direction->y==0 && direction->z==-1);
+    ++aim_commands;
+}
+
 static void test_wait_aim_completion(void) {
     wait_aim_ready=true;
     wait_aim_owner=fixture_hold_owner;
+    wait_aim_in_direction=fixture_aim_in_direction;
     wait_pie_direction=fixture_pie_direction;
     AT(void *,human,WAIT_BRAIN)=brain;
     AT(int,brain,WAIT_BRAIN_TYPE)=WAIT_PLAYER_BRAIN;
@@ -96,6 +104,7 @@ static void test_wait_aim_completion(void) {
     AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c)=((ContactPoint){1,0,0});
     AT(unsigned,hold,w_action+w_flags)=2;
     AT(int,hold,w_action+w_code)=5;
+    AT(int16_t,hold,w_action+w_clear)=500;
     layout(hold,pie,8,10);
 
     DK2ML_Regs completion={.rcx=(uintptr_t)hold};
@@ -108,8 +117,30 @@ static void test_wait_aim_completion(void) {
     wait_aim_post(&completion,NULL);
     assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);  // Still waiting.
 
-    AT(int,hold,w_action+w_code)=0;
     AT(void *,brain,WAIT_FIREARM_TARGET)=target;
+    AT(float,target,off_health)=100;
+    AT(int16_t,hold,w_action+w_clear)=492;
+    wait_aim_post(&completion,NULL);
+    assert(aim_commands==0);  // A live target retains priority during the countdown.
+
+    AT(float,target,off_health)=0;
+    wait_aim_pre(&completion,NULL);
+    AT(int16_t,hold,w_action+w_clear)=484;
+    wait_aim_post(&completion,NULL);
+    assert(aim_commands==1);
+    wait_aim_pre(&completion,NULL);
+    AT(int16_t,hold,w_action+w_clear)=476;
+    wait_aim_post(&completion,NULL);
+    assert(aim_commands==1);  // Later ticks do not restart the blend.
+    wait_aim_pre(&completion,NULL);
+    AT(int16_t,hold,w_action+w_clear)=500;
+    wait_aim_post(&completion,NULL);
+    wait_aim_pre(&completion,NULL);
+    AT(int16_t,hold,w_action+w_clear)=492;
+    wait_aim_post(&completion,NULL);
+    assert(aim_commands==2);  // A native timer reset starts another countdown.
+
+    AT(int,hold,w_action+w_code)=0;
     AT(float,target,off_health)=100;
     wait_aim_post(&completion,NULL);
     assert(AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x0c).x==1);

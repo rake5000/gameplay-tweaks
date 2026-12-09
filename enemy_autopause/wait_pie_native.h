@@ -21,11 +21,14 @@ static void (*wait_trigger)(void *);
 static _Thread_local void *wait_creating;
 static void *volatile wait_auto_actions[WAIT_ENTITY_LIMIT];
 static volatile LONG wait_auto_recorded;
+static volatile LONG wait_aim_recovering[WAIT_ENTITY_LIMIT];
 
 static void wait_pie_reset(void) {
     if (!InterlockedExchange(&wait_auto_recorded, 0)) return;
-    for (unsigned i=0; i<WAIT_ENTITY_LIMIT; ++i)
+    for (unsigned i=0; i<WAIT_ENTITY_LIMIT; ++i) {
         InterlockedExchangePointer(&wait_auto_actions[i], NULL);
+        InterlockedExchange(&wait_aim_recovering[i], 0);
+    }
 }
 
 static bool wait_active_action(void *entity) {
@@ -70,6 +73,7 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
 
     uint32_t id=AT(uint32_t,entity,off_id);
     if (id<WAIT_ENTITY_LIMIT) {
+        InterlockedExchange(&wait_aim_recovering[id], 0);
         InterlockedExchangePointer(&wait_auto_actions[id], regs->scratch[0] ? entity : NULL);
         if (regs->scratch[0]) InterlockedExchange(&wait_auto_recorded, 1);
     }

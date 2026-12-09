@@ -15,6 +15,7 @@ enum {
 
 static bool wait_aim_ready;
 static void *(*wait_aim_owner)(void *);
+static void (*wait_aim_in_direction)(void *,const ContactPoint *);
 static void (*wait_pie_direction)(const void *,ContactPoint *,float *);
 
 static void wait_set_direction(void *interpolator,ContactPoint direction) {
@@ -25,25 +26,24 @@ static void wait_set_direction(void *interpolator,ContactPoint direction) {
     directions[2]=direction;
 }
 
-static void wait_restore_pie_aim(void *human,void *hold) {
-    if (!human || (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR)) return;
+static bool wait_pie_aim_direction(void *human,void *hold,ContactPoint *direction) {
+    if (!human || (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR)) return false;
     void **items=wait_action_list(human,2);
     if (!items || items[0]!=hold || !wait_active_pie(items[1]) ||
-        AT(uint32_t,items[1],off_id)!=AT(uint32_t,human,WAIT_LOOK_OWNER)) return;
+        AT(uint32_t,items[1],off_id)!=AT(uint32_t,human,WAIT_LOOK_OWNER)) return false;
 
     void *brain=AT(void *,human,WAIT_BRAIN);
-    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN) return;
+    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN) return false;
     void *target=AT(void *,brain,WAIT_FIREARM_TARGET);
-    if (target && AT(float,target,off_health)>0.0f) return;
+    if (target && AT(float,target,off_health)>0.0f) return false;
 
     ContactPoint aim={0};
     float distance=0;
     wait_pie_direction((unsigned char *)items[1]+w_action,&aim,&distance);
     float length=hypotf(aim.x,aim.z);
-    if (!isfinite(length) || length<=0.0001f) return;
-    ContactPoint planar={aim.x/length,0,aim.z/length};
-    wait_set_direction((unsigned char *)human+WAIT_AIM_DIRECTION,planar);
-    wait_set_direction((unsigned char *)human+WAIT_HEAD_DIRECTION,planar);
+    if (!isfinite(length) || length<=0.0001f) return false;
+    *direction=(ContactPoint){aim.x/length,0,aim.z/length};
+    return true;
 }
 
 static int wait_aim_pre(DK2ML_Regs *regs,void *user) {
@@ -55,16 +55,45 @@ static int wait_aim_pre(DK2ML_Regs *regs,void *user) {
         return DK2ML_CALL_ORIGINAL;
     uint32_t id=AT(uint32_t,hold,off_id);
     if (id<WAIT_ENTITY_LIMIT &&
-        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==hold)
+        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==hold) {
         regs->scratch[0]=regs->rcx;
+        regs->scratch[1]=id;
+        regs->scratch[2]=(uint16_t)AT(int16_t,hold,w_action+w_clear);
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 
 static void wait_aim_post(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *hold=(void *)(uintptr_t)regs->scratch[0];
-    if (hold && (uint8_t)regs->rax && AT(int,hold,w_action+w_code)==w_no_code)
-        wait_restore_pie_aim(wait_aim_owner(hold),hold);
+    if (!hold) return;
+
+    int16_t before=(int16_t)regs->scratch[2];
+    int16_t after=AT(int16_t,hold,w_action+w_clear);
+    int code=AT(int,hold,w_action+w_code);
+    volatile LONG *recovering=&wait_aim_recovering[regs->scratch[1]];
+    if (code==w_waitcode && after>before) {
+        // Native combat reset the clear timer. A later countdown may recover again.
+        InterlockedExchange(recovering,0);
+        return;
+    }
+    bool complete=code==w_no_code && (uint8_t)regs->rax;
+    bool countdown=code==w_waitcode && after<before &&
+                   !InterlockedCompareExchange(recovering,0,0);
+    if (!complete && !countdown) return;
+
+    void *human=wait_aim_owner(hold);
+    ContactPoint direction;
+    if (!wait_pie_aim_direction(human,hold,&direction)) return;
+    if (countdown) {
+        // Start the native aim blend while the operator is still waiting.
+        wait_aim_in_direction(human,&direction);
+        InterlockedExchange(recovering,1);
+        return;
+    }
+
+    wait_set_direction((unsigned char *)human+WAIT_AIM_DIRECTION,direction);
+    wait_set_direction((unsigned char *)human+WAIT_HEAD_DIRECTION,direction);
 }
 
 static void wait_aim_init(void) {
@@ -72,8 +101,10 @@ static void wait_aim_init(void) {
     void *timer=api->ResolveSymbol("ActionWP_Server::ActionWaitForGoCode");
     void *owner=api->ResolveSymbol("ActionWP_Server::GetOwner");
     void *direction=api->ResolveSymbol("sActionWP::GetLookAtDir");
+    void *aim=api->ResolveSymbol("Human_Server::CmdAimInDirection");
     if ((uintptr_t)timer!=wait_pie_image+0x298b10 || (uintptr_t)owner!=wait_pie_image+0x294ad0 ||
-        (uintptr_t)direction!=wait_pie_image+0x1e7ba0 ||
+        (uintptr_t)direction!=wait_pie_image+0x1e7ba0 || (uintptr_t)aim!=wait_pie_image+0x2aed20 ||
+        w_clear!=0x50 ||
         api->GetFieldOffset("Human_Server","m_moveFlags")!=WAIT_MOVE_FLAGS ||
         api->GetFieldOffset("Human_Server","m_lookLockOwner")!=WAIT_LOOK_OWNER ||
         api->GetFieldOffset("Human_Server","m_aimDirection")!=WAIT_AIM_DIRECTION ||
@@ -90,6 +121,7 @@ static void wait_aim_init(void) {
         return;
     }
     wait_aim_owner=(void *(*)(void *))owner;
+    wait_aim_in_direction=(void (*)(void *,const ContactPoint *))aim;
     wait_pie_direction=(void (*)(const void *,ContactPoint *,float *))direction;
     wait_aim_ready=api->CreateSafeHook(timer,wait_aim_pre,wait_aim_post,NULL)==DK2ML_OK &&
                    api->EnableHook(timer)==DK2ML_OK;
