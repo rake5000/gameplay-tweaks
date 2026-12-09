@@ -18,7 +18,7 @@ static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
 static int w_list=8,w_count=0x10,w_index=0x14;
 static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c,w_clear=0x50;
 static unsigned w_action_size=0x54;
-static int64_t w_wait=7,w_waitcode=5;
+static int64_t w_wait=7,w_waitcode=5,w_codes[4]={1,2,3,4};
 static void *server=(void *)1,**server_slot=&server;
 static bool paused;
 static bool single_player(void *s) { return s==server; }
@@ -153,6 +153,23 @@ static void test_wait_aim_completion(void) {
     wait_aim_orientation_pre(&orient,NULL);
     assert(orient.scratch[0]==0 && AT(unsigned,human,WAIT_MOVE_FLAGS)==9);
     wait_aim_orientation_post(&orient,NULL);
+
+    AT(int,hold,w_action+w_code)=1;  // Automatic Alpha has no clear timer.
+    orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!orient.scratch[0] && aim_commands==2);  // Live target retains aim.
+    AT(float,target,off_health)=0;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!orient.scratch[0] && aim_commands==3);  // Recover once combat clears.
+    AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x18)=((ContactPoint){0,0,-1});
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(orient.scratch[0] && aim_commands==3);  // Keep the settled aim.
+    wait_aim_orientation_post(&orient,NULL);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==9);
+    InterlockedExchangePointer(&wait_auto_actions[AT(uint32_t,hold,off_id)],NULL);
+    orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!orient.scratch[0] && aim_commands==3);  // An ordinary Alpha is untouched.
 
     AT(int,hold,w_action+w_code)=0;
     AT(float,target,off_health)=100;

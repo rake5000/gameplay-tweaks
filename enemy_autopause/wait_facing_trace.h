@@ -126,27 +126,28 @@ static int wait_facing_cmd_pre(DK2ML_Regs *regs,void *user) {
     void *human=(void *)(uintptr_t)regs->rcx;
     void **items=wait_action_list(human,1);
     void *hold=items?items[0]:NULL;
-    if (!hold || AT(int,hold,w_action+w_code)!=w_waitcode ||
-        AT(int16_t,hold,w_action+w_clear)>=500) return DK2ML_CALL_ORIGINAL;
+    if (!hold) return DK2ML_CALL_ORIGINAL;
+    int code=AT(int,hold,w_action+w_code);
+    bool coordination=wait_is_coordination_code(code);
+    if (!coordination && (code!=w_waitcode || AT(int16_t,hold,w_action+w_clear)>=500))
+        return DK2ML_CALL_ORIGINAL;
     uint32_t id=AT(uint32_t,hold,off_id);
     if (id>=WAIT_ENTITY_LIMIT ||
         InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
         return DK2ML_CALL_ORIGINAL;
+    void *server=*server_slot;
+    uint32_t now=AT(uint32_t,server,off_time);
+    uint32_t owner=AT(uint32_t,human,off_id);
     uintptr_t caller=regs->stack[0]-wait_pie_image;
+    if (coordination && owner<WAIT_ENTITY_LIMIT && caller>=0x14a5000)
+        wait_facing_windows[owner]=(WaitFacingWindow){server,human,id,now+240,now-32};
     ContactPoint direction=*(const ContactPoint *)(uintptr_t)regs->rdx;
     ++wait_facing_lines;
     api->Log("WAIT-FACING aim-command t=%u owner=%u hold=%u timer=%d callerRVA=%llx dir=(%.3f,%.3f)",
-        AT(uint32_t,*server_slot,off_time),AT(uint32_t,human,off_id),id,
+        now,owner,id,
         (int)AT(int16_t,hold,w_action+w_clear),(unsigned long long)(caller<0x14a5000?caller:0),
         (double)direction.x,(double)direction.z);
     return DK2ML_CALL_ORIGINAL;
-}
-
-static bool wait_facing_is_coordination(int code) {
-    for (unsigned i=0;i<4;i++) {
-        if (code==w_codes[i]) return true;
-    }
-    return false;
 }
 
 static int wait_facing_coord_pre(DK2ML_Regs *regs,void *user) {
@@ -155,7 +156,7 @@ static int wait_facing_coord_pre(DK2ML_Regs *regs,void *user) {
         return DK2ML_CALL_ORIGINAL;
     void *hold=(void *)(uintptr_t)regs->rcx;
     uint32_t id=AT(uint32_t,hold,off_id);
-    if (!wait_facing_is_coordination(AT(int,hold,w_action+w_code)) ||
+    if (!wait_is_coordination_code(AT(int,hold,w_action+w_code)) ||
         id>=WAIT_ENTITY_LIMIT ||
         InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
         return DK2ML_CALL_ORIGINAL;

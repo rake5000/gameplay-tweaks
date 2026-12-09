@@ -103,6 +103,13 @@ static void wait_aim_post(DK2ML_Regs *regs,void *user) {
     wait_set_direction((unsigned char *)human+WAIT_HEAD_DIRECTION,direction);
 }
 
+static bool wait_is_coordination_code(int code) {
+    for (unsigned i=0;i<4;i++) {
+        if (code==w_codes[i]) return true;
+    }
+    return false;
+}
+
 static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
@@ -111,13 +118,26 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     if (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR)) return DK2ML_CALL_ORIGINAL;
     void **items=wait_action_list(human,2);
     void *hold=items?items[0]:NULL;
-    if (!hold || AT(int,hold,w_action+w_code)!=w_waitcode ||
-        !wait_active_action(hold)) return DK2ML_CALL_ORIGINAL;
+    if (!hold || AT(int,hold,w_action+w_atype)!=w_wait || !wait_active_action(hold))
+        return DK2ML_CALL_ORIGINAL;
     uint32_t id=AT(uint32_t,hold,off_id);
     if (id>=WAIT_ENTITY_LIMIT ||
-        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold ||
-        !InterlockedCompareExchange(&wait_aim_recovering[id],0,0) ||
-        !wait_pie_aim_action(human,hold)) return DK2ML_CALL_ORIGINAL;
+        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
+        return DK2ML_CALL_ORIGINAL;
+    int code=AT(int,hold,w_action+w_code);
+    if (wait_is_coordination_code(code)) {
+        ContactPoint direction;
+        if (!wait_pie_aim_direction(human,hold,&direction)) return DK2ML_CALL_ORIGINAL;
+        ContactPoint goal=AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x18);
+        float dx=goal.x-direction.x,dy=goal.y-direction.y,dz=goal.z-direction.z;
+        if (dx*dx+dy*dy+dz*dz>0.0004f) {
+            // Combat left a different aim goal. Start the native blend once
+            // the operator is free to aim at the pie again.
+            wait_aim_in_direction(human,&direction);
+            return DK2ML_CALL_ORIGINAL;
+        }
+    } else if (code!=w_waitcode || !InterlockedCompareExchange(&wait_aim_recovering[id],0,0) ||
+               !wait_pie_aim_action(human,hold)) return DK2ML_CALL_ORIGINAL;
 
     // The native orientation update otherwise replaces settled aim and head
     // goals with travel direction, even while the pie owns the look lock.

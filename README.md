@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.45-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.46-dev.
 
 ## Compatibility
 
@@ -172,3 +172,7 @@ Keep the active pie’s settled aim during the automatic Wait for Clear countdow
 ## 0.4.45-dev
 
 Trace facing and aim when automatically placed coordination holds activate and release. No gameplay changes.
+
+## 0.4.46-dev
+
+Preserve the active pie’s aim during automatic coordination holds after combat clears. Recover aim if combat changed it and prevent the travel-direction fallback once aim settles. Retain the coordination trace for runtime verification.
