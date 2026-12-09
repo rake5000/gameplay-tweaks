@@ -490,6 +490,59 @@ int main(void) {
     actions[1]=0; U(h,0x1538)=1;
     free((void *)planned_run);
 
+    /* The first plain Crouch Toggle receives the same deferred native
+       handoff as Run. Exercise both crouch and uncrouch and preserve
+       the current stance until the queued native action can run. */
+    uintptr_t toggle=(uintptr_t)calloc(1,0x200), other=(uintptr_t)calloc(1,0x200);
+    assert(toggle && other);
+    const uint32_t fixture_crouch_action=42; // Symbolic fixture, not a game RVA/enum assumption.
+    for(unsigned crouched=0;crouched<2;crouched++) {
+        crouch_toggle_action=fixture_crouch_action;
+        actions[1]=toggle; actions[2]=0; U(h,0x1538)=2;
+        U(toggle,0x13c)=crouch_toggle_action; U(toggle,0x16c)=1;
+        U(toggle,0x174)=U(toggle,0x170)=0;
+        U(h,0x15c)=2; U(h,0x180)=20; U(toggle,0x184)=3;
+        U(h,0x1fc)=STAND|(crouched?CROUCH:0);
+        U(a,0x188)=0; U(h,0x121c)=U(h,0x1218)=first;
+        grenade_action_pre(&action_regs,NULL);
+        U(a,0x188)=1; U(h,0x1218)=first+5;
+        action_post(&action_regs,NULL);
+        Throw *stance=find_throw(h);
+        assert(stance && stance->movement_allowed && stance->stationary_start);
+        assert(can_walk_during_throw(stance));
+        crouch_toggle_action=0; // Unresolved native enum fails closed.
+        assert(!can_walk_during_throw(stance));
+        crouch_toggle_action=fixture_crouch_action;
+        U(toggle,0x174)=1; assert(!can_walk_during_throw(stance));
+        U(toggle,0x174)=0; U(toggle,0x170)=2;
+        assert(!can_walk_during_throw(stance));
+        U(toggle,0x170)=0; U(toggle,0x16c)=9;
+        assert(!can_walk_during_throw(stance));
+        U(toggle,0x16c)=1;
+        actions[2]=other; U(h,0x1538)=3; U(other,0x184)=3;
+        assert(!can_walk_during_throw(stance)); // Second action still protected.
+        U(other,0x13c)=fixture_crouch_action; U(other,0x16c)=1;
+        assert(!can_walk_during_throw(stance)); // No second gait exception.
+        U(other,0x184)=10; assert(can_walk_during_throw(stance));
+        actions[2]=0; U(h,0x1538)=2;
+        movement_pre(&move_regs,NULL);
+        assert(U(h,0x1fc)==(crouched?CROUCH:0));
+        movement_post(&move_regs,NULL);
+        assert(U(h,0x1fc)==(STAND|(crouched?CROUCH:0)));
+        U(h,0x15c)=5; // Passed the stance waypoint while throwing.
+        stance->released=true; stance->deferred_run=true;
+        U(h,0x121c)=first+5;
+        assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==1);
+        assert(U(a,0x13c)==ACTION_THROW && actions[1]==toggle &&
+               U(toggle,0x13c)==fixture_crouch_action && U(toggle,0x170)==0 &&
+               U(toggle,0x184)==3 && U(h,0x1fc)==(STAND|(crouched?CROUCH:0)));
+        assert(!find_throw(h));
+    }
+    crouch_toggle_action=0;
+    actions[1]=actions[2]=0; U(h,0x1538)=1;
+    free((void *)toggle); free((void *)other);
+    puts("PASS: native deferred crouch/uncrouch, unresolved enum fallback, gated/foreign/second-action guards, stance preserved and no conflicting sprint");
+
     /* Backlog #20: throw from rest with a preplanned ordinary walking
        route (no Run waypoint). Also cover an exhausted route, a later
        route, independent geometry settings and native detonation waiting. */

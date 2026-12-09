@@ -28,6 +28,8 @@ static const DK2ML_API *api;
 static uintptr_t image;
 static const uintptr_t *server_slot, *run_client_slot, *run_potential_slot;
 static uintptr_t run_waypoint_type;
+/* Optional native action enum; zero means retain the old boundary policy. */
+static uint32_t crouch_toggle_action;
 static void (*refresh_waypoint_visuals)(void *);
 extern bool gameplay_hvt_local_session(void);
 extern uint32_t gameplay_reload_completed_run(uintptr_t human);
@@ -147,9 +149,11 @@ static void collision_post(DK2ML_Regs *r,void *user) {
     entering_from_crouch=r->scratch[2];
 }
 
-static bool queued_run_for(uintptr_t h,uintptr_t next) {
-    return next && U(next,0x13c)==ACTION_SPRINT && U(next,0x16c)==U(h,0x10) &&
-           U(next,0x174)==0 && !(U(next,0x170)&3);
+static bool queued_gait_change_for(uintptr_t h,uintptr_t next) {
+    if(!next || U(next,0x16c)!=U(h,0x10) || U(next,0x174)!=0 ||
+       (U(next,0x170)&3)) return false;
+    uint32_t action=U(next,0x13c);
+    return action==ACTION_SPRINT || (crouch_toggle_action && action==crouch_toggle_action);
 }
 
 static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
@@ -263,10 +267,12 @@ static bool room_before_next_action(const Throw *t) {
         uintptr_t next=P(list,i*8);
         if(!next || (U(next,0x170)&1)) continue;
         /* Native collision cannot start a second action behind an active
-           throw. The next plain Run can remain queued while he walks. */
-        bool late_run=first_pending && queued_run_for(h,next);
+           throw. The first plain gait change (Run or Crouch Toggle) can
+           remain queued while the trooper moves in the current stance.
+           Do not exempt any subsequent or synchronized action. */
+        bool late_gait=first_pending && queued_gait_change_for(h,next);
         first_pending=false;
-        if(!late_run && U(next,0x184)<=index+1) return false;
+        if(!late_gait && U(next,0x184)<=index+1) return false;
     }
     return true;
 }
@@ -637,8 +643,10 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
         return DK2ML_SKIP_ORIGINAL;
     }
     uintptr_t next=next_pending_action(h,a);
-    bool next_run=queued_run_for(h,next) && U(next,0x184)<=U(h,0x15c)+1;
-    bool resume_running=t->movement_allowed && !next_run &&
+    /* A queued gait change owns the next stance. Do not synthesize a
+       sprint ahead of it after the grenade command queue completes. */
+    bool next_gait=queued_gait_change_for(h,next) && U(next,0x184)<=U(h,0x15c)+1;
+    bool resume_running=t->movement_allowed && !next_gait &&
                         (t->deferred_run || (!t->stationary_start && t->resume_running)) &&
                         U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
@@ -853,6 +861,16 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
        api->GetFieldOffset("Grenade","m_throwOrigin")!=0x40 ||
        api->GetFieldOffset("Grenade","m_target")!=0x50 ||
        api->GetFieldOffset("ActionWP_Server","m_action")!=0x13c) return 1;
+    /* Match the same symbolic action contract as QOL's crouch hotkey.
+       No hardcoded enum value; unsupported builds retain the old guard. */
+    int64_t crouch=0;
+    crouch_toggle_action=0;
+    if(api->GetEnumValue("eActionType","ACTION_CROUCH_TOGGLE",&crouch)==DK2ML_OK &&
+       crouch>0 && crouch<=INT32_MAX && crouch!=1 && crouch!=ACTION_SPRINT &&
+       crouch!=11 && crouch!=ACTION_THROW)
+        crouch_toggle_action=(uint32_t)crouch;
+    if(api->Log)
+        api->Log("Moving Throws: queued Crouch Toggle action=%u",crouch_toggle_action);
     if(v114b) {
         int64_t click_event=0;
         run_client_slot=(const uintptr_t *)api->ResolveSymbol("g_pGameClient");
