@@ -11,6 +11,7 @@ static void (*w_serialize)(const void *,void *);
 static uint32_t wait_troopers[4096];
 static unsigned wait_count;
 static ULONGLONG wait_expires;
+#include "wait_pie_native.h"
 static void *wait_find(void *list,int head_offset,int next_offset,int owner_offset,uint32_t id) {
     void *head=AT(void *,list,head_offset),*node=AT(void *,list,next_offset);
     for(unsigned n=0;node && node!=head && n<12000;n++) {
@@ -84,6 +85,7 @@ static bool wait_send(void *client,uint32_t id,WaitPlacement placement,int code)
     AT(uint32_t,action,w_ownerid)=id;AT(int,action,w_wpindex)=placement.segment;
     placement.point.y=0.11f;AT(ContactPoint,action,w_origin)=placement.point;
     AT(ContactPoint,action,w_direction)=((ContactPoint){0,1,0});AT(int16_t,action,w_clear)=500;
+    if(wait_pie_ready)AT(int,action,WAIT_REQUEST_STATE)=AUTO_WAIT_REQUEST;
     void *packet=w_add_event(client,(int)w_event,(int)w_netall);
     if(!packet)return false;
     api->Log("WAIT-TRACE create owner=%u code=%d index=%d point=(%.3f,%.3f,%.3f)",
@@ -223,5 +225,6 @@ static bool wait_init(void) {
         if(api->GetEnumValue(enums[i].type,enums[i].name,enums[i].value)!=DK2ML_OK)return false;
     const char *code_names[]={"GOCODE_A","GOCODE_B","GOCODE_C","GOCODE_D"};
     for(unsigned i=0;i<4;i++)if(api->GetEnumValue("eGoCode",code_names[i],&w_codes[i])!=DK2ML_OK)return false;
+    wait_pie_init();
     return true;
 }

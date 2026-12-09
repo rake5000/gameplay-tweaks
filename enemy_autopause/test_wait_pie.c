@@ -1,0 +1,129 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct {float x,y,z;} ContactPoint;
+#include "sdk/include/dk2ml.h"
+
+#define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
+#define GAMEPLAY_SUITE_BUILD 1
+static const DK2ML_API *api;
+static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return false; }
+static int off_id=0x10,off_origin=0x6c;
+static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
+static int w_list=8,w_count=0x10,w_index=0x14;
+static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c;
+static unsigned w_action_size=0x54;
+static int64_t w_wait=7;
+static void *server=(void *)1,**server_slot=&server;
+static bool paused;
+static bool single_player(void *s) { return s==server; }
+static bool is_paused(void *s) { assert(s==server); return paused; }
+#include "wait_pie_native.h"
+
+static _Alignas(8) unsigned char human[0x1540],pie[0x190],hold[0x190],queued[0x190];
+static void *items[3];
+static uint64_t stack[8];
+static int triggers;
+static void trigger(void *entity) {
+    assert(entity==hold);
+    ++triggers;
+    AT(unsigned,hold,w_action+w_flags)|=2;
+}
+static DK2ML_Regs args(uintptr_t caller, void *target) {
+    stack[0]=wait_pie_image+caller;
+    return (DK2ML_Regs){.rcx=(uintptr_t)human,.rdx=(uintptr_t)target,.stack=stack};
+}
+static void layout(void *first, void *second, int cursor, int count) {
+    items[0]=first; items[1]=second; items[2]=queued;
+    AT(void **,human,w_actions+w_list)=items;
+    AT(int,human,w_actions+w_count)=3;
+    AT(int,human,w_route+w_index)=cursor;
+    AT(int,human,w_route+w_points+w_count)=count;
+}
+static void request(int code, bool automatic) {
+    _Alignas(8) unsigned char action[0x54]={0};
+    AT(int,action,w_atype)=7;
+    AT(int,action,w_code)=code;
+    AT(int,action,WAIT_REQUEST_STATE)=automatic ? AUTO_WAIT_REQUEST : 31;
+
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)action;
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(AT(int,action,WAIT_REQUEST_STATE)==(automatic ? 0 : 31));
+
+    DK2ML_Regs deletion=args(WAIT_REPLACE_ACTIVE_RETURN,NULL);
+    assert(wait_keep_pie_pre(&deletion,NULL)==(automatic ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL));
+    deletion.stack[0]++;
+    assert(wait_keep_pie_pre(&deletion,NULL)==DK2ML_CALL_ORIGINAL);
+
+    AT(int,hold,w_action+w_code)=code;
+    layout(hold,pie,8,8);
+    create.rax=(uintptr_t)hold;
+    wait_create_post(&create,NULL);
+    assert(wait_creating==NULL);
+    assert(wait_is_automatic(hold)==automatic);
+}
+int main(void) {
+    wait_pie_init();
+    wait_pie_ready=true;
+    wait_pie_image=0x140000000;
+    wait_trigger=trigger;
+    w_flags=0x34;
+    AT(uint32_t,hold,off_id)=45;
+    AT(uint32_t,pie,off_id)=44;
+    AT(int,pie,w_action+w_atype)=6;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(uint32_t,pie,w_action+4)=81;
+    AT(ContactPoint,pie,w_action+8)=((ContactPoint){0.25f,0,0.75f});
+    AT(int,hold,w_action+w_atype)=7;
+
+    layout(pie,queued,8,8);
+    request(4,false);
+    layout(pie,queued,8,8);
+    request(5,true);
+    assert(items[0]==hold && items[1]==pie && items[2]==queued);
+
+    AT(int,pie,w_action+w_code)=3;
+    layout(pie,queued,8,8);
+    request(4,true);
+    assert(items[0]==pie && items[1]==hold && items[2]==queued);
+    AT(int,hold,w_action+w_wpindex)=8;
+    DK2ML_Regs collision=args(WAIT_STANDING_COLLISION_RETURN,pie);
+    wait_collision_pre(&collision,NULL);
+    assert(triggers==0 && items[0]==pie);
+    AT(int,pie,w_action+w_code)=0;
+    paused=true;
+    wait_collision_pre(&collision,NULL);
+    wait_collision_post(&collision,NULL);
+    assert(triggers==0 && items[0]==pie && items[1]==hold);
+    paused=false;
+    collision=args(WAIT_STANDING_COLLISION_RETURN,pie);
+    wait_collision_pre(&collision,NULL);
+    wait_collision_post(&collision,NULL);
+    assert(triggers==1 && items[0]==hold && items[1]==pie);
+
+    AT(unsigned,hold,w_action+w_flags)=0;
+    layout(pie,hold,2,8);
+    collision=args(0x2a8aff,hold);
+    wait_collision_pre(&collision,NULL);
+    assert(items[0]==hold && items[1]==pie && triggers==1);
+    wait_collision_post(&collision,NULL);
+    assert(items[0]==pie && items[1]==hold);
+    collision=args(0x2a8aff,hold);
+    wait_collision_pre(&collision,NULL);
+    trigger(hold);  // Native collision accepts and activates the hold.
+    wait_collision_post(&collision,NULL);
+    assert(items[0]==hold && items[1]==pie && items[2]==queued);
+    assert(AT(uint32_t,pie,w_action+4)==81);
+    assert(AT(ContactPoint,pie,w_action+8).z==0.75f);
+
+    AT(unsigned,hold,w_action+w_flags)=0;
+    wait_pie_reset();
+    assert(!wait_is_automatic(hold));
+    puts("automatic hold creation, pie preservation and collision ordering passed");
+    return 0;
+}

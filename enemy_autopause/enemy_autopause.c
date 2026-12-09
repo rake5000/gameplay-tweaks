@@ -72,11 +72,13 @@ static uint32_t client_size;
 static int64_t running,badguy,disconnected,notice_flags;
 
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
+static bool single_player(void *server);
 #include "auto_wait_native.h"
 #include "partial_spotter_native.h"
 
 static void reset(void) {
     partial_reset();
+    wait_pie_reset();
     wait_count=0;
     denial_played=false;
     resume_guard=(ResumeGuard){0};

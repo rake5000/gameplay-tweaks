@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.38-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.39-dev.
 
 ## Compatibility
 
@@ -144,3 +144,7 @@ User confirmed the 0.4.36-dev queued stance-change scenarios work, following suc
 ## 0.4.38-dev
 
 Temporary diagnostic for dk2-backlog #24. User confirmed the coordinated teammate's pie disappears immediately when Pause on Contact creates automatic wait/go-code markers, before resuming; teammate coordination is required for reproduction. Reuse the previously deployed exact-114-B PIE-TRACE create, edit, delete and path hooks with a 160-operation cap and look-action filtering, omitting the client notification hook. Add WAIT-TRACE request correlation (owner, code, index, location). No intentional gameplay changes. Remove tracing after diagnosis. Local Windows compilation and in-game validation pending.
+
+## 0.4.39-dev
+
+On 114-B, automatic Wait for Clear and coordination use independent native holds when there is an active pie. Preserve the existing pie entity and its target when the hold is created or reached. Manual go-codes on the active pie keep priority. Retain the waypoint traces for runtime validation.
