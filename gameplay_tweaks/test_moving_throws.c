@@ -612,12 +612,11 @@ int main(void) {
         U(h,0x1fc)|=STAND;
         grenade_action_pre(&action_regs,NULL);
         collision_post(&collision,NULL);
-        assert((action_regs.scratch[3]&START_CROUCHED) &&
-               !(action_regs.scratch[3]&START_NO_MOVEMENT));
+        assert(action_regs.scratch[0]==h && !(action_regs.scratch[3]&START_NO_MOVEMENT));
         U(a,0x188)=1; U(h,0x1218)=first+5;
         action_post(&action_regs,NULL);
         Throw *crouched=find_throw(h);
-        assert(crouched && crouched->crouched_at_start && crouched->movement_allowed);
+        assert(crouched && crouched->movement_allowed);
         assert(crouched->stationary_start==(stopped || !route));
         snapshot_pre(&move_regs,NULL);
         assert(U(h,0x1fc)==(CROUCH|(route?0:STAND)));

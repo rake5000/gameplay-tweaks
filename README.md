@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.36-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.37-dev.
 
 ## Compatibility
 
@@ -137,3 +137,6 @@ The 0.4.34-dev runtime log confirms the native crouched throw animation pair on 
 
 ## 0.4.36-dev
 User confirmed stationary crouch throws with both preplanned and newly drawn routes in 0.4.35-dev. Extend the existing first queued Run waypoint exception to a plain Crouch Toggle, resolved from the native eActionType enum. The current stance is preserved while throwing; the queued toggle remains native and takes precedence over synthetic sprint restoration once the throw completes. Synchronized, foreign, active and subsequent action boundaries are not exempted. If the enum is unavailable, retain the previous boundary policy. The direct-on-body Run UI interception is unchanged; this change targets separate queued stance waypoints. Regression cases cover both stances and guard conditions. Build and in-game native handoff validation pending; keep the temporary throw diagnostics for the next test.
+
+## 0.4.37-dev
+User confirmed the 0.4.36-dev queued stance-change scenarios work, following successful stationary and crouched movement tests in 0.4.35-dev. Remove temporary THROW-TRACE logging and its tracking state; retain the verified movement, blend, native queue handoff, and regression coverage. No behavior changes intended. Clean candidate awaits local build and smoke test before release.
