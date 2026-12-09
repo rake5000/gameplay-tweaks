@@ -533,6 +533,42 @@ int main(void) {
         assert(!find_throw(h));
     }
     regular_enabled=true; angled_enabled=wait_for_detonation=false;
+
+    /* Crouch is a stance, not an eligibility restriction. Verify stationary
+       and already-moving crouch starts retain native gait flags through
+       both movement and snapshot hooks, with and without a route. */
+    for(unsigned stopped=0;stopped<2;stopped++)
+    for(unsigned route=0;route<2;route++) {
+        U(a,0x188)=0; U(h,0x1fc)=CROUCH|(stopped?STAND:0);
+        U(h,0x15c)=0; U(h,0x180)=route?20:0;
+        U(h,0x1218)=U(h,0x121c)=first;
+        V(h,0x6c)=V(a,0x178)=(Vec3){10,0,10};
+        V(a,0x144)=(Vec3){10,1,10}; V(a,0x150)=(Vec3){20,0,10};
+        collision_pre(&collision,NULL);
+        U(h,0x1fc)|=STAND;
+        grenade_action_pre(&action_regs,NULL);
+        collision_post(&collision,NULL);
+        assert((action_regs.scratch[3]&START_CROUCHED) &&
+               !(action_regs.scratch[3]&START_NO_MOVEMENT));
+        U(a,0x188)=1; U(h,0x1218)=first+5;
+        action_post(&action_regs,NULL);
+        Throw *crouched=find_throw(h);
+        assert(crouched && crouched->crouched_at_start && crouched->movement_allowed);
+        assert(crouched->stationary_start==(stopped || !route));
+        snapshot_pre(&move_regs,NULL);
+        assert(U(h,0x1fc)==(CROUCH|(route?0:STAND)));
+        movement_post(&move_regs,NULL);
+        assert(U(h,0x1fc)==(CROUCH|STAND));
+        movement_pre(&move_regs,NULL);
+        assert(U(h,0x1fc)==(CROUCH|(route?0:STAND)));
+        movement_post(&move_regs,NULL);
+        assert(U(h,0x1fc)==(CROUCH|STAND));
+        crouched->released=true; U(h,0x121c)=first+5;
+        assert(finish_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==1);
+        assert((U(h,0x1fc)&CROUCH) && !(U(h,0x1fc)&SPRINT));
+    }
+    U(h,0x1fc)=STAND;
+    puts("PASS: stationary and moving crouch eligibility, no-route guard, preserved movement and snapshot stance");
     V(a,0x178)=(Vec3){0}; V(a,0x144)=(Vec3){1,1,0}; V(a,0x150)=(Vec3){5,0,0};
     puts("PASS: stationary starts with ordinary preplanned and late routes, regular/angled policy, gated Run, source translation and native wait");
 
