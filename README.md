@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.32.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.33-dev.
 
 ## Compatibility
 
@@ -125,3 +125,6 @@ Rake5000 source, tests, build scripts and original mod files use [PolyForm Nonco
 ## 0.4.32 release
 
 Promotes the user-confirmed 0.4.32-dev candidate after in-game validation on 114-B and user-reported Workshop publication. Adaptive base-game camera pan and zoom with five framing modes and partial-contact support; crouch-walking through planned reloads; configurable moving throws including optional angled throws and detonation waiting; five configurable toggle hotkeys in both settings menus; NPC evacuation/path and pinned-pie cleanup fixes; automatic Wait for clear endpoint ordering and stepped coordination distances. Known limitations: angled moving throws can hit nearby obstacles and default off; combined door-opening and grenade-throw orders retain vanilla behavior; compatibility with other third-party free-camera implementations is not established. No gameplay source changes beyond the stable manifest version in this promotion.
+
+## 0.4.33-dev
+Fixes stationary grenade throws with an ordinary preplanned walking route (rake5000/dk2-backlog#20). Movement eligibility no longer depends on a queued Run; existing per-update path, command ownership and next-action guards remain in place. Regular/angled preferences and native detonation waiting are unchanged. Regression coverage extended; local build and in-game validation pending.

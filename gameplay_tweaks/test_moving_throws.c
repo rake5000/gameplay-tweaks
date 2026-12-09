@@ -269,15 +269,15 @@ int main(void) {
     assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
     V(a,0x144)=(Vec3){0,1,0};assert(!throw_exclusion(h,a));
     V(a,0x144)=(Vec3){1,1,0};assert(!throw_exclusion(h,a));
-    U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
+    U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
     // Modern collision dispatches ActionGrenade after setting the stop bit.
     DK2ML_Regs collision={.rcx=h,.rdx=a};
-    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
+    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
     U(h,0x1fc)=0;collision_pre(&collision,NULL);
     U(h,0x1fc)=STAND;grenade_action_pre(&action_regs,NULL);
     assert(action_regs.scratch[0]==h && action_regs.scratch[2]==first);
     collision_post(&collision,NULL);
-    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
+    grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
     U(h,0x1fc)=SPRINT;U(h,0x204)=70;
     collision_pre(&collision,NULL);
     U(h,0x1fc)=STAND;U(h,0x204)=0;
@@ -460,14 +460,15 @@ int main(void) {
     U(a,0x188)=0; U(h,0x121c)=U(h,0x1218)=first;
     U(planned_run,0x174)=1;
     grenade_action_pre(&action_regs,NULL);
-    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT));
-    U(planned_run,0x174)=0;
-    grenade_action_pre(&action_regs,NULL);
-    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY));
+    assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) &&
+           !(action_regs.scratch[3]&START_NO_MOVEMENT));
     U(a,0x188)=1; U(h,0x1218)=first+5;
     action_post(&action_regs,NULL);
     Throw *planned=find_throw(h);
-    assert(planned && planned->stationary_start);
+    assert(planned && planned->stationary_start && planned->movement_allowed);
+    movement_pre(&move_regs,NULL);
+    assert((U(h,0x1fc)&STAND) && !planned->late_walk_started);
+    U(planned_run,0x174)=0;
     movement_pre(&move_regs,NULL);
     assert(!(U(h,0x1fc)&STAND) && planned->late_walk_started);
     movement_post(&move_regs,NULL);
@@ -477,6 +478,63 @@ int main(void) {
            U(planned_run,0x13c)==ACTION_SPRINT && U(planned_run,0x170)==0);
     actions[1]=0; U(h,0x1538)=1;
     free((void *)planned_run);
+
+    /* Backlog #20: throw from rest with a preplanned ordinary walking
+       route (no Run waypoint). Also cover an exhausted route, a later
+       route, independent geometry settings and native detonation waiting. */
+    for(unsigned angled=0;angled<2;angled++)
+    for(unsigned allow=0;allow<2;allow++)
+    for(unsigned wait=0;wait<2;wait++)
+    for(unsigned route=0;route<2;route++) {
+        regular_enabled=angled_enabled=allow!=0;
+        wait_for_detonation=wait!=0;
+        U(a,0x188)=0; U(h,0x1fc)=STAND;
+        U(h,0x15c)=0; U(h,0x180)=route?20:0;
+        U(h,0x1218)=U(h,0x121c)=first;
+        V(h,0x6c)=V(a,0x178)=(Vec3){10,0,10};
+        V(a,0x144)=angled?(Vec3){10,1,11}:(Vec3){10,1,10};
+        V(a,0x150)=(Vec3){20,0,10};
+        collision_pre(&collision,NULL);
+        grenade_action_pre(&action_regs,NULL);
+        collision_post(&collision,NULL);
+        U(a,0x188)=1; U(h,0x1218)=first+5;
+        action_post(&action_regs,NULL);
+        Throw *ordinary=find_throw(h);
+        if(!allow && wait) {
+            assert(!ordinary);
+            continue;
+        }
+        assert(ordinary && ordinary->stationary_start &&
+               ordinary->movement_allowed==(allow!=0));
+        movement_pre(&move_regs,NULL);
+        assert(((U(h,0x1fc)&STAND)==0)==(allow && route));
+        movement_post(&move_regs,NULL);
+        U(h,0x180)=20;
+        U(h,0x121c)=first+1;
+        movement_pre(&move_regs,NULL);
+        assert(((U(h,0x1fc)&STAND)==0)==(allow!=0));
+        movement_post(&move_regs,NULL);
+        U(h,0x121c)=first+2;
+        U(cmd_regs.rdx,4)=0;
+        V(cmd_regs.rdx,0x10)=V(a,0x144);
+        V(h,0x6c)=(Vec3){11,0,10};
+        throw_command_pre(&cmd_regs,NULL);
+        assert(V(cmd_regs.rdx,0x10).x==(allow?11:10));
+        assert(V(cmd_regs.rdx,0x10).z==(angled?11:10));
+        V(item,0x40)=V(cmd_regs.rdx,0x10);
+        V(item,0x50)=V(a,0x150);
+        V(h,0x6c)=(Vec3){12,0,10};
+        release_for_item(&release_regs,item,false);
+        assert(ordinary->released && V(item,0x40).x==(allow?12:10));
+        assert(V(item,0x40).z==(angled?11:10));
+        assert(V(item,0x50).x==20);
+        U(h,0x121c)=first+5;
+        assert(finish_pre(&finish_regs,NULL)==(wait?DK2ML_CALL_ORIGINAL:DK2ML_SKIP_ORIGINAL));
+        assert(!find_throw(h));
+    }
+    regular_enabled=true; angled_enabled=wait_for_detonation=false;
+    V(a,0x178)=(Vec3){0}; V(a,0x144)=(Vec3){1,1,0}; V(a,0x150)=(Vec3){5,0,0};
+    puts("PASS: stationary starts with ordinary preplanned and late routes, regular/angled policy, gated Run, source translation and native wait");
 
     assert(miss_radius(3.0f)==0.0f && fabsf(miss_radius(10.0f)-1.2f*7.0f/17.0f)<1e-6f);
     assert(fabsf(miss_radius(20.0f)-1.2f)<1e-6f && miss_radius(25.0f)==miss_radius(20.0f));

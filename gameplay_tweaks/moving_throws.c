@@ -172,16 +172,12 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
         bool standing=(U(h,0x1fc)&STAND)!=0;
         bool has_path=U(h,0x15c)<U(h,0x180);
         bool started_while_moving=collision_start && entering_from_movement==a;
-        /* Collision can report movement while the path is already empty.
-           Preserve tracking for that stationary throw. With a route, an
-           ungated queued Run also allows a true standing start. */
-        stationary_start=standing && !has_path;
-        if(standing && has_path && !started_while_moving) {
-            uintptr_t next=next_pending_action(h,a);
-            stationary_start=queued_run_for(h,next) && U(next,0x184)>=U(h,0x15c);
-        }
-        if(!stationary_start && (!has_path || (standing && !started_while_moving)))
-            allow_movement=false;
+        /* A throw can start at rest with an ordinary route already queued,
+           or acquire a route later. Neither case requires a Run waypoint.
+           Collision can report movement even when the path is exhausted.
+           Keep the stationary launch origin and let the per-update path,
+           queue ownership and pending-action guards decide when to walk. */
+        stationary_start=!has_path || (standing && !started_while_moving);
     }
     // With both modifications off, leave the entire action native.
     if(!allow_movement && wait_for_detonation)return DK2ML_CALL_ORIGINAL;
