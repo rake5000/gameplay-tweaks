@@ -201,6 +201,135 @@ static bool pie_install_evacuation(void){
  pie_evacuation_ready=pie_register_hook("evacuation",cleanup,pie_evacuation_pre,NULL);
  return pie_evacuation_ready;
 }
+/* Temporary 114-B diagnostic, read-only apart from installing safe hooks.
+ * Use per-callback scratch only; no action pointers retained across calls.
+ * Server snapshots use the authoritative entity table and re-resolve by ID.
+ * Do not gate on pie_enabled: the reported issue survives that option. */
+static volatile LONG pie_trace_events;
+static unsigned pie_trace_owner(uintptr_t h){
+ if(!h||pie_ptr(pie_ptr(h)+8)!=pie_image+0x2a2320)return 0;
+ unsigned id=pie_u32(h+0x10);
+ uintptr_t server=pie_ptr(pie_image+0x103bc18);
+ if(!server||!id||id>=12000||pie_ptr(server+0x2e8+8*(uintptr_t)id)!=h)return 0;
+ uintptr_t templ=pie_ptr(h+0x20);
+ return templ&&pie_u32(templ+0x100)==0?id:0;
+}
+static uintptr_t pie_trace_find(unsigned id){
+ uintptr_t server=pie_ptr(pie_image+0x103bc18);
+ if(!server||!id||id>=12000)return 0;
+ uintptr_t h=pie_ptr(server+0x2e8+8*(uintptr_t)id);
+ return pie_trace_owner(h)==id?h:0;
+}
+static bool pie_trace_live(void){
+ uintptr_t client=pie_ptr(pie_image+0x1039c60);
+ return client&&pie_u32(client+0x7e208)==8&&pie_u32(client+0x290)==1&&
+        pie_ptr(client+0x28)&&!pie_ptr(client+0xfe318)&&!pie_ptr(pie_image+0x13acc68);
+}
+static unsigned pie_trace_begin(void){
+ if(!pie_trace_live())return 0;
+ LONG n=InterlockedIncrement(&pie_trace_events);
+ if(n==161)pie_api->Log("PIE-TRACE limit reached (160 operations); restart DK2 for a new trace");
+ return n>0&&n<=160?(unsigned)n:0;
+}
+static unsigned long long pie_trace_caller(const DK2ML_Regs *r){
+ uintptr_t addr=pie_ptr((uintptr_t)r->stack);
+ return addr>=pie_image&&addr-pie_image<0x14a5000?(unsigned long long)(addr-pie_image):0;
+}
+static void pie_trace_record(unsigned seq,const char *label,uintptr_t a){
+ if(!a)return;
+ float pos[3]={0},anchor[3]={0};
+ pie_read(a+8,pos,sizeof pos);pie_read(a+60,anchor,sizeof anchor);
+ pie_api->Log("PIE-TRACE %u %s type=%u target=%u owner=%u flags=%08x code=%u index=%u point=(%.2f,%.2f,%.2f) anchor=(%.2f,%.2f,%.2f)",
+   seq,label,pie_u32(a),pie_u32(a+4),pie_u32(a+48),pie_u32(a+52),pie_u32(a+56),pie_u32(a+72),
+   (double)pos[0],(double)pos[1],(double)pos[2],(double)anchor[0],(double)anchor[1],(double)anchor[2]);
+}
+static void pie_trace_snapshot(unsigned seq,const char *label,unsigned id){
+ uintptr_t h=pie_trace_find(id);
+ if(!h){pie_api->Log("PIE-TRACE %u %s owner=%u absent",seq,label,id);return;}
+ unsigned count=pie_u32(h+0x1538);uintptr_t list=pie_ptr(h+0x1530);
+ pie_api->Log("PIE-TRACE %u %s owner=%u count=%u cursor=%u path=%u humanFlags=%08x lookOwner=%u",
+  seq,label,id,count,pie_u32(h+0x15c),pie_u32(h+0x180),pie_u32(h+0x1fc),pie_u32(h+0x200));
+ if(count>256||(!list&&count))return;
+ for(unsigned i=0;i<count&&i<32;i++){
+  uintptr_t a=pie_ptr(list+8*(uintptr_t)i);
+  if(!a)continue;
+  pie_api->Log("PIE-TRACE %u %s item=%u id=%u type=%u target=%u owner=%u flags=%08x code=%u index=%u stage=%08x",
+    seq,label,i,pie_u32(a+0x10),pie_u32(a+0x13c),pie_u32(a+0x140),pie_u32(a+0x16c),
+    pie_u32(a+0x170),pie_u32(a+0x174),pie_u32(a+0x184),pie_u32(a+0x188));
+ }
+}
+static bool pie_trace_has_look(uintptr_t h){
+ unsigned count=pie_u32(h+0x1538);uintptr_t list=pie_ptr(h+0x1530);
+ if(!list||count>256)return false;
+ for(unsigned i=0;i<count;i++){
+  uintptr_t a=pie_ptr(list+8*(uintptr_t)i);
+  if(a&&pie_is_look(pie_u32(a+0x13c)))return true;
+ }
+ return false;
+}
+static int pie_trace_pre(DK2ML_Regs *r,void *user){
+ const char *name=user;unsigned id=0;uintptr_t h=0,a=0;
+ r->scratch[0]=r->scratch[1]=0;
+ if(!pie_trace_live())return DK2ML_CALL_ORIGINAL;
+ if(!strcmp(name,"EDIT")){
+  a=r->rcx;id=pie_u32(a+0x16c);h=pie_trace_find(id);
+  if(!h||(!pie_is_look(pie_u32(a+0x13c))&&!pie_trace_has_look(h)))return DK2ML_CALL_ORIGINAL;
+ }else{
+  h=r->rcx;id=pie_trace_owner(h);
+  if(!id)return DK2ML_CALL_ORIGINAL;
+  if(!strcmp(name,"PATH")&&!pie_trace_has_look(h))return DK2ML_CALL_ORIGINAL;
+  if(!strcmp(name,"CREATE")){
+   a=r->r8;
+   if(!a||(!pie_is_look(pie_u32(a))&&!pie_trace_has_look(h)))return DK2ML_CALL_ORIGINAL;
+  }else if(!strcmp(name,"DELETE")){
+   a=r->rdx;
+   if(!a||(!pie_is_look(pie_u32(a+0x13c))&&!pie_trace_has_look(h)))return DK2ML_CALL_ORIGINAL;
+  }
+ }
+ unsigned seq=pie_trace_begin();if(!seq)return DK2ML_CALL_ORIGINAL;
+ r->scratch[0]=seq;r->scratch[1]=id;
+ pie_api->Log("PIE-TRACE %u %s pre owner=%u callerRVA=%llx arg1=%llx arg2=%llx arg3=%llx",
+  seq,name,id,pie_trace_caller(r),(unsigned long long)r->rdx,(unsigned long long)r->r8,(unsigned long long)r->r9);
+ if(a){
+  if(!strcmp(name,"CREATE"))pie_trace_record(seq,"request",a);
+  else pie_api->Log("PIE-TRACE %u %s subject id=%u type=%u target=%u flags=%08x index=%u stage=%08x",
+    seq,name,pie_u32(a+0x10),pie_u32(a+0x13c),pie_u32(a+0x140),pie_u32(a+0x170),pie_u32(a+0x184),pie_u32(a+0x188));
+ }
+ pie_trace_snapshot(seq,"before",id);
+ return DK2ML_CALL_ORIGINAL;
+}
+static void pie_trace_post(DK2ML_Regs *r,void *user){
+ unsigned seq=(unsigned)r->scratch[0],id=(unsigned)r->scratch[1];
+ if(!seq)return;
+ pie_api->Log("PIE-TRACE %u %s post owner=%u result=%llx",seq,(const char*)user,id,(unsigned long long)r->rax);
+ pie_trace_snapshot(seq,"after",id);
+}
+static void pie_trace_install(void){
+ // Existing hooks may already have patched the entry. Validate the symbol
+ // address, not the original entry bytes, before registering an observer.
+ struct {const char *symbol,*name;uintptr_t rva;DK2ML_PreFn pre;} hooks[]={
+  {"Human_Server::OnPlayerRequestedWaypointCreation","CREATE",0x2bce20,pie_trace_pre},
+  {"ActionWP_Server::OnClientChangedAction","EDIT",0x294790,pie_trace_pre},
+  {"Human_Server::OnPlayerModifedPath","PATH",0x2bf550,pie_trace_pre}
+ };
+ for(unsigned i=0;i<sizeof hooks/sizeof *hooks;i++){
+  void *p=pie_api->ResolveSymbol(hooks[i].symbol);
+  if((uintptr_t)p!=pie_image+hooks[i].rva){pie_api->Log("PIE-TRACE %s unavailable: symbol mismatch",hooks[i].name);continue;}
+  DK2ML_Status c=pie_api->CreateSafeHook(p,hooks[i].pre,pie_trace_post,(void*)hooks[i].name);
+  DK2ML_Status e=c==DK2ML_OK?pie_api->EnableHook(p):c;
+  pie_api->Log("PIE-TRACE %s hook create=%d enable=%d",hooks[i].name,(int)c,(int)e);
+ }
+ // The deletion routine is identified by the exact byte contract already
+ // checked by pie_bind_deletion(), not by an ambiguous PDB name.
+ if(pie_delete_waypoint){
+  void *p=(void*)pie_delete_waypoint;
+  DK2ML_Status c=pie_api->CreateSafeHook(p,pie_trace_pre,pie_trace_post,(void*)"DELETE");
+  DK2ML_Status e=c==DK2ML_OK?pie_api->EnableHook(p):c;
+  pie_api->Log("PIE-TRACE DELETE hook create=%d enable=%d",(int)c,(int)e);
+ }else pie_api->Log("PIE-TRACE DELETE unavailable: deletion contract not verified");
+ pie_api->Log("PIE-TRACE diagnostic active: exact 114-B, live local mission, capped at 160 operations");
+}
+
 static void pie_changed(const DK2ML_Option *o,void *u){
  (void)o;(void)u;if(pie_config[0])WritePrivateProfileStringW(L"PieTargets",L"Enabled",pie_enabled?L"1":L"0",pie_config);
 }
@@ -324,6 +453,7 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  if(pie_114_b){
   pie_bind_deletion();
   pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
+  pie_trace_install();
  }
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }

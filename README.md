@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.37-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.38-dev.
 
 ## Compatibility
 
@@ -140,3 +140,7 @@ User confirmed stationary crouch throws with both preplanned and newly drawn rou
 
 ## 0.4.37-dev
 User confirmed the 0.4.36-dev queued stance-change scenarios work, following successful stationary and crouched movement tests in 0.4.35-dev. Remove temporary THROW-TRACE logging and its tracking state; retain the verified movement, blend, native queue handoff, and regression coverage. No behavior changes intended. Clean candidate awaits local build and smoke test before release.
+
+## 0.4.38-dev
+
+Temporary diagnostic for dk2-backlog #24. User confirmed the coordinated teammate's pie disappears immediately when Pause on Contact creates automatic wait/go-code markers, before resuming; teammate coordination is required for reproduction. Reuse the previously deployed exact-114-B PIE-TRACE create, edit, delete and path hooks with a 160-operation cap and look-action filtering, omitting the client notification hook. Add WAIT-TRACE request correlation (owner, code, index, location). No intentional gameplay changes. Remove tracing after diagnosis. Local Windows compilation and in-game validation pending.

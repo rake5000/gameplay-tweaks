@@ -86,6 +86,8 @@ static bool wait_send(void *client,uint32_t id,WaitPlacement placement,int code)
     AT(ContactPoint,action,w_direction)=((ContactPoint){0,1,0});AT(int16_t,action,w_clear)=500;
     void *packet=w_add_event(client,(int)w_event,(int)w_netall);
     if(!packet)return false;
+    api->Log("WAIT-TRACE create owner=%u code=%d index=%d point=(%.3f,%.3f,%.3f)",
+        id,code,placement.segment,(double)placement.point.x,(double)placement.point.y,(double)placement.point.z);
     w_write_bits(packet,0,1);w_serialize(action,packet);
     return true;
 }
