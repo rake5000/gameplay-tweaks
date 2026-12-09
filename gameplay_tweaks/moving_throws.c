@@ -21,6 +21,7 @@ typedef struct Throw {
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
     bool angled, movement_allowed, wait_for_detonation;
     bool crouched_at_start, trace_boundary, trace_move, trace_blend;
+    unsigned trace_blocked;
 } Throw;
 
 static const DK2ML_API *api;
@@ -374,13 +375,18 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
             t->trace_blend=true;
         }
     }
-    if(strcmp(gait,"walk_low")!=0 && strcmp(gait,"walk")!=0) return DK2ML_CALL_ORIGINAL;
+    bool crouch_gait=strcmp(gait,"walk_crouch")==0;
+    if(!crouch_gait && strcmp(gait,"walk_low")!=0 && strcmp(gait,"walk")!=0)
+        return DK2ML_CALL_ORIGINAL;
     if(!walk || !throw_clip || !P(walk,clip_mask_offset) || P(throw_clip,clip_mask_offset) ||
        *(const uint8_t *)(walk+clip_additive_offset) || *(const uint8_t *)(throw_clip+clip_additive_offset))
         return DK2ML_CALL_ORIGINAL;
     const char *walk_name=(const char *)(inline_clip_names?walk:P(walk,0));
     const char *throw_name=(const char *)(inline_clip_names?throw_clip:P(throw_clip,0));
-    if(!walk_name || strcmp(walk_name,"walk_weaponless")!=0 || !throw_name ||
+    /* 114-B uses walk_crouch and a masked crouch_walk_weaponless clip
+       during native crouched throws. Apply the same scoped blend ordering
+       only to that exact observed pair; retain the mask/additive guards. */
+    if(!walk_name || strcmp(walk_name,crouch_gait?"crouch_walk_weaponless":"walk_weaponless")!=0 || !throw_name ||
        (strcmp(throw_name,"grenade_throw_top_right")!=0 &&
         strcmp(throw_name,"grenade_throw_low_right")!=0 &&
         strcmp(throw_name,"grenade_throw_low_left")!=0)) return DK2ML_CALL_ORIGINAL;
@@ -407,6 +413,22 @@ static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     r->scratch[0]=0;
     Throw *t=find_throw(r->rcx);
     if(!can_walk_during_throw(t)) {
+        if(update_movement && t && t->movement_allowed && api && api->Log) {
+            unsigned reason=0;
+            if(U(t->human,0x15c)>=U(t->human,0x180)) reason|=1;
+            if(!own_queue(t)) reason|=2;
+            if(U(t->action,0x174)!=0) reason|=4;
+            if(!room_before_next_action(t)) reason|=8;
+            /* Report newly observed blockers once per throw, including a
+               route that never appears before the native command ends. */
+            if(reason & ~t->trace_blocked) {
+                api->Log("THROW-TRACE blocked human=%u action=%u reason=%u (no-path=1 queue=2 sync=4 boundary=8) flags=%#x path=%u/%u head=%u tail=%u expected_tail=%u",
+                         t->human_id,t->action_id,reason,U(t->human,0x1fc),
+                         U(t->human,0x15c),U(t->human,0x180),U(t->human,0x121c),
+                         U(t->human,0x1218),t->end_command);
+                t->trace_blocked|=reason;
+            }
+        }
         if(update_movement && t && t->movement_allowed && own_queue(t) &&
            U(t->human,0x15c)<U(t->human,0x180) && !t->trace_boundary && api && api->Log) {
             uintptr_t next=next_pending_action(t->human,t->action);
@@ -621,6 +643,10 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
                         U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
     bool wait=t->wait_for_detonation;
+    if(t->movement_allowed && api && api->Log)
+        api->Log("THROW-TRACE finish human=%u action=%u crouch_before=%u flags=%#x path=%u/%u eligible_move=%u released=%u",
+                 t->human_id,t->action_id,(unsigned)t->crouched_at_start,U(h,0x1fc),
+                 U(h,0x15c),U(h,0x180),(unsigned)t->trace_move,(unsigned)released);
     *t=(Throw){0};
     // Native ActionGrenade owns the wait and its subsequent continuation.
     if(!released || wait) return DK2ML_CALL_ORIGINAL;

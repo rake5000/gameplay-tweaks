@@ -318,8 +318,19 @@ int main(void) {
     strcpy((char *)throw_clip,"grenade_throw_top_right");
     blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
     blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
+    /* Exact native 114-B crouch gait and masked locomotion clip,
+       observed together with the unmasked grenade clip. */
+    strcpy((char *)(client+0x100c),"walk_crouch");
+    blend_pre(&blend_regs,NULL);assert(clips[0]==walk); // Mismatched standing clip.
+    strcpy((char *)walk,"crouch_walk_weaponless");
+    blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
+    blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
+    P(walk,0x40)=0;
+    blend_pre(&blend_regs,NULL);assert(clips[0]==walk); // No lower-body mask.
+    P(walk,0x40)=1;
     *(uint8_t *)(throw_clip+0x78)=1;
     blend_pre(&blend_regs,NULL);assert(clips[0]==walk);
+    *(uint8_t *)(throw_clip+0x78)=0;
     client_update_post(&client_regs,NULL);
     blend_pre(&blend_regs,NULL);assert(clips[0]==walk);
     free((void *)client);free((void *)manager);free((void *)walk);free((void *)throw_clip);

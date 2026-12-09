@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.34-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.35-dev.
 
 ## Compatibility
 
@@ -131,3 +131,6 @@ Fixes stationary grenade throws with an ordinary preplanned walking route (rake5
 
 ## 0.4.34-dev
 Diagnostic follow-up for backlog #20: no additional movement-state eligibility restrictions. Explicit regression coverage for crouch stance preservation during stationary and moving throws. Temporary bounded THROW-TRACE logging captures native start flags, first eligible movement, first blocked path boundary and observed crouch animation pair. Retains the existing next-action boundary guard and exact standing clip whitelist until native behavior is verified. Local compilation and 114-B runtime validation pending.
+
+## 0.4.35-dev
+The 0.4.34-dev runtime log confirms the native crouched throw animation pair on 114-B: walk_crouch / crouch_walk_weaponless with an existing mask, paired with an unmasked grenade_throw_top_right clip. Extend the existing scoped animation blend to this exact crouch gait/locomotion combination, retaining all mask and additive guards. The stationary crouched throw in the log had an exhausted server route (139/139) and no eligible movement trace; the cause of the reported delay is not yet established. Add bounded blocker and completion traces to distinguish absent path, queue changes, synchronization and action boundary. No new movement eligibility restrictions or native hooks. Local build and runtime testing pending.
