@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.43-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.44-dev.
 
 ## Compatibility
 
@@ -164,3 +164,7 @@ Begin returning aim to the active pie as the native Wait for Clear timer counts 
 ## 0.4.43-dev
 
 Trace the full Wait for Clear countdown, including native aim commands, desired aim and the trooper’s current combat target. No gameplay changes.
+
+## 0.4.44-dev
+
+Keep the active pie’s settled aim during the automatic Wait for Clear countdown. Block the native travel-direction aim fallback while the pie owns the look lock and there is no live combat target. Keep the existing aim trace for validation.

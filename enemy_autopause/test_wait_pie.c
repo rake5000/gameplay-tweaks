@@ -140,6 +140,20 @@ static void test_wait_aim_completion(void) {
     wait_aim_post(&completion,NULL);
     assert(aim_commands==2);  // A native timer reset starts another countdown.
 
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=8;
+    DK2ML_Regs orient={.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==(8|WAIT_AIM_IN_DIR));
+    AT(unsigned,human,WAIT_MOVE_FLAGS)|=1;  // Preserve another native flag.
+    wait_aim_orientation_post(&orient,NULL);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==9);
+
+    AT(float,target,off_health)=100;
+    orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(orient.scratch[0]==0 && AT(unsigned,human,WAIT_MOVE_FLAGS)==9);
+    wait_aim_orientation_post(&orient,NULL);
+
     AT(int,hold,w_action+w_code)=0;
     AT(float,target,off_health)=100;
     wait_aim_post(&completion,NULL);

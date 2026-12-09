@@ -23,10 +23,10 @@ static void wait_facing_snapshot(const char *phase, void *human, uint32_t hold, 
     void **pair=wait_action_list(human,2);
     void *next=pair?pair[1]:NULL;
     ContactPoint body=AT(ContactPoint,human,0x90);
-    ContactPoint look=AT(ContactPoint,human,0x20c);
+    ContactPoint look=AT(ContactPoint,human,0x218);
     ContactPoint goal=AT(ContactPoint,human,0x224);
-    ContactPoint aim=AT(ContactPoint,human,0x234);
-    ContactPoint face=AT(ContactPoint,human,0x25c);
+    ContactPoint aim=AT(ContactPoint,human,0x240);
+    ContactPoint face=AT(ContactPoint,human,0x268);
     ContactPoint aim_goal=AT(ContactPoint,human,0x24c);
     void *brain=AT(void *,human,WAIT_BRAIN);
     bool player=brain && AT(int,brain,WAIT_BRAIN_TYPE)==WAIT_PLAYER_BRAIN;
