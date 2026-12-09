@@ -142,15 +142,59 @@ static int wait_facing_cmd_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
+static bool wait_facing_is_coordination(int code) {
+    for (unsigned i=0;i<4;i++) {
+        if (code==w_codes[i]) return true;
+    }
+    return false;
+}
+
+static int wait_facing_coord_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    if (!wait_facing_ready || wait_facing_lines>=240 || !*server_slot)
+        return DK2ML_CALL_ORIGINAL;
+    void *hold=(void *)(uintptr_t)regs->rcx;
+    uint32_t id=AT(uint32_t,hold,off_id);
+    if (!wait_facing_is_coordination(AT(int,hold,w_action+w_code)) ||
+        id>=WAIT_ENTITY_LIMIT ||
+        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
+        return DK2ML_CALL_ORIGINAL;
+    void *human=wait_facing_owner(hold);
+    if (!human) return DK2ML_CALL_ORIGINAL;
+    regs->scratch[0]=(uintptr_t)human;
+    regs->scratch[1]=id;
+    regs->scratch[2]=regs->rcx;
+    wait_facing_snapshot(user?"coord-release-before":"coord-arrival-before",human,id,-1);
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void wait_facing_coord_post(DK2ML_Regs *regs,void *user) {
+    void *human=(void *)(uintptr_t)regs->scratch[0];
+    if (!human || !*server_slot) return;
+    void *hold=(void *)(uintptr_t)regs->scratch[2];
+    if (user ? AT(int,hold,w_action+w_code)!=w_no_code : !wait_active_action(hold)) return;
+    uint32_t id=(uint32_t)regs->scratch[1];
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return;
+    void *server=*server_slot;
+    uint32_t now=AT(uint32_t,server,off_time);
+    wait_facing_windows[owner]=(WaitFacingWindow){server,human,id,now+240,now-32};
+    wait_facing_snapshot(user?"coord-release-after":"coord-arrival-after",human,id,-1);
+}
+
 static void wait_facing_init(void) {
     if (!wait_pie_ready) return;
     void *timer=api->ResolveSymbol("ActionWP_Server::ActionWaitForGoCode");
     void *aim=api->ResolveSymbol("Human_Server::UpdateAimLookDirections");
     void *owner=api->ResolveSymbol("ActionWP_Server::GetOwner");
     void *command=api->ResolveSymbol("Human_Server::CmdAimInDirection");
+    void *trigger=api->ResolveSymbol("ActionWP_Server::Trigger");
+    void *disable=api->ResolveSymbol("ActionWP_Server::DisableGoCode");
     if ((uintptr_t)timer!=wait_pie_image+0x298b10 || (uintptr_t)aim!=wait_pie_image+0x2a9890 ||
         (uintptr_t)owner!=wait_pie_image+0x294ad0 ||
         (uintptr_t)command!=wait_pie_image+0x2aed20 ||
+        (uintptr_t)trigger!=wait_pie_image+0x294b20 ||
+        (uintptr_t)disable!=wait_pie_image+0x298c50 ||
         api->GetFieldOffset("Human_Server","m_pBrain")!=WAIT_BRAIN ||
         api->GetFieldOffset("AI::Brain","m_eBrainType")!=WAIT_BRAIN_TYPE ||
         api->GetFieldOffset("AI::BrainPlayer","m_currentTarget")!=WAIT_FIREARM_TARGET ||
@@ -172,7 +216,11 @@ static void wait_facing_init(void) {
         api->CreateSafeHook(aim,wait_facing_update_pre,wait_facing_update_post,NULL)==DK2ML_OK &&
         api->EnableHook(aim)==DK2ML_OK &&
         api->CreateSafeHook(command,wait_facing_cmd_pre,NULL,NULL)==DK2ML_OK &&
-        api->EnableHook(command)==DK2ML_OK;
+        api->EnableHook(command)==DK2ML_OK &&
+        api->CreateSafeHook(trigger,wait_facing_coord_pre,wait_facing_coord_post,NULL)==DK2ML_OK &&
+        api->EnableHook(trigger)==DK2ML_OK &&
+        api->CreateSafeHook(disable,wait_facing_coord_pre,wait_facing_coord_post,(void *)1)==DK2ML_OK &&
+        api->EnableHook(disable)==DK2ML_OK;
     api->Log("WAIT-FACING 114-B diagnostics %s",wait_facing_ready?"ready":"unavailable");
 }
 #else
