@@ -74,8 +74,8 @@ static int64_t running,badguy,disconnected,notice_flags;
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
 static bool single_player(void *server);
 #include "auto_wait_native.h"
-#include "wait_facing_trace.h"
 #include "wait_aim_handoff.h"
+#include "wait_facing_trace.h"
 #include "partial_spotter_native.h"
 
 static void reset(void) {
