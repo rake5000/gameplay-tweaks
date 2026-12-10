@@ -196,3 +196,7 @@ Enable **Clear automatic holds only** in Modloader or the in-mission Pause On Co
 ## Rake5000 Gameplay Tweaks 0.4.51-dev
 
 Automatic-only hold clearing shares Moving Suppression’s existing 114-B waypoint edit hook. This keeps the option available when both features load in the combined plugin.
+
+## Rake5000 Gameplay Tweaks 0.4.52-dev
+
+Alt+V clears only active and queued Wait for Clear and go-code holds placed by Gameplay Tweaks and cancels pending automatic placement. Manual waypoints and automatic holds whose go-code you edited are preserved. The binding is configurable in both settings menus and the scope toggle has been removed.

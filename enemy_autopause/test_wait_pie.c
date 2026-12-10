@@ -253,11 +253,6 @@ static void fixture_clear_delete(void *owner,void *waypoint) {
     assert(false);
 }
 
-static void fixture_clear_code(void *waypoint) {
-    assert(AT(int,waypoint,w_action+w_atype)!=w_wait);
-    AT(int,waypoint,w_action+w_code)=0;
-}
-
 typedef struct {void *head,*next,*owner;} HumanListNode;
 
 static void test_clear_holds(void) {
@@ -265,8 +260,8 @@ static void test_clear_holds(void) {
     _Alignas(8) unsigned char markers[9][0x190]={0};
     HumanListNode clients[4]={0},servers[4]={0};
     void *waypoints[3][7];
-    const int types[]={7,6,7,10,7,11,7,7,7};
-    const int codes[]={5,1,2,3,4,0,6,5,5};
+    const int types[]={7,6,7,7,7,7,7,7,7};
+    const int codes[]={5,1,2,5,4,3,4,5,5};
     for(unsigned i=0;i<3;i++) {
         uint32_t id=i+1;
         AT(uint32_t,units[i],off_id)=AT(uint32_t,client[i],off_id)=id;
@@ -283,6 +278,9 @@ static void test_clear_holds(void) {
     human_list=clients;
     wait_server_list=servers;
     for(unsigned i=0;i<9;i++) {
+        uint32_t id=50+i;
+        AT(uint32_t,markers[i],off_id)=id;
+        if(i==0 || i==2 || i==4 || i>=6)InterlockedExchangePointer(&wait_auto_actions[id],markers[i]);
         AT(int,markers[i],w_action+w_atype)=types[i];
         AT(int,markers[i],w_action+w_code)=codes[i];
         AT(uint32_t,markers[i],w_action+w_ownerid)=i<7?1:i-5;
@@ -292,30 +290,48 @@ static void test_clear_holds(void) {
     AT(unsigned,markers[0],w_action+w_flags)=2;  // Active Wait for Clear.
     AT(unsigned,markers[1],w_action+w_flags)=2;  // Active pie with Alpha.
     AT(uint32_t,markers[1],w_action+4)=81;
-    AT(ContactPoint,markers[3],w_action+8)=((ContactPoint){2,3,4});
+    AT(ContactPoint,markers[1],w_action+8)=((ContactPoint){2,3,4});
     AT(int,units[0],w_route+w_index)=12;
-    AT(uint32_t,markers[4],w_action+w_ownerid)=2; // Foreign marker in list.
+    AT(uint32_t,markers[6],w_action+w_ownerid)=2; // Foreign marker in list.
 
     assert(!clear_holds_init()); // No exact native build in fixture.
     clear_holds_ready=true;
     clear_image=wait_pie_image;
     clear_delete_waypoint=fixture_clear_delete;
-    clear_disable_code=fixture_clear_code;
+
+    DK2ML_Regs edit={.rcx=(uintptr_t)markers[2]};
+    edit.scratch[0]=123;edit.scratch[1]=456;
+    gameplay_clear_code_edit_pre(&edit);
+    gameplay_clear_code_edit_post(&edit); // An unchanged or rejected edit.
+    assert(edit.scratch[0]==123 && edit.scratch[1]==456);
+    assert(clear_is_unedited_automatic(markers[2]));
+    edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
+    gameplay_clear_code_edit_pre(&edit);
+    AT(int,markers[4],w_action+w_code)=1;
+    gameplay_clear_code_edit_post(&edit);
+    assert(!clear_is_unedited_automatic(markers[4]));
+    edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
+    gameplay_clear_code_edit_pre(&edit);
+    AT(int,markers[4],w_action+w_code)=4; // Changing back stays manual.
+    gameplay_clear_code_edit_post(&edit);
+    assert(!clear_is_unedited_automatic(markers[4]));
+    assert(InterlockedCompareExchangePointer(&wait_auto_actions[54],NULL,NULL)==markers[4]);
+
     DK2ML_Regs update=args(CLEAR_UPDATE_RETURN,NULL);
     update.rcx=(uintptr_t)server;
-    clear_holds_queue(server,false);
+    clear_holds_queue(server);
     co_op=true;
     assert(clear_holds_server_pre(&update,NULL)==DK2ML_CALL_ORIGINAL);
-    assert(!clear_holds_confirm(server,NULL) && AT(int,units[0],w_actions+w_count)==7);
+    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
     co_op=false;
-    clear_holds_queue(server,false);
+    clear_holds_queue(server);
     clear_holds_reset();
     clear_holds_server_pre(&update,NULL);
-    assert(!clear_holds_confirm(server,NULL));
+    assert(!clear_holds_confirm(server));
 
     int stale=wait_creation_tag();
     paused=true;
-    clear_holds_queue(server,false);
+    clear_holds_queue(server);
     _Alignas(8) unsigned char action[0x54]={0};
     AT(int,action,w_atype)=7;
     AT(int,action,w_code)=4;
@@ -327,72 +343,30 @@ static void test_clear_holds(void) {
 
     update.stack[0]=clear_image+CLEAR_UPDATE_RETURN+1;
     clear_holds_server_pre(&update,NULL);
-    assert(!clear_holds_confirm(server,NULL) && AT(int,units[0],w_actions+w_count)==7);
+    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
     update.stack[0]--;
     clear_holds_server_pre(&update,NULL);
-    assert(clear_holds_confirm(server,NULL) && !clear_holds_confirm(server,NULL));
+    assert(clear_holds_confirm(server) && !clear_holds_confirm(server));
     assert(AT(int,units[0],w_actions+w_count)==5);
-    assert(waypoints[0][0]==markers[1] && waypoints[0][1]==markers[3]);
-    assert(waypoints[0][2]==markers[4] && waypoints[0][3]==markers[5] && waypoints[0][4]==markers[6]);
+    const unsigned remaining[]={1,3,4,5,6};
+    for(unsigned i=0;i<5;i++)assert(waypoints[0][i]==markers[remaining[i]]);
     assert(AT(int,units[0],w_route+w_index)==12);
-    assert(AT(int,markers[1],w_action+w_code)==0 && AT(uint32_t,markers[1],w_action+4)==81);
-    assert(AT(unsigned,markers[1],w_action+w_flags)==2);
-    assert(AT(int,markers[3],w_action+w_code)==0 && AT(ContactPoint,markers[3],w_action+8).z==4);
-    assert(AT(int,markers[4],w_action+w_code)==4 && AT(int,markers[6],w_action+w_code)==6);
+    assert(AT(int,markers[1],w_action+w_code)==1 && AT(uint32_t,markers[1],w_action+4)==81);
+    assert(AT(ContactPoint,markers[1],w_action+8).z==4 && AT(unsigned,markers[1],w_action+w_flags)==2);
+    assert(AT(int,markers[3],w_action+w_code)==5 && AT(int,markers[5],w_action+w_code)==3);
+    assert(AT(int,markers[4],w_action+w_code)==4 && AT(int,markers[6],w_action+w_code)==4);
     assert(AT(int,units[1],w_actions+w_count)==1 && AT(int,units[2],w_actions+w_count)==1);
 
     paused=false;
-    AT(int,markers[3],w_action+w_code)=4;
-    clear_holds_queue(server,false);
+    // Simulate another automatic hold becoming available on the same route.
+    waypoints[0][5]=markers[2];
+    AT(int,units[0],w_actions+w_count)=6;
+    clear_holds_queue(server);
     clear_holds_server_pre(&update,NULL);
-    assert(clear_holds_confirm(server,NULL) && AT(int,markers[3],w_action+w_code)==0);
-    puts("clear holds ownership, pause independence, payload preservation and request cancellation passed");
-
-    // Rebuild an owner's list with active and queued automatic holds, an
-    // edited automatic hold, a manual action with a code, and a manual hold.
-    waypoints[0][0]=markers[0];waypoints[0][1]=markers[2];waypoints[0][2]=markers[4];
-    waypoints[0][3]=markers[3];waypoints[0][4]=markers[6];
-    AT(int,units[0],w_actions+w_count)=5;
-    for(unsigned i=0;i<5;i++) {
-        void *waypoint=waypoints[0][i];
-        AT(uint32_t,waypoint,off_id)=50+i;
-        AT(uint32_t,waypoint,w_action+w_ownerid)=1;
-        AT(int,waypoint,w_action+w_code)=i?1:5;
-        if(i<3)InterlockedExchangePointer(&wait_auto_actions[50+i],waypoint);
-    }
-    assert(clear_is_unedited_automatic(markers[0]));
-    DK2ML_Regs edit={.rcx=(uintptr_t)markers[2]};
-    edit.scratch[0]=123;edit.scratch[1]=456;
-    gameplay_clear_code_edit_pre(&edit);
-    gameplay_clear_code_edit_post(&edit); // An unchanged or rejected edit.
-    assert(edit.scratch[0]==123 && edit.scratch[1]==456);
-    assert(clear_is_unedited_automatic(markers[2]));
-    edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
-    gameplay_clear_code_edit_pre(&edit);
-    AT(int,markers[4],w_action+w_code)=2;
-    gameplay_clear_code_edit_post(&edit);
-    assert(!clear_is_unedited_automatic(markers[4]));
-    edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
-    gameplay_clear_code_edit_pre(&edit);
-    AT(int,markers[4],w_action+w_code)=1; // Changing back stays manual.
-    gameplay_clear_code_edit_post(&edit);
-    assert(!clear_is_unedited_automatic(markers[4]));
-    assert(InterlockedCompareExchangePointer(&wait_auto_actions[52],NULL,NULL)==markers[4]);
-
-    clear_holds_queue(server,true);
-    clear_holds_server_pre(&update,NULL);
-    bool automatic_only=false;
-    assert(clear_holds_confirm(server,&automatic_only) && automatic_only);
-    assert(AT(int,units[0],w_actions+w_count)==3);
-    assert(waypoints[0][0]==markers[4] && waypoints[0][1]==markers[3] && waypoints[0][2]==markers[6]);
-    assert(AT(int,markers[4],w_action+w_code)==1 && AT(int,markers[3],w_action+w_code)==1);
-
-    clear_holds_queue(server,false);
-    clear_holds_server_pre(&update,NULL);
-    assert(clear_holds_confirm(server,&automatic_only) && !automatic_only);
-    assert(AT(int,units[0],w_actions+w_count)==1 && waypoints[0][0]==markers[3]);
-    assert(AT(int,markers[3],w_action+w_code)==0);
+    assert(clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==5);
     puts("automatic-only clear preserves manual and edited holds, including changes back to the original code");
+    puts("automatic-only clear checks ownership, pause independence, payload preservation and request cancellation");
+
 }
 
 int main(void) {
