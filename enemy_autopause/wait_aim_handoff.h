@@ -27,18 +27,21 @@ static void wait_set_direction(void *interpolator,ContactPoint direction) {
     directions[2]=direction;
 }
 
-static void *wait_pie_aim_action(void *human,void *hold) {
-    if (!human || (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR)) return NULL;
-    void **items=wait_action_list(human,2);
-    if (!items || items[0]!=hold || !wait_active_pie(items[1]) ||
-        AT(uint32_t,items[1],off_id)!=AT(uint32_t,human,WAIT_LOOK_OWNER)) return NULL;
-
+static bool wait_can_follow_pie(void *human,void *pie) {
+    if (!human || (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR) ||
+        !wait_active_pie(pie) ||
+        AT(uint32_t,pie,off_id)!=AT(uint32_t,human,WAIT_LOOK_OWNER)) return false;
     void *brain=AT(void *,human,WAIT_BRAIN);
-    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN) return NULL;
+    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN) return false;
     void *target=AT(void *,brain,WAIT_FIREARM_TARGET);
-    if (target && AT(float,target,off_health)>0.0f) return NULL;
+    return !target || !(AT(float,target,off_health)>0.0f);
+}
 
-    return (unsigned char *)items[1]+w_action;
+static void *wait_pie_aim_action(void *human,void *hold) {
+    if (!human) return NULL;
+    void **items=wait_action_list(human,2);
+    return items && items[0]==hold && wait_can_follow_pie(human,items[1])
+           ? (unsigned char *)items[1]+w_action : NULL;
 }
 
 static bool wait_pie_aim_direction(void *human,void *hold,ContactPoint *direction) {
@@ -110,6 +113,77 @@ static bool wait_is_coordination_code(int code) {
     return false;
 }
 
+/* Keep the same pie through the released hold and its native sync waypoint.
+ * The following pie and normal movement take over as soon as these leave. */
+enum { WAIT_SYNC_ACTION = 18, WAIT_SYNC_AIM_MS = 120 };
+typedef struct {
+    void *server;
+    void *hold;
+    void *barrier;
+    uint32_t hold_id;
+    uint32_t barrier_id;
+    uint32_t pie_id;
+    uint32_t deadline;
+} WaitAimRelease;
+static WaitAimRelease wait_aim_releases[WAIT_ENTITY_LIMIT];
+
+static int wait_aim_release_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
+    void *hold=(void *)(uintptr_t)regs->rcx;
+    uint32_t id=AT(uint32_t,hold,off_id);
+    if (AT(int,hold,w_action+w_atype)==w_wait && id<WAIT_ENTITY_LIMIT &&
+        wait_is_coordination_code(AT(int,hold,w_action+w_code)) &&
+        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==hold)
+        regs->scratch[0]=regs->rcx;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void wait_aim_release_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *hold=(void *)(uintptr_t)regs->scratch[0];
+    void *server=*server_slot;
+    if (!hold || !server || AT(int,hold,w_action+w_code)!=w_no_code) return;
+    void *human=wait_aim_owner(hold);
+    if (!human) return;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return;
+    void **items=wait_action_list(human,2);
+    if (!items || items[0]!=hold) return;
+    void *barrier=items[1];
+    if (barrier && AT(int,barrier,w_action+w_atype)==WAIT_SYNC_ACTION) {
+        if (!wait_action_list(human,3) || !wait_can_follow_pie(human,items[2])) return;
+    } else {
+        if (!wait_can_follow_pie(human,items[1])) return;
+        barrier=NULL;
+    }
+    wait_aim_releases[owner]=(WaitAimRelease){
+        server,hold,barrier,AT(uint32_t,hold,off_id),
+        barrier?AT(uint32_t,barrier,off_id):0,
+        AT(uint32_t,human,WAIT_LOOK_OWNER),
+        AT(uint32_t,server,off_time)+WAIT_SYNC_AIM_MS
+    };
+}
+
+static bool wait_aim_releasing(void *human,void *first) {
+    void *server=*server_slot;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (!server || !first || owner>=WAIT_ENTITY_LIMIT) return false;
+    const WaitAimRelease *release=&wait_aim_releases[owner];
+    if (release->server!=server ||
+        release->deadline-AT(uint32_t,server,off_time)>WAIT_SYNC_AIM_MS ||
+        AT(uint32_t,human,WAIT_LOOK_OWNER)!=release->pie_id) return false;
+    uint32_t id=AT(uint32_t,first,off_id);
+    bool at_hold=first==release->hold && id==release->hold_id &&
+                 AT(int,first,w_action+w_code)==w_no_code;
+    bool at_barrier=first==release->barrier && id==release->barrier_id;
+    if (!at_hold && !at_barrier) return false;
+    int pie_index=at_hold && release->barrier ? 2 : 1;
+    void **items=wait_action_list(human,pie_index+1);
+    return items && (pie_index==1 || items[1]==release->barrier) &&
+           wait_can_follow_pie(human,items[pie_index]);
+}
+
 static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
@@ -118,26 +192,28 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     if (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR)) return DK2ML_CALL_ORIGINAL;
     void **items=wait_action_list(human,2);
     void *hold=items?items[0]:NULL;
-    if (!hold || AT(int,hold,w_action+w_atype)!=w_wait || !wait_active_action(hold))
-        return DK2ML_CALL_ORIGINAL;
-    uint32_t id=AT(uint32_t,hold,off_id);
-    if (id>=WAIT_ENTITY_LIMIT ||
-        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
-        return DK2ML_CALL_ORIGINAL;
-    int code=AT(int,hold,w_action+w_code);
-    if (wait_is_coordination_code(code)) {
-        ContactPoint direction;
-        if (!wait_pie_aim_direction(human,hold,&direction)) return DK2ML_CALL_ORIGINAL;
-        ContactPoint goal=AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x18);
-        float dx=goal.x-direction.x,dy=goal.y-direction.y,dz=goal.z-direction.z;
-        if (dx*dx+dy*dy+dz*dz>0.0004f) {
-            // Combat left a different aim goal. Start the native blend once
-            // the operator is free to aim at the pie again.
-            wait_aim_in_direction(human,&direction);
+    if (!wait_aim_releasing(human,hold)) {
+        if (!hold || AT(int,hold,w_action+w_atype)!=w_wait || !wait_active_action(hold))
             return DK2ML_CALL_ORIGINAL;
-        }
-    } else if (code!=w_waitcode || !InterlockedCompareExchange(&wait_aim_recovering[id],0,0) ||
-               !wait_pie_aim_action(human,hold)) return DK2ML_CALL_ORIGINAL;
+        uint32_t id=AT(uint32_t,hold,off_id);
+        if (id>=WAIT_ENTITY_LIMIT ||
+            InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
+            return DK2ML_CALL_ORIGINAL;
+        int code=AT(int,hold,w_action+w_code);
+        if (wait_is_coordination_code(code)) {
+            ContactPoint direction;
+            if (!wait_pie_aim_direction(human,hold,&direction)) return DK2ML_CALL_ORIGINAL;
+            ContactPoint goal=AT(ContactPoint,human,WAIT_AIM_DIRECTION+0x18);
+            float dx=goal.x-direction.x,dy=goal.y-direction.y,dz=goal.z-direction.z;
+            if (dx*dx+dy*dy+dz*dz>0.0004f) {
+                // Combat left a different aim goal. Start the native blend once
+                // the operator is free to aim at the pie again.
+                wait_aim_in_direction(human,&direction);
+                return DK2ML_CALL_ORIGINAL;
+            }
+        } else if (code!=w_waitcode || !InterlockedCompareExchange(&wait_aim_recovering[id],0,0) ||
+                   !wait_pie_aim_action(human,hold)) return DK2ML_CALL_ORIGINAL;
+    }
 
     // The native orientation update otherwise replaces settled aim and head
     // goals with travel direction, even while the pie owns the look lock.
@@ -159,10 +235,11 @@ static void wait_aim_init(void) {
     void *direction=api->ResolveSymbol("sActionWP::GetLookAtDir");
     void *aim=api->ResolveSymbol("Human_Server::CmdAimInDirection");
     void *orientation=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
+    void *release=api->ResolveSymbol("ActionWP_Server::DisableGoCode");
     static const unsigned char fallback_branch[]={0xf6,0x83,0xfc,0x01,0,0,0x14};
     if ((uintptr_t)timer!=wait_pie_image+0x298b10 || (uintptr_t)owner!=wait_pie_image+0x294ad0 ||
         (uintptr_t)direction!=wait_pie_image+0x1e7ba0 || (uintptr_t)aim!=wait_pie_image+0x2aed20 ||
-        (uintptr_t)orientation!=wait_pie_image+0x2a8fe0 ||
+        (uintptr_t)orientation!=wait_pie_image+0x2a8fe0 || (uintptr_t)release!=wait_pie_image+0x298c50 ||
         memcmp((const void *)(wait_pie_image+0x2a97d4),fallback_branch,sizeof fallback_branch) ||
         w_clear!=0x50 ||
         api->GetFieldOffset("Human_Server","m_moveFlags")!=WAIT_MOVE_FLAGS ||
@@ -186,7 +263,9 @@ static void wait_aim_init(void) {
     wait_aim_ready=api->CreateSafeHook(timer,wait_aim_pre,wait_aim_post,NULL)==DK2ML_OK &&
                    api->EnableHook(timer)==DK2ML_OK &&
                    api->CreateSafeHook(orientation,wait_aim_orientation_pre,wait_aim_orientation_post,NULL)==DK2ML_OK &&
-                   api->EnableHook(orientation)==DK2ML_OK;
+                   api->EnableHook(orientation)==DK2ML_OK &&
+                   api->CreateSafeHook(release,wait_aim_release_pre,wait_aim_release_post,NULL)==DK2ML_OK &&
+                   api->EnableHook(release)==DK2ML_OK;
     api->Log("Wait for Clear: pie aim handoff %s",wait_aim_ready?"ready":"unavailable");
 }
 #else

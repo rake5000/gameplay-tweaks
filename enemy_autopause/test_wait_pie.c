@@ -13,13 +13,14 @@ typedef struct {float x,y,z;} ContactPoint;
 #define GAMEPLAY_SUITE_BUILD 1
 static const DK2ML_API *api;
 static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return false; }
-static int off_id=0x10,off_origin=0x6c,off_health=0x28;
+static int off_id=0x10,off_origin=0x6c,off_health=0x28,off_time=0;
 static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
 static int w_list=8,w_count=0x10,w_index=0x14;
 static int w_atype=0,w_code=0x38,w_wpindex=0x48,w_origin=0x3c,w_clear=0x50;
 static unsigned w_action_size=0x54;
 static int64_t w_wait=7,w_waitcode=5,w_codes[4]={1,2,3,4};
-static void *server=(void *)1,**server_slot=&server;
+static uint32_t server_time;
+static void *server=&server_time,**server_slot=&server;
 static bool paused;
 static bool single_player(void *s) { return s==server; }
 static bool is_paused(void *s) { assert(s==server); return paused; }
@@ -199,6 +200,40 @@ static void test_wait_aim_completion(void) {
     puts("automatic Wait for Clear aim handoff and combat priority passed");
 }
 
+static void test_wait_aim_sync_release(void) {
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=8;
+    AT(uint32_t,human,off_id)=30;
+    AT(int,hold,w_action+w_code)=1;
+    AT(int,queued,w_action+w_atype)=WAIT_SYNC_ACTION;
+    AT(uint32_t,queued,off_id)=46;
+    InterlockedExchangePointer(&wait_auto_actions[AT(uint32_t,hold,off_id)],hold);
+    layout(hold,queued,8,10);
+    items[2]=pie;
+    DK2ML_Regs release={.rcx=(uintptr_t)hold};
+    wait_aim_release_pre(&release,NULL);
+    AT(int,hold,w_action+w_code)=0;
+    wait_aim_release_post(&release,NULL);
+
+    DK2ML_Regs orientation={.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==(8|WAIT_AIM_IN_DIR));
+    wait_aim_orientation_post(&orientation,NULL);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==8);
+
+    layout(queued,pie,8,10);
+    orientation=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(orientation.scratch[0]);
+    wait_aim_orientation_post(&orientation,NULL);
+
+    server_time=WAIT_SYNC_AIM_MS+1;
+    orientation=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(!orientation.scratch[0]);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==8);
+    puts("automatic coordination aim survives the native sync handoff");
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -259,5 +294,6 @@ int main(void) {
     assert(!wait_is_automatic(hold));
     puts("automatic hold creation, pie preservation and collision ordering passed");
     test_wait_aim_completion();
+    test_wait_aim_sync_release();
     return 0;
 }
