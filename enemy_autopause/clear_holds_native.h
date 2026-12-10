@@ -5,11 +5,13 @@
 
 enum { CLEAR_UPDATE_GAME = 0x2d35e0, CLEAR_UPDATE_RETURN = 0x2d3530, CLEAR_DISABLE_CODE = 0x298c50 };
 static bool clear_holds_ready;
+static bool clear_automatic_only_available;
 static uintptr_t clear_image;
 static DeleteActionWaypoint clear_delete_waypoint;
 static void (*clear_disable_code)(void *);
 static SRWLOCK clear_lock=SRWLOCK_INIT;
 static void *clear_pending_server,*clear_completed_server;
+static bool clear_pending_automatic_only,clear_completed_automatic_only;
 static bool clear_controllable[WAIT_ENTITY_LIMIT];
 
 static void clear_holds_reset(void) {
@@ -19,15 +21,16 @@ static void clear_holds_reset(void) {
     ReleaseSRWLockExclusive(&clear_lock);
 }
 
-static bool clear_holds_confirm(void *server) {
+static bool clear_holds_confirm(void *server,bool *automatic_only) {
     AcquireSRWLockExclusive(&clear_lock);
-    bool completed=clear_completed_server==server;
+    bool completed=server && clear_completed_server==server;
+    if(completed && automatic_only)*automatic_only=clear_completed_automatic_only;
     clear_completed_server=NULL;
     ReleaseSRWLockExclusive(&clear_lock);
     return completed;
 }
 
-static void clear_holds_queue(void *server) {
+static void clear_holds_queue(void *server,bool automatic_only) {
     AcquireSRWLockExclusive(&clear_lock);
     wait_cancel_creation_requests();
     memset(clear_controllable,0,sizeof clear_controllable);
@@ -40,10 +43,39 @@ static void clear_holds_queue(void *server) {
         if(id && id<WAIT_ENTITY_LIMIT)clear_controllable[id]=true;
     }
     clear_pending_server=server;
+    clear_pending_automatic_only=automatic_only;
     ReleaseSRWLockExclusive(&clear_lock);
 }
 
-static void clear_holds_for_owner(void *human,uint32_t id) {
+// Track player edits separately so the pie-aim hooks retain their origin record.
+static bool clear_is_unedited_automatic(void *waypoint) {
+    uint32_t id=AT(uint32_t,waypoint,off_id);
+    return id<WAIT_ENTITY_LIMIT &&
+           InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==waypoint &&
+           !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
+}
+
+static int clear_code_edit_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *waypoint=(void *)(uintptr_t)regs->rcx;
+    if(clear_is_unedited_automatic(waypoint)) {
+        regs->scratch[0]=regs->rcx;
+        regs->scratch[1]=(uint32_t)AT(int,waypoint,w_action+w_code);
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void clear_code_edit_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *waypoint=(void *)(uintptr_t)regs->scratch[0];
+    if(waypoint && AT(int,waypoint,w_action+w_code)!=(int)regs->scratch[1] &&
+       clear_is_unedited_automatic(waypoint)) {
+        uint32_t id=AT(uint32_t,waypoint,off_id);
+        InterlockedExchange(&wait_manual_code_edits[id],1);
+    }
+}
+
+static void clear_holds_for_owner(void *human,uint32_t id,bool automatic_only) {
     void *actions=(unsigned char *)human+w_actions;
     int count=AT(int,actions,w_count);
     void **items=AT(void **,actions,w_list);
@@ -59,7 +91,9 @@ static void clear_holds_for_owner(void *human,uint32_t id) {
         int code=AT(int,action,w_code);
         if(code!=w_waitcode && code!=w_codes[0] && code!=w_codes[1] &&
            code!=w_codes[2] && code!=w_codes[3])continue;
-        if(AT(int,action,w_atype)==w_wait)clear_delete_waypoint(human,waypoint);
+        bool standalone=AT(int,action,w_atype)==w_wait;
+        if(automatic_only && (!standalone || !clear_is_unedited_automatic(waypoint)))continue;
+        if(standalone)clear_delete_waypoint(human,waypoint);
         else clear_disable_code(waypoint);
     }
 }
@@ -81,9 +115,11 @@ static int clear_holds_server_pre(DK2ML_Regs *regs,void *user) {
                 node=AT(void *,node,w_next);
                 if(!human || AT(int,human,w_type)!=w_good)continue;
                 uint32_t id=AT(uint32_t,human,off_id);
-                if(id<WAIT_ENTITY_LIMIT && clear_controllable[id])clear_holds_for_owner(human,id);
+                if(id<WAIT_ENTITY_LIMIT && clear_controllable[id])
+                    clear_holds_for_owner(human,id,clear_pending_automatic_only);
             }
             clear_completed_server=server;
+            clear_completed_automatic_only=clear_pending_automatic_only;
         }
     }
     ReleaseSRWLockExclusive(&clear_lock);
@@ -122,12 +158,26 @@ static bool clear_holds_init(void) {
     bool installed=api->CreateSafeHook(update,clear_holds_server_pre,NULL,NULL)==DK2ML_OK &&
                    api->EnableHook(update)==DK2ML_OK;
     api->Log("Clear Wait for Clear and go-codes: 114-B hook %s",installed?"ready":"unavailable");
+    if(installed) {
+        void *edit=api->ResolveSymbol("ActionWP_Server::OnClientChangedAction");
+        static const unsigned char edit_entry[]={0x48,0x8b,0xc4,0x55,0x57,0x48,0x8d,0x68,0xa1};
+        static const unsigned char receive_edit[]={0x48,0x8b,0x54,0x24,0x28,0xe9,0x8c,0x06,0,0};
+        clear_automatic_only_available=(uintptr_t)edit==clear_image+0x294790 &&
+            !memcmp(edit,edit_entry,sizeof edit_entry) &&
+            !memcmp((const void *)(clear_image+0x2940fa),receive_edit,sizeof receive_edit) &&
+            api->CreateSafeHook(edit,clear_code_edit_pre,clear_code_edit_post,NULL)==DK2ML_OK &&
+            api->EnableHook(edit)==DK2ML_OK;
+        api->Log("Automatic-only hold clearing: 114-B client edit hook %s",
+                 clear_automatic_only_available?"ready":"unavailable");
+    }
     return installed;
 }
 #else
-static bool clear_holds_ready;
+static bool clear_holds_ready,clear_automatic_only_available;
 static void clear_holds_reset(void) {}
-static bool clear_holds_confirm(void *server) { (void)server; return false; }
-static void clear_holds_queue(void *server) { (void)server; }
+static bool clear_holds_confirm(void *server,bool *automatic_only) {
+    (void)server;(void)automatic_only;return false;
+}
+static void clear_holds_queue(void *server,bool automatic_only) { (void)server;(void)automatic_only; }
 static bool clear_holds_init(void) { return false; }
 #endif

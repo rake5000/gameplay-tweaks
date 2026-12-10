@@ -29,6 +29,7 @@ static void wait_cancel_creation_requests(void) {
     InterlockedIncrement(&wait_creation_generation);
 }
 static void *volatile wait_auto_actions[WAIT_ENTITY_LIMIT];
+static volatile LONG wait_manual_code_edits[WAIT_ENTITY_LIMIT];
 static volatile LONG wait_auto_recorded;
 static volatile LONG wait_aim_recovering[WAIT_ENTITY_LIMIT];
 
@@ -86,6 +87,7 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
     uint32_t id=AT(uint32_t,entity,off_id);
     if (id<WAIT_ENTITY_LIMIT) {
         InterlockedExchange(&wait_aim_recovering[id], 0);
+        InterlockedExchange(&wait_manual_code_edits[id], 0);
         InterlockedExchangePointer(&wait_auto_actions[id], regs->scratch[0] ? entity : NULL);
         if (regs->scratch[0]) InterlockedExchange(&wait_auto_recorded, 1);
     }

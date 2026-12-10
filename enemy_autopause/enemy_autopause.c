@@ -23,6 +23,7 @@ static bool enabled=true, baseline=true;
 static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.default_modifiers=GT_CTRL};
 static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
 static GT_Hotkey clear_hotkey={.default_key='V',.default_modifiers=GT_ALT};
+static bool clear_automatic_only;
 static bool sound_enabled=true,text_enabled=CONTACT_TEXT_DEFAULT,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
@@ -101,8 +102,8 @@ static void normalize_contact_settings(void) {
 }
 static void save(void) {
     normalize_contact_settings();
-    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut"};
-    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,framing_mode!=FRAME_ENEMY_ONLY,auto_zoom_out};
+    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut",L"ClearAutomaticOnly"};
+    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,framing_mode!=FRAME_ENEMY_ONLY,auto_zoom_out,clear_automatic_only};
     bool ok=settings[0]!=0;
     for(unsigned i=0;i<sizeof values/sizeof values[0] && settings[0];i++)
         if(!WritePrivateProfileStringW(L"AutoPause",keys[i],values[i]?L"1":L"0",settings))ok=false;
@@ -180,6 +181,8 @@ static void draw_module_settings(void) {
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
     if(clear_holds_ready)
         gt_draw_binding_at(&clear_hotkey,"Clear Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);
+    if(clear_automatic_only_available &&
+       imgui_checkbox("Clear automatic holds only",&clear_automatic_only))save();
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
@@ -195,6 +198,7 @@ static void reset_module_settings(void){
  text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
  if(clear_holds_ready)gt_hotkey_reset(&clear_hotkey);
+ clear_automatic_only=false;
  framing_mode=CONTACT_FRAMING_DEFAULT;
  resume_lockout_seconds=resume_lockout_default;
  coord_radius=CONTACT_RADIUS_DEFAULT;coord_extra=coord_teammate_m=CONTACT_TRAVEL_DEFAULT;coord_code=CONTACT_CODE_DEFAULT;
@@ -408,9 +412,15 @@ static void frame(const DK2ML_Event *event,void *user) {
     int32_t now=AT(int32_t,server,off_time);
     if (client!=last_client || now<last_time) reset();
     last_client=client; last_time=now;
+    if(clear_pressed && clear_automatic_only && !clear_automatic_only_available) {
+        snprintf(notification,sizeof notification,"Automatic-only hold clearing unavailable");
+        notification_is_contact=false;
+        notification_until=GetTickCount64()+2000;
+        clear_pressed=false;
+    }
     if(clear_pressed) {
         wait_count=0;
-        clear_holds_queue(server);
+        clear_holds_queue(server,clear_automatic_only);
     } else if(enabled && wait_enabled)wait_apply();
     else wait_count=0;
     bool seed=baseline || !enabled;
@@ -474,8 +484,10 @@ static void frame(const DK2ML_Event *event,void *user) {
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
     }
-    if(clear_holds_ready && clear_holds_confirm(server)) {
-        snprintf(notification,sizeof notification,"Wait for Clear and go-codes cleared");
+    bool automatic_only;
+    if(clear_holds_ready && clear_holds_confirm(server,&automatic_only)) {
+        snprintf(notification,sizeof notification,"%s",automatic_only?
+                 "Automatic Wait for Clear and go-codes cleared":"Wait for Clear and go-codes cleared");
         notification_is_contact=false;
         notification_until=GetTickCount64()+2000;
     }
@@ -584,6 +596,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         coord_code=(int)GetPrivateProfileIntW(L"AutoPause",L"CoordinationCode",CONTACT_CODE_DEFAULT,settings);
         if(coord_code<0 || coord_code>3)coord_code=CONTACT_CODE_DEFAULT;
         wait_enabled=GetPrivateProfileIntW(L"AutoPause",L"WaitForClear",1,settings)!=0;
+        clear_automatic_only=GetPrivateProfileIntW(L"AutoPause",L"ClearAutomaticOnly",0,settings)!=0;
         pan_enabled=GetPrivateProfileIntW(L"AutoPause",L"PanCamera",1,settings)!=0;
         framing_mode=contact_saved_framing((int)GetPrivateProfileIntW(L"AutoPause",L"CameraFramingMode",-1,settings),
             (int)GetPrivateProfileIntW(L"AutoPause",L"KeepSpotterInFrame",-1,settings));
@@ -642,6 +655,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear Wait for Clear and go-codes key",
                                  "Clear Wait for Clear and go-codes modifiers"))return 6;
+    }
+    if(clear_automatic_only_available) {
+        DK2ML_Option scope={0};
+        scope.structSize=sizeof scope;scope.type=DK2ML_OPTION_BOOL;
+        scope.label="Clear automatic holds only";
+        scope.tooltip="Limits the clear hotkey to Gameplay Tweaks holds. Editing their go-code makes them manual.";
+        scope.value=&clear_automatic_only;scope.onChange=changed;
+        if(api->AddOption(&scope)!=DK2ML_OK)return 6;
     }
     contact_chime(chime);
     contact_denial_sound(denied_sound);

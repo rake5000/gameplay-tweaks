@@ -188,3 +188,7 @@ Remove temporary pie lifecycle, automatic hold creation, and facing traces. In-g
 ## Rake5000 Gameplay Tweaks 0.4.49-dev
 
 Alt+V clears active and queued Wait for Clear and Alpha through Delta go-codes for controllable friendly troopers in 114-B single-player missions. It preserves attached actions and paths, cancels pending automatic holds, and works while paused or unpaused. Rebind it in Modloader or the in-mission Pause On Contact settings.
+
+## Rake5000 Gameplay Tweaks 0.4.50-dev
+
+Enable **Clear automatic holds only** in Modloader or the in-mission Pause On Contact settings to limit the clear hotkey to active and queued holds placed by Gameplay Tweaks. Changing the go-code on an automatic hold makes it manual for clearing. Reset restores the default clear-all behavior. The automatic-only confirmation is “Automatic Wait for Clear and go-codes cleared”.
