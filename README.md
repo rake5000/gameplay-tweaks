@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.48-dev.
+Rake5000's native Door Kickers 2 gameplay improvements. Version: 0.4.48.
 
 ## Compatibility
 
@@ -184,3 +184,8 @@ Preserve pie aim through the release of an automatic coordination hold and its n
 ## 0.4.48-dev
 
 Remove temporary pie lifecycle, automatic hold creation, and facing traces. In-game testing of 0.4.47-dev on 114-B confirmed that the non-spotter kept the active pie and its aim through automatic Alpha release and native synchronization.
+
+## 0.4.48
+
+- Automatic Wait for Clear and coordination preserve active pie points and keep troopers aimed through the automatic go-code release.
+- Troopers can walk or crouch-walk along planned routes during stationary grenade throws. Queued Run and Crouch changes take effect after the throw.
