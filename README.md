@@ -192,3 +192,7 @@ Alt+V clears active and queued Wait for Clear and Alpha through Delta go-codes f
 ## Rake5000 Gameplay Tweaks 0.4.50-dev
 
 Enable **Clear automatic holds only** in Modloader or the in-mission Pause On Contact settings to limit the clear hotkey to active and queued holds placed by Gameplay Tweaks. Changing the go-code on an automatic hold makes it manual for clearing. Reset restores the default clear-all behavior. The automatic-only confirmation is “Automatic Wait for Clear and go-codes cleared”.
+
+## Rake5000 Gameplay Tweaks 0.4.51-dev
+
+Automatic-only hold clearing shares Moving Suppression’s existing 114-B waypoint edit hook. This keeps the option available when both features load in the combined plugin.

@@ -707,8 +707,15 @@ bool suppression_113_collision_dispatch(uintptr_t a,uintptr_t h) {
 }
 #include "native_113.h"
 #include "native_114_b.h"
+#ifdef GAMEPLAY_SUITE_BUILD
+void gameplay_clear_code_edit_pre(DK2ML_Regs *regs);
+void gameplay_clear_code_edit_post(DK2ML_Regs *regs);
+#endif
 static int changed_action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;
+#ifdef GAMEPLAY_SUITE_BUILD
+    if(game_114_b)gameplay_clear_code_edit_pre(r);
+#endif
     r->scratch[0]=editing_action;
     if(managed(a)) {
         editing_action=a;
@@ -719,6 +726,9 @@ static int changed_action_pre(DK2ML_Regs *r,void *user) {
 }
 static void changed_action_post(DK2ML_Regs *r,void *user) {
     (void)user;editing_action=r->scratch[0];
+#ifdef GAMEPLAY_SUITE_BUILD
+    if(game_114_b)gameplay_clear_code_edit_post(r);
+#endif
 }
 /* 1.12 Net_ReceiveEvent tail-calls OnClientChangedAction for event 0x15;
    in 1.13 the same handler is inlined in Net_ReceiveEvent. Scope the legacy

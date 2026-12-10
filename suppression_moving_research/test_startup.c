@@ -1,5 +1,17 @@
 #include <assert.h>
+#define GAMEPLAY_SUITE_BUILD 1
 #include "moving_suppression.c"
+
+static unsigned clear_edit_pre_calls,clear_edit_post_calls;
+void gameplay_clear_code_edit_pre(DK2ML_Regs *regs) {
+    ++clear_edit_pre_calls;
+    regs->scratch[2]=regs->rcx;
+}
+
+void gameplay_clear_code_edit_post(DK2ML_Regs *regs) {
+    assert(regs->scratch[2]==regs->rcx);
+    ++clear_edit_post_calls;
+}
 
 static unsigned char human[0x1600],action[0x200],next_action[0x200],weapon[0x100],sidearm[0x100],template[0x300];
 static uintptr_t actions[2],human_vtable[2];
@@ -325,10 +337,32 @@ static void area_shot_radius(void) {
     puts("Native area-shot target: PASS (0.1m and 0.9m, other fields preserved, original radius restored).");
 }
 
+static void shared_114_b_waypoint_edit(void) {
+    setup();
+    uintptr_t waypoint=(uintptr_t)action;
+    U32(waypoint,0x13c)=7;
+    editing_action=(uintptr_t)next_action;
+    DK2ML_Regs regs={.rcx=waypoint};
+    game_114_b=true;
+    assert(changed_action_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(regs.scratch[0]==(uintptr_t)next_action && regs.scratch[2]==waypoint);
+    changed_action_post(&regs,NULL);
+    assert(editing_action==(uintptr_t)next_action);
+    assert(clear_edit_pre_calls==1 && clear_edit_post_calls==1);
+    game_114_b=false;
+    regs=(DK2ML_Regs){.rcx=waypoint};
+    changed_action_pre(&regs,NULL);
+    changed_action_post(&regs,NULL);
+    assert(clear_edit_pre_calls==1 && clear_edit_post_calls==1);
+    editing_action=0;
+    puts("114-B waypoint edits reach both suppression and automatic hold tracking through one hook");
+}
+
 int main(void) {
     area_shot_radius();
     stepped_settings();active_arc_rendering();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
+    shared_114_b_waypoint_edit();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
 }

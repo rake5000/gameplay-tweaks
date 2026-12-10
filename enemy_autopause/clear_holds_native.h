@@ -5,7 +5,6 @@
 
 enum { CLEAR_UPDATE_GAME = 0x2d35e0, CLEAR_UPDATE_RETURN = 0x2d3530, CLEAR_DISABLE_CODE = 0x298c50 };
 static bool clear_holds_ready;
-static bool clear_automatic_only_available;
 static uintptr_t clear_image;
 static DeleteActionWaypoint clear_delete_waypoint;
 static void (*clear_disable_code)(void *);
@@ -55,20 +54,19 @@ static bool clear_is_unedited_automatic(void *waypoint) {
            !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
 }
 
-static int clear_code_edit_pre(DK2ML_Regs *regs,void *user) {
-    (void)user;
+// Moving Suppression owns the native hook and uses scratch[0] and [1].
+void gameplay_clear_code_edit_pre(DK2ML_Regs *regs) {
+    if(!clear_holds_ready)return;
     void *waypoint=(void *)(uintptr_t)regs->rcx;
     if(clear_is_unedited_automatic(waypoint)) {
-        regs->scratch[0]=regs->rcx;
-        regs->scratch[1]=(uint32_t)AT(int,waypoint,w_action+w_code);
+        regs->scratch[2]=regs->rcx;
+        regs->scratch[3]=(uint32_t)AT(int,waypoint,w_action+w_code);
     }
-    return DK2ML_CALL_ORIGINAL;
 }
 
-static void clear_code_edit_post(DK2ML_Regs *regs,void *user) {
-    (void)user;
-    void *waypoint=(void *)(uintptr_t)regs->scratch[0];
-    if(waypoint && AT(int,waypoint,w_action+w_code)!=(int)regs->scratch[1] &&
+void gameplay_clear_code_edit_post(DK2ML_Regs *regs) {
+    void *waypoint=(void *)(uintptr_t)regs->scratch[2];
+    if(waypoint && AT(int,waypoint,w_action+w_code)!=(int)regs->scratch[3] &&
        clear_is_unedited_automatic(waypoint)) {
         uint32_t id=AT(uint32_t,waypoint,off_id);
         InterlockedExchange(&wait_manual_code_edits[id],1);
@@ -158,22 +156,13 @@ static bool clear_holds_init(void) {
     bool installed=api->CreateSafeHook(update,clear_holds_server_pre,NULL,NULL)==DK2ML_OK &&
                    api->EnableHook(update)==DK2ML_OK;
     api->Log("Clear Wait for Clear and go-codes: 114-B hook %s",installed?"ready":"unavailable");
-    if(installed) {
-        void *edit=api->ResolveSymbol("ActionWP_Server::OnClientChangedAction");
-        static const unsigned char edit_entry[]={0x48,0x8b,0xc4,0x55,0x57,0x48,0x8d,0x68,0xa1};
-        static const unsigned char receive_edit[]={0x48,0x8b,0x54,0x24,0x28,0xe9,0x8c,0x06,0,0};
-        clear_automatic_only_available=(uintptr_t)edit==clear_image+0x294790 &&
-            !memcmp(edit,edit_entry,sizeof edit_entry) &&
-            !memcmp((const void *)(clear_image+0x2940fa),receive_edit,sizeof receive_edit) &&
-            api->CreateSafeHook(edit,clear_code_edit_pre,clear_code_edit_post,NULL)==DK2ML_OK &&
-            api->EnableHook(edit)==DK2ML_OK;
-        api->Log("Automatic-only hold clearing: 114-B client edit hook %s",
-                 clear_automatic_only_available?"ready":"unavailable");
-    }
+    // Suite initialization has already installed Moving Suppression's
+    // validated 114-B client-edit hook. Use its callbacks for edit tracking.
+    if(installed)api->Log("Automatic-only hold clearing: shared 114-B client edit hook ready");
     return installed;
 }
 #else
-static bool clear_holds_ready,clear_automatic_only_available;
+static bool clear_holds_ready;
 static void clear_holds_reset(void) {}
 static bool clear_holds_confirm(void *server,bool *automatic_only) {
     (void)server;(void)automatic_only;return false;

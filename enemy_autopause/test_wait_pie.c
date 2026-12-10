@@ -362,18 +362,20 @@ static void test_clear_holds(void) {
     }
     assert(clear_is_unedited_automatic(markers[0]));
     DK2ML_Regs edit={.rcx=(uintptr_t)markers[2]};
-    assert(clear_code_edit_pre(&edit,NULL)==DK2ML_CALL_ORIGINAL);
-    clear_code_edit_post(&edit,NULL); // An unchanged or rejected edit.
+    edit.scratch[0]=123;edit.scratch[1]=456;
+    gameplay_clear_code_edit_pre(&edit);
+    gameplay_clear_code_edit_post(&edit); // An unchanged or rejected edit.
+    assert(edit.scratch[0]==123 && edit.scratch[1]==456);
     assert(clear_is_unedited_automatic(markers[2]));
     edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
-    assert(clear_code_edit_pre(&edit,NULL)==DK2ML_CALL_ORIGINAL);
+    gameplay_clear_code_edit_pre(&edit);
     AT(int,markers[4],w_action+w_code)=2;
-    clear_code_edit_post(&edit,NULL);
+    gameplay_clear_code_edit_post(&edit);
     assert(!clear_is_unedited_automatic(markers[4]));
     edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
-    clear_code_edit_pre(&edit,NULL);
+    gameplay_clear_code_edit_pre(&edit);
     AT(int,markers[4],w_action+w_code)=1; // Changing back stays manual.
-    clear_code_edit_post(&edit,NULL);
+    gameplay_clear_code_edit_post(&edit);
     assert(!clear_is_unedited_automatic(markers[4]));
     assert(InterlockedCompareExchangePointer(&wait_auto_actions[52],NULL,NULL)==markers[4]);
 

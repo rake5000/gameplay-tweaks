@@ -181,7 +181,7 @@ static void draw_module_settings(void) {
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
     if(clear_holds_ready)
         gt_draw_binding_at(&clear_hotkey,"Clear Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);
-    if(clear_automatic_only_available &&
+    if(clear_holds_ready &&
        imgui_checkbox("Clear automatic holds only",&clear_automatic_only))save();
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
@@ -412,12 +412,6 @@ static void frame(const DK2ML_Event *event,void *user) {
     int32_t now=AT(int32_t,server,off_time);
     if (client!=last_client || now<last_time) reset();
     last_client=client; last_time=now;
-    if(clear_pressed && clear_automatic_only && !clear_automatic_only_available) {
-        snprintf(notification,sizeof notification,"Automatic-only hold clearing unavailable");
-        notification_is_contact=false;
-        notification_until=GetTickCount64()+2000;
-        clear_pressed=false;
-    }
     if(clear_pressed) {
         wait_count=0;
         clear_holds_queue(server,clear_automatic_only);
@@ -656,7 +650,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear Wait for Clear and go-codes key",
                                  "Clear Wait for Clear and go-codes modifiers"))return 6;
     }
-    if(clear_automatic_only_available) {
+    if(clear_holds_ready) {
         DK2ML_Option scope={0};
         scope.structSize=sizeof scope;scope.type=DK2ML_OPTION_BOOL;
         scope.label="Clear automatic holds only";
