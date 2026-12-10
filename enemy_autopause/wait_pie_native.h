@@ -182,7 +182,7 @@ static void wait_pie_init(void) {
         w_actions!=0x1528 || w_list!=8 || w_count!=0x10 ||
         w_route!=0x148 || w_points!=0x28 || w_index!=0x14 ||
         api->GetEnumValue("eGoCode","GOCODE_NONE",&w_no_code)!=DK2ML_OK || w_no_code!=0) {
-        api->Log("WAIT-TRACE 114-B independent holds unavailable: native contract mismatch");
+        api->Log("Wait for Clear: 114-B independent holds unavailable: native contract mismatch");
         return;
     }
     wait_trigger=(void (*)(void *))trigger;
@@ -193,7 +193,7 @@ static void wait_pie_init(void) {
         api->EnableHook(collision)==DK2ML_OK &&
         api->CreateSafeHook(create,wait_create_pre,wait_create_post,NULL)==DK2ML_OK &&
         api->EnableHook(create)==DK2ML_OK;
-    api->Log("WAIT-TRACE 114-B independent holds %s",wait_pie_ready?"ready":"unavailable");
+    api->Log("Wait for Clear: 114-B independent holds %s",wait_pie_ready?"ready":"unavailable");
 }
 #else
 static const bool wait_pie_ready=false;

@@ -88,8 +88,6 @@ static bool wait_send(void *client,uint32_t id,WaitPlacement placement,int code)
     if(wait_pie_ready)AT(int,action,WAIT_REQUEST_STATE)=AUTO_WAIT_REQUEST;
     void *packet=w_add_event(client,(int)w_event,(int)w_netall);
     if(!packet)return false;
-    api->Log("WAIT-TRACE create owner=%u code=%d index=%d point=(%.3f,%.3f,%.3f)",
-        id,code,placement.segment,(double)placement.point.x,(double)placement.point.y,(double)placement.point.z);
     w_write_bits(packet,0,1);w_serialize(action,packet);
     return true;
 }
