@@ -21,11 +21,16 @@ static unsigned w_action_size=0x54;
 static int64_t w_wait=7,w_waitcode=5,w_codes[4]={1,2,3,4};
 static uint32_t server_time;
 static void *server=&server_time,**server_slot=&server;
-static bool paused;
-static bool single_player(void *s) { return s==server; }
+static bool paused,co_op;
+static bool single_player(void *s) { return s==server && !co_op; }
 static bool is_paused(void *s) { assert(s==server); return paused; }
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
+static int w_ownerid=0x30,w_type=0x18,w_controllable=0x1c;
+static int w_head=0,w_next=8,w_owner=16,off_head=0,off_next=8,off_owner=16;
+static int64_t w_good=1;
+static void *human_list,*wait_server_list;
+#include "clear_holds_native.h"
 
 static _Alignas(8) unsigned char human[0x1540],pie[0x190],hold[0x190],queued[0x190];
 static void *items[3];
@@ -51,7 +56,7 @@ static void request(int code, bool automatic) {
     _Alignas(8) unsigned char action[0x54]={0};
     AT(int,action,w_atype)=7;
     AT(int,action,w_code)=code;
-    AT(int,action,WAIT_REQUEST_STATE)=automatic ? AUTO_WAIT_REQUEST : 31;
+    AT(int,action,WAIT_REQUEST_STATE)=automatic ? wait_creation_tag() : 31;
 
     DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
     create.r8=(uintptr_t)action;
@@ -234,6 +239,116 @@ static void test_wait_aim_sync_release(void) {
     puts("automatic coordination aim survives the native sync handoff");
 }
 
+static void fixture_clear_delete(void *owner,void *waypoint) {
+    void *actions=(unsigned char *)owner+w_actions;
+    int *count=&AT(int,actions,w_count);
+    void **waypoints=AT(void **,actions,w_list);
+    for(int i=0;i<*count;i++) {
+        if(waypoints[i]!=waypoint)continue;
+        assert(AT(int,waypoint,w_action+w_atype)==w_wait);
+        --*count;
+        memmove(waypoints+i,waypoints+i+1,(size_t)(*count-i)*sizeof *waypoints);
+        return;
+    }
+    assert(false);
+}
+
+static void fixture_clear_code(void *waypoint) {
+    assert(AT(int,waypoint,w_action+w_atype)!=w_wait);
+    AT(int,waypoint,w_action+w_code)=0;
+}
+
+typedef struct {void *head,*next,*owner;} HumanListNode;
+
+static void test_clear_holds(void) {
+    _Alignas(8) unsigned char units[3][0x1540]={0},client[3][0x20]={0};
+    _Alignas(8) unsigned char markers[9][0x190]={0};
+    HumanListNode clients[4]={0},servers[4]={0};
+    void *waypoints[3][7];
+    const int types[]={7,6,7,10,7,11,7,7,7};
+    const int codes[]={5,1,2,3,4,0,6,5,5};
+    for(unsigned i=0;i<3;i++) {
+        uint32_t id=i+1;
+        AT(uint32_t,units[i],off_id)=AT(uint32_t,client[i],off_id)=id;
+        AT(int,units[i],w_type)=i==2?2:1;
+        AT(bool,client[i],w_controllable)=i!=1;
+        AT(int,units[i],w_actions+w_count)=i?1:7;
+        AT(void **,units[i],w_actions+w_list)=waypoints[i];
+        unsigned next=i==2?0:i+2;
+        clients[i+1]=(HumanListNode){clients,&clients[next],client[i]};
+        servers[i+1]=(HumanListNode){servers,&servers[next],units[i]};
+    }
+    clients[0]=(HumanListNode){clients,&clients[1],NULL};
+    servers[0]=(HumanListNode){servers,&servers[1],NULL};
+    human_list=clients;
+    wait_server_list=servers;
+    for(unsigned i=0;i<9;i++) {
+        AT(int,markers[i],w_action+w_atype)=types[i];
+        AT(int,markers[i],w_action+w_code)=codes[i];
+        AT(uint32_t,markers[i],w_action+w_ownerid)=i<7?1:i-5;
+        if(i<7)waypoints[0][i]=markers[i];
+        else waypoints[i-6][0]=markers[i];
+    }
+    AT(unsigned,markers[0],w_action+w_flags)=2;  // Active Wait for Clear.
+    AT(unsigned,markers[1],w_action+w_flags)=2;  // Active pie with Alpha.
+    AT(uint32_t,markers[1],w_action+4)=81;
+    AT(ContactPoint,markers[3],w_action+8)=((ContactPoint){2,3,4});
+    AT(int,units[0],w_route+w_index)=12;
+    AT(uint32_t,markers[4],w_action+w_ownerid)=2; // Foreign marker in list.
+
+    assert(!clear_holds_init()); // No exact native build in fixture.
+    clear_holds_ready=true;
+    clear_image=wait_pie_image;
+    clear_delete_waypoint=fixture_clear_delete;
+    clear_disable_code=fixture_clear_code;
+    DK2ML_Regs update=args(CLEAR_UPDATE_RETURN,NULL);
+    update.rcx=(uintptr_t)server;
+    clear_holds_queue(server);
+    co_op=true;
+    assert(clear_holds_server_pre(&update,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
+    co_op=false;
+    clear_holds_queue(server);
+    clear_holds_reset();
+    clear_holds_server_pre(&update,NULL);
+    assert(!clear_holds_confirm(server));
+
+    int stale=wait_creation_tag();
+    paused=true;
+    clear_holds_queue(server);
+    _Alignas(8) unsigned char action[0x54]={0};
+    AT(int,action,w_atype)=7;
+    AT(int,action,w_code)=4;
+    AT(int,action,WAIT_REQUEST_STATE)=stale;
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)action;
+    assert(wait_create_pre(&create,NULL)==DK2ML_SKIP_ORIGINAL);
+    assert(AT(int,action,WAIT_REQUEST_STATE)==0);
+
+    update.stack[0]=clear_image+CLEAR_UPDATE_RETURN+1;
+    clear_holds_server_pre(&update,NULL);
+    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
+    update.stack[0]--;
+    clear_holds_server_pre(&update,NULL);
+    assert(clear_holds_confirm(server) && !clear_holds_confirm(server));
+    assert(AT(int,units[0],w_actions+w_count)==5);
+    assert(waypoints[0][0]==markers[1] && waypoints[0][1]==markers[3]);
+    assert(waypoints[0][2]==markers[4] && waypoints[0][3]==markers[5] && waypoints[0][4]==markers[6]);
+    assert(AT(int,units[0],w_route+w_index)==12);
+    assert(AT(int,markers[1],w_action+w_code)==0 && AT(uint32_t,markers[1],w_action+4)==81);
+    assert(AT(unsigned,markers[1],w_action+w_flags)==2);
+    assert(AT(int,markers[3],w_action+w_code)==0 && AT(ContactPoint,markers[3],w_action+8).z==4);
+    assert(AT(int,markers[4],w_action+w_code)==4 && AT(int,markers[6],w_action+w_code)==6);
+    assert(AT(int,units[1],w_actions+w_count)==1 && AT(int,units[2],w_actions+w_count)==1);
+
+    paused=false;
+    AT(int,markers[3],w_action+w_code)=4;
+    clear_holds_queue(server);
+    clear_holds_server_pre(&update,NULL);
+    assert(clear_holds_confirm(server) && AT(int,markers[3],w_action+w_code)==0);
+    puts("clear holds ownership, pause independence, payload preservation and request cancellation passed");
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -295,5 +410,6 @@ int main(void) {
     puts("automatic hold creation, pie preservation and collision ordering passed");
     test_wait_aim_completion();
     test_wait_aim_sync_release();
+    test_clear_holds();
     return 0;
 }

@@ -22,6 +22,7 @@ static const DK2ML_API *api;
 static bool enabled=true, baseline=true;
 static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.default_modifiers=GT_CTRL};
 static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
+static GT_Hotkey clear_hotkey={.default_key='V',.default_modifiers=GT_ALT};
 static bool sound_enabled=true,text_enabled=CONTACT_TEXT_DEFAULT,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
@@ -74,12 +75,14 @@ static int64_t running,badguy,disconnected,notice_flags;
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
 static bool single_player(void *server);
 #include "auto_wait_native.h"
+#include "clear_holds_native.h"
 #include "wait_aim_handoff.h"
 #include "partial_spotter_native.h"
 
 static void reset(void) {
     partial_reset();
     wait_pie_reset();
+    if(clear_holds_ready)clear_holds_reset();
     wait_count=0;
     denial_played=false;
     resume_guard=(ResumeGuard){0};
@@ -175,6 +178,8 @@ static void draw_module_settings(void) {
     gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
+    if(clear_holds_ready)
+        gt_draw_binding_at(&clear_hotkey,"Clear Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
@@ -189,6 +194,7 @@ static void reset_module_settings(void){
  enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
  text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
+ if(clear_holds_ready)gt_hotkey_reset(&clear_hotkey);
  framing_mode=CONTACT_FRAMING_DEFAULT;
  resume_lockout_seconds=resume_lockout_default;
  coord_radius=CONTACT_RADIUS_DEFAULT;coord_extra=coord_teammate_m=CONTACT_TRAVEL_DEFAULT;coord_code=CONTACT_CODE_DEFAULT;
@@ -378,6 +384,7 @@ static void frame(const DK2ML_Event *event,void *user) {
     bool menu=api->IsGameMenuOpen()!=0;
     bool pause_pressed=gt_hotkey_poll(&pause_hotkey,focused,menu);
     bool wait_pressed=gt_hotkey_poll(&wait_hotkey,focused,menu);
+    bool clear_pressed=clear_holds_ready && gt_hotkey_poll(&clear_hotkey,focused,menu);
     if(pause_pressed){enabled=!enabled;changed(NULL,NULL);}
     if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
@@ -401,7 +408,11 @@ static void frame(const DK2ML_Event *event,void *user) {
     int32_t now=AT(int32_t,server,off_time);
     if (client!=last_client || now<last_time) reset();
     last_client=client; last_time=now;
-    if(enabled && wait_enabled)wait_apply();else wait_count=0;
+    if(clear_pressed) {
+        wait_count=0;
+        clear_holds_queue(server);
+    } else if(enabled && wait_enabled)wait_apply();
+    else wait_count=0;
     bool seed=baseline || !enabled;
     bool trigger=false;
     unsigned contact_count=0;
@@ -443,7 +454,7 @@ static void frame(const DK2ML_Event *event,void *user) {
     // All contacts are recorded before sending ONE pause command. No repeated
     // toggles from multiple enemies or snapshots arriving while already paused.
     if (enabled && trigger && !is_paused(server) && focused && !api->IsGameMenuOpen()) {
-        if(wait_enabled)wait_collect(trigger_ids,trigger_count);
+        if(wait_enabled && !clear_pressed)wait_collect(trigger_ids,trigger_count);
         resume_guard_request(&resume_guard,(uintptr_t)server,GetTickCount64());
         denial_played=false;
         toggle_pause();
@@ -462,6 +473,11 @@ static void frame(const DK2ML_Event *event,void *user) {
             }
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
+    }
+    if(clear_holds_ready && clear_holds_confirm(server)) {
+        snprintf(notification,sizeof notification,"Wait for Clear and go-codes cleared");
+        notification_is_contact=false;
+        notification_until=GetTickCount64()+2000;
     }
 }
 static void map_loaded(const DK2ML_Event *event,void *user) {
@@ -535,7 +551,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         !field(&off_view,"Camera","m_matView") ||
         !field(&off_client_state,"sClient","state")) return 3;
     if(!wait_init())return 8;
-    wait_aim_init();
     if(api->GetTypeSize("Vector3")!=sizeof(ContactPoint) || api->GetTypeSize("Matrix")!=16*sizeof(float))return 3;
     init_native_framing();
     client_size=api->GetTypeSize("sClient");
@@ -620,6 +635,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     if(!gt_hotkey_add_options(api,&pause_hotkey,"Pause On Contact toggle key","Pause On Contact modifiers") ||
        !gt_hotkey_add_options(api,&wait_hotkey,"Automatic Wait for clear toggle key","Automatic Wait for clear modifiers"))return 6;
+    // Validate DisableGoCode before the pie-aim handoff hooks its entry.
+    clear_holds_ready=clear_holds_init();
+    wait_aim_init();
+    if(clear_holds_ready) {
+        gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
+        if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear Wait for Clear and go-codes key",
+                                 "Clear Wait for Clear and go-codes modifiers"))return 6;
+    }
     contact_chime(chime);
     contact_denial_sound(denied_sound);
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||

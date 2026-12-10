@@ -4,7 +4,7 @@
  * active look. Keep independent actions so a hold never edits the pie payload
  * or takes over an existing manual go-code. */
 enum {
-    AUTO_WAIT_REQUEST = 0x5257354b,
+    AUTO_WAIT_REQUEST = 0x52570000,
     WAIT_REQUEST_STATE = 0x4c, /* sActionWP::state, serialized as a VarInt */
     WAIT_CREATE_EVENT_RETURN = 0x2ac5b8,
     WAIT_REPLACE_ACTIVE_RETURN = 0x2bd03e,
@@ -19,6 +19,15 @@ static int w_flags;
 static int64_t w_no_code;
 static void (*wait_trigger)(void *);
 static _Thread_local void *wait_creating;
+static volatile LONG wait_creation_generation;
+
+static int wait_creation_tag(void) {
+    return AUTO_WAIT_REQUEST | (InterlockedCompareExchange(&wait_creation_generation,0,0)&0xffff);
+}
+
+static void wait_cancel_creation_requests(void) {
+    InterlockedIncrement(&wait_creation_generation);
+}
 static void *volatile wait_auto_actions[WAIT_ENTITY_LIMIT];
 static volatile LONG wait_auto_recorded;
 static volatile LONG wait_aim_recovering[WAIT_ENTITY_LIMIT];
@@ -52,12 +61,15 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_CREATE_EVENT_RETURN ||
         (uint8_t)regs->r9 || (uint8_t)regs->stack[5]) return DK2ML_CALL_ORIGINAL;
     void *action=(void *)(uintptr_t)regs->r8;
-    if (!action || AT(int,action,w_atype)!=w_wait ||
-        AT(int,action,WAIT_REQUEST_STATE)!=AUTO_WAIT_REQUEST) return DK2ML_CALL_ORIGINAL;
+    if (!action || AT(int,action,w_atype)!=w_wait) return DK2ML_CALL_ORIGINAL;
+    int tag=AT(int,action,WAIT_REQUEST_STATE);
+    if (((unsigned)tag&0xffff0000u)!=AUTO_WAIT_REQUEST) return DK2ML_CALL_ORIGINAL;
 
-    // Consume this request-only tag before native SetAction or replication.
+    // Consume the request-only tag before native SetAction or replication.
     AT(int,action,WAIT_REQUEST_STATE)=0;
     if (!*server_slot || !single_player(*server_slot)) return DK2ML_CALL_ORIGINAL;
+    // The native receiver ignores the return value at this guarded call site.
+    if (tag!=wait_creation_tag()) return DK2ML_SKIP_ORIGINAL;
     regs->scratch[0]=1;
     regs->scratch[1]=(uintptr_t)wait_creating;
     regs->scratch[2]=regs->rcx;
@@ -197,6 +209,7 @@ static void wait_pie_init(void) {
 }
 #else
 static const bool wait_pie_ready=false;
+static int wait_creation_tag(void) { return 0; }
 static void wait_pie_reset(void) {}
 static void wait_pie_init(void) {}
 #endif

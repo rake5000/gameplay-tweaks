@@ -8,6 +8,7 @@
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "native_site.h"
+#include "../gameplay_tweaks/delete_action_waypoint_114_b.h"
 #include "../gameplay_tweaks/waypoint_movement.h"
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
@@ -79,7 +80,7 @@ int pie_target_allowed(uintptr_t human,uintptr_t waypoint){
 }
 
 // 114-B: delete native commands on evacuation, rather than hiding or clearing the target.
-static void (*pie_delete_waypoint)(void*,void*);
+static DeleteActionWaypoint pie_delete_waypoint;
 static bool pie_evacuation_ready;
 static bool pie_is_look(unsigned type){return type>=4&&type<=6;}
 // Rescue sets Human_Server's runtime type to 4 before CleanupForInactive.
@@ -168,7 +169,6 @@ static bool pie_diag_bytes(uintptr_t address,const unsigned char *expected,size_
  return true;
 }
 static bool pie_bind_deletion(void){
- static const unsigned char deletion[]={0x48,0x89,0x6c,0x24,0x18,0x57,0x48,0x83,0xec,0x20,0x48,0x63,0x81,0x38,0x15,0x00,0x00};
  bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),0x2a2320);
  valid=pie_diag_field("Human_Server","m_actionWaypoints",0x1528)&&valid;
  valid=pie_diag_field("ActionWP_Server","m_action",0x13c)&&valid;
@@ -176,8 +176,9 @@ static bool pie_bind_deletion(void){
  valid=pie_diag_field("sActionWP","targetId",4)&&valid;
  valid=pie_diag_field("sActionWP","ownerId",0x30)&&valid;
  valid=pie_diag_field("sActionWP","flags",0x34)&&valid;
- valid=pie_diag_bytes(pie_image+0x2bdec0,deletion,sizeof deletion)&&valid;
- if(valid)pie_delete_waypoint=(void*)(pie_image+0x2bdec0);
+ uintptr_t address=pie_image+DELETE_ACTION_WAYPOINT_114_B;
+ valid=pie_diag_bytes(address,delete_action_waypoint_114_b_entry,sizeof delete_action_waypoint_114_b_entry)&&valid;
+ if(valid)pie_delete_waypoint=(DeleteActionWaypoint)address;
  return valid;
 }
 static bool pie_register_hook(const char *name,void *target,DK2ML_PreFn pre,DK2ML_PostFn post){

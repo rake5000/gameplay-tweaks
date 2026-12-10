@@ -184,3 +184,7 @@ Preserve pie aim through the release of an automatic coordination hold and its n
 ## 0.4.48-dev
 
 Remove temporary pie lifecycle, automatic hold creation, and facing traces. In-game testing of 0.4.47-dev on 114-B confirmed that the non-spotter kept the active pie and its aim through automatic Alpha release and native synchronization.
+
+## Rake5000 Gameplay Tweaks 0.4.49-dev
+
+Alt+V clears active and queued Wait for Clear and Alpha through Delta go-codes for controllable friendly troopers in 114-B single-player missions. It preserves attached actions and paths, cancels pending automatic holds, and works while paused or unpaused. Rebind it in Modloader or the in-mission Pause On Contact settings.

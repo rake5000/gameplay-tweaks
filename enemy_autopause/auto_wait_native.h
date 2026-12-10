@@ -85,7 +85,7 @@ static bool wait_send(void *client,uint32_t id,WaitPlacement placement,int code)
     AT(uint32_t,action,w_ownerid)=id;AT(int,action,w_wpindex)=placement.segment;
     placement.point.y=0.11f;AT(ContactPoint,action,w_origin)=placement.point;
     AT(ContactPoint,action,w_direction)=((ContactPoint){0,1,0});AT(int16_t,action,w_clear)=500;
-    if(wait_pie_ready)AT(int,action,WAIT_REQUEST_STATE)=AUTO_WAIT_REQUEST;
+    if(wait_pie_ready)AT(int,action,WAIT_REQUEST_STATE)=wait_creation_tag();
     void *packet=w_add_event(client,(int)w_event,(int)w_netall);
     if(!packet)return false;
     w_write_bits(packet,0,1);w_serialize(action,packet);
