@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.64-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.65-dev.
 
 ## Compatibility
 
@@ -230,3 +230,7 @@ Diagnostic-only candidate for the recurring #24 visible turn while an automatic 
 ## Rake5000 Gameplay Tweaks 0.4.64-dev
 
 Fix the diagnostic-only WaitFacingWindow aggregate initializers: all four nonzero initializers now explicitly initialize last_orientation, avoiding missing-field-initializer errors under -Wall -Wextra -Werror. No gameplay changes. Local build validation pending.
+
+## Rake5000 Gameplay Tweaks 0.4.65-dev
+
+Solid Characters: calculate soft-phasing resistance from relative intended movement on 114-B, using the existing native distance-budget hook, verified Human_Server::IsMoving and m_moveSpeed, and read-only peer waypoint prediction. Close formations retain shared speed; only excess forward movement is scaled. Expand candidate reach by peer budget. Hard core, engagement protection, retreat, leader priority, saved settings and legacy layouts are unchanged. Invalid peer prediction retains the old stationary-peer slowdown. Sequential entity updates can produce transient differences when peers start, stop, turn or meet blockers; in-game and multiplayer validation pending. Ticket #9. Wait for Clear diagnostics unchanged.

@@ -55,6 +55,36 @@ static inline PhaseResult phase_evaluate(Position a,Position b,Position other,
     if(phase_contact(a,b,other,hard)&&!(apart&&(allow_escape||leader)))return PHASE_BLOCKED;
     return hard>=outer||leader?PHASE_NORMAL:PHASE_SLOW;
 }
+/* Relative soft contact uses both predicted displacements. The hard core,
+   engagement and escape checks still use the original stationary-peer sweep. */
+static inline double phase_relative_fraction(Position a,Position b,Position other,
+                                             Position peer_end,double outer) {
+    double ax=(double)b.x-a.x,az=(double)b.z-a.z;
+    double bx=(double)peer_end.x-other.x,bz=(double)peer_end.z-other.z;
+    double x=(double)a.x-other.x,z=(double)a.z-other.z;
+    double dx=ax-bx,dz=az-bz,aa=ax*ax+az*az;
+    if(!(outer>0)||!isfinite(aa)||aa<1e-16||
+       !isfinite(x)||!isfinite(z)||!isfinite(dx)||!isfinite(dz)||
+       !isfinite(a.y)||!isfinite(b.y)||!isfinite(other.y)||!isfinite(peer_end.y)||
+       (fabs((double)a.y-other.y)>.8&&fabs((double)b.y-peer_end.y)>.8))return 0;
+    double rr=outer*outer,dot=x*dx+z*dz,dd=dx*dx+dz*dz;
+    // Already overlapping and not approaching: no resistance to separation.
+    if(x*x+z*z<rr&&dot>=0)return 0;
+    double t=dd>1e-16?fmax(0,fmin(1,-dot/dd)):0;
+    double sx=x+dx*t,sz=z+dz*t;
+    if(sx*sx+sz*sz>=rr)return 0;
+    return fmax(0,fmin(1,(dx*ax+dz*az)/aa));
+}
+static inline double phase_step_scale(Position a,Position b,Position other,
+        bool friendly,bool protect,PhaseAim own,PhaseAim their,int priority,bool allow_escape,
+        double outer,double core,double configured,bool peer_valid,double relative_fraction) {
+    PhaseResult old=phase_evaluate(a,b,other,friendly,protect,own,their,priority,allow_escape,outer,core);
+    if(old==PHASE_BLOCKED)return 0;
+    if(!peer_valid)return old==PHASE_SLOW?configured:1;
+    if(phase_hard_distance(friendly,protect,own,their,a,b,outer,core)>=outer||
+       (friendly&&priority>0&&phase_separating(a,b,other)))return 1;
+    return 1-(1-configured)*relative_fraction;
+}
 /* Native AdvanceAlongPath on 114-B consumes XZ distance, updates Y from
    the current waypoint, and stops at a waypoint with a nonzero wait.
    Predict on copies; never mutate the native path or advance its index. */

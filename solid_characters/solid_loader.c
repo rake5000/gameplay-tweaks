@@ -299,7 +299,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         option.label="Friendly solid core radius";option.tooltip="Prevent friendlies, including controlled NPCs, from moving through each other's solid core. Set to 0 to allow full slow phasing outside engagement protection.";
         option.value=&friendly_core_radius;option.min=core_min;option.max=radius_max;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.label="Phasing movement speed";option.tooltip="Percentage of normal movement speed while squeezing past another character. Lower values make squeezing more difficult.";
+        option.label="Phasing movement speed";option.tooltip="Percentage of relative movement speed while squeezing past another character. Characters moving together retain their shared movement speed.";
         option.value=&phasing_speed;option.min=phase_min;option.max=phase_max;option.format="%.0f%%";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
         option.type=DK2ML_OPTION_BOOL;option.label="Prevent squeezing during engagement (except retreating)";

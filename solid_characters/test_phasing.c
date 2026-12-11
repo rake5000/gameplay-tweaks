@@ -7,7 +7,41 @@ static const PhaseAim idle={0};
 static PhaseResult check(Position a,Position b,Position o,bool friendly,PhaseAim own,PhaseAim other,double core) {
     return phase_evaluate(a,b,o,friendly,true,own,other,0,true,.5,core);
 }
+static double relative_scale(Position a,Position b,Position o,Position peer_end) {
+    double fraction=phase_relative_fraction(a,b,o,peer_end,.5);
+    return phase_step_scale(a,b,o,false,true,idle,idle,0,true,.5,.2,.5,true,fraction);
+}
+static void test_relative(void) {
+    // Identical movement in close formation, both update orders.
+    assert(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.5f,0))==1);
+    assert(relative_scale(p(.3f,0),p(.5f,0),p(0,0),p(.2f,0))==1);
+    assert(relative_scale(p(0,0),p(.2f,0),p(0,.3f),p(.2f,.3f))==1);
+    // Faster actor retains shared velocity; slower actor is not penalized.
+    assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.4f,0))-.75)<1e-6);
+    assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.48f,0))-.95)<1e-6);
+    assert(relative_scale(p(.3f,0),p(.4f,0),p(0,0),p(.2f,0))==1);
+    // Stationary, opposing, separating, no contact, and a peer entering from
+    // beyond the original stationary sweep.
+    assert(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.3f,0))==.5);
+    assert(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.1f,0))==.5);
+    assert(relative_scale(p(0,0),p(-.2f,0),p(.3f,0),p(.3f,0))==1);
+    assert(relative_scale(p(0,0),p(.2f,0),p(0,1),p(.2f,1))==1);
+    assert(relative_scale(p(0,0),p(.2f,0),p(.9f,0),p(.3f,0))==.5);
+    assert(relative_scale(p(.9f,0),p(.3f,0),p(0,0),p(.2f,0))==.5);
+    assert(relative_scale(p(0,0),p(.2f,0),(Position){.3f,2,0},(Position){.1f,2,0})==1);
+    assert(phase_relative_fraction(p(0,0),p(0,0),p(.3f,0),p(.1f,0),.5)==0);
+    // Invalid/unavailable peer prediction retains the original soft speed,
+    // while no relative movement must never bypass the original hard rules.
+    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),false,true,idle,idle,0,true,.5,.2,.5,false,0)==.5);
+    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),true,true,idle,idle,0,true,.5,.2,.5,true,0)==0);
+    assert(phase_step_scale(p(0,0),p(.1f,0),p(.4f,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,0)==0);
+    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,1)==1);
+    assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0)==0);
+    assert(phase_step_scale(p(.55f,0),p(.4f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,1)==.5);
+    puts("Solid Characters: relative soft phasing and unchanged hard policy passed.");
+}
 int main(void) {
+    test_relative();
     assert(fabsf(phase_radius(.273f)-.25f)<.001f);
     assert(fabsf(phase_core(.37f,.25f)-.25f)<.001f);
     assert(phase_core(-1,.25f)==0);

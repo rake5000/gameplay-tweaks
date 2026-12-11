@@ -7,10 +7,12 @@ static float friendly_core_radius=.10f,phasing_speed=50;
 static const float core_min=0,phase_min=25,phase_max=75;
 static uintptr_t phase_return;
 static void *phase_humans;
+static bool (*phase_is_moving)(const void *);
 enum {
     PH_CONTROL=0x1520,PH_BRAIN=0x14c0,PH_BRAIN_OWNER=8,PH_BRAIN_TYPE=0x10,
     PH_PLAYER_BRAIN=2,PH_TARGET=0x58,PH_AIM=0x234,PH_AIM_NEXT=0x18,
-    PH_WAIT=0x24,PH_PARAMS=0x40,PH_LIST_HEAD=0,PH_LIST_NEXT=8,PH_LIST_OWNER=24
+    PH_WAIT=0x24,PH_PARAMS=0x40,PH_MOVE_SPEED=0x290,
+    PH_LIST_HEAD=0,PH_LIST_NEXT=8,PH_LIST_OWNER=24
 };
 static bool phase_read(const void *p,void *v,size_t n) {
     SIZE_T got=0;
@@ -48,15 +50,46 @@ static PhaseAim phase_aim(const unsigned char *h,Position origin) {
     }
     return aim;
 }
+typedef struct { bool friendly; PhaseAim own,their; int priority; } PhasePairPolicy;
+static PhasePairPolicy phase_pair_policy(const unsigned char *self,const unsigned char *other,
+        Position start,Position end,Position origin,bool stationary_contact) {
+    PhasePairPolicy p={0};
+    p.friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
+    if(p.friendly&&protect_engaging){p.own=phase_aim(self,start);if(!p.own.active)p.their=phase_aim(other,origin);}
+    // Preserve the original priority tracking boundary.
+    if(p.friendly&&stationary_contact)p.priority=priority_for(self,other,start,end,origin);
+    return p;
+}
 static PhaseResult phase_pair(const unsigned char *self,const unsigned char *other,
                               Position start,Position end,Position origin) {
     if(!self||!other||self==other||!phase_contact(start,end,origin,body_distance()))return PHASE_NORMAL;
-    bool friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
-    PhaseAim a={0},b={0};
-    if(friendly&&protect_engaging){a=phase_aim(self,start);if(!a.active)b=phase_aim(other,origin);}
-    int priority=friendly?priority_for(self,other,start,end,origin):0;
-    return phase_evaluate(start,end,origin,friendly,protect_engaging,a,b,priority,escape,
+    PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,true);
+    return phase_evaluate(start,end,origin,p.friendly,protect_engaging,p.own,p.their,p.priority,escape,
                           body_distance(),2.0*friendly_core_radius);
+}
+static bool phase_predict_actor(const unsigned char *wp,Position start,int dt,float budget,Position *end) {
+    int index,count,wait,param_count;
+    const unsigned char *points=wp+points_offset,*params=wp+PH_PARAMS;
+    memcpy(&index,wp+index_offset,4);memcpy(&count,points+count_offset,4);
+    memcpy(&wait,wp+PH_WAIT,4);memcpy(&param_count,params+count_offset,4);
+    const Position *locations=pointer_at(points,list_offset);
+    const unsigned char *param_data=pointer_at(params,list_offset);
+    return count>0&&param_count>=count&&phase_predict(start,locations,param_data,count,index,wait,dt,budget,end);
+}
+/* Intended movement is not collision-resolved velocity. Native IsMoving
+   rejects inactive routes and standing (including go-code/collision stops).
+   The predictor handles the separate waypoint wait timer. */
+static bool phase_peer_budget(const unsigned char *h,int dt,float *budget) {
+    if(!phase_is_moving||dt<=0)return false;
+    float speed;memcpy(&speed,h+PH_MOVE_SPEED,4);
+    if(!isfinite(speed)||speed<0)return false;
+    *budget=speed*(float)dt;
+    return isfinite(*budget);
+}
+static bool phase_peer_end(const unsigned char *h,Position origin,int dt,float budget,Position *end) {
+    *end=origin;
+    if(budget==0||!phase_is_moving(h))return true;
+    return phase_predict_actor(h+waypoints_offset,origin,dt,budget,end);
 }
 /* A hard contact cancels this movement step before native waypoint progress.
    The original human collision callback remains a second guard. Soft contacts
@@ -71,20 +104,13 @@ static int phase_budget_pre(DK2ML_Regs *r,void *user) {
     int dt=(int)DK2ML_Arg(r,3);
     if(!self||!wp||wp!=self+waypoints_offset||!from||!isfinite(budget)||budget<=0)
         return DK2ML_CALL_ORIGINAL;
-    int index,count,wait,param_count;
-    const unsigned char *points=wp+points_offset,*params=wp+PH_PARAMS;
-    memcpy(&index,wp+index_offset,4);memcpy(&count,points+count_offset,4);
-    memcpy(&wait,wp+PH_WAIT,4);memcpy(&param_count,params+count_offset,4);
-    const Position *locations=pointer_at(points,list_offset);
-    const unsigned char *param_data=pointer_at(params,list_offset);
-    if(count<=0||param_count<count)return DK2ML_CALL_ORIGINAL;
     Position start=*from,end;
-    if(!phase_predict(start,locations,param_data,count,index,wait,dt,budget,&end)||
+    if(!phase_predict_actor(wp,start,dt,budget,&end)||
        distance_xz(start,end)<1e-8)return DK2ML_CALL_ORIGINAL;
-    bool slow=false,blocked=false;
+    double scale=1,configured=phasing_speed*.01,outer=body_distance();
     void *head=pointer_at(phase_humans,PH_LIST_HEAD),*node=pointer_at(phase_humans,PH_LIST_NEXT);
     /* Use the native human list, not the 12,000-slot generic entity pool. */
-    double reach=body_distance()+distance_xz(start,end);
+    double reach=outer+distance_xz(start,end);
     for(unsigned n=0;node&&node!=head&&n<12000;n++) {
         const unsigned char *other=pointer_at(node,PH_LIST_OWNER);
         node=pointer_at(node,PH_LIST_NEXT);
@@ -92,13 +118,23 @@ static int phase_budget_pre(DK2ML_Regs *r,void *user) {
         float health;Position origin;
         memcpy(&health,other+health_offset,4);if(!(health>0))continue;
         memcpy(&origin,other+origin_offset,sizeof origin);
-        if(fabs((double)origin.x-start.x)>reach||fabs((double)origin.z-start.z)>reach)continue;
-        PhaseResult result=phase_pair(self,other,start,end,origin);
-        if(result==PHASE_BLOCKED){blocked=true;break;}
-        if(result==PHASE_SLOW)slow=true;
+        // A peer can enter our sweep from outside the old stationary reach.
+        float peer_budget=0;
+        bool peer_valid=phase_peer_budget(other,dt,&peer_budget);
+        double candidate_reach=reach+(peer_valid?peer_budget:0);
+        if(fabs((double)origin.x-start.x)>candidate_reach||fabs((double)origin.z-start.z)>candidate_reach)continue;
+        bool stationary_contact=phase_contact(start,end,origin,outer);
+        Position peer_end=origin;
+        if(peer_valid)peer_valid=phase_peer_end(other,origin,dt,peer_budget,&peer_end);
+        double fraction=peer_valid?phase_relative_fraction(start,end,origin,peer_end,outer):0;
+        if(!stationary_contact&&fraction<=0)continue;
+        PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,stationary_contact);
+        double pair_scale=phase_step_scale(start,end,origin,p.friendly,protect_engaging,p.own,p.their,
+                          p.priority,escape,outer,2.0*friendly_core_radius,configured,peer_valid,fraction);
+        scale=fmin(scale,pair_scale);
+        if(scale==0)break;
     }
-    if(blocked)DK2ML_SetArgFloat(r,2,0);
-    else if(slow)DK2ML_SetArgFloat(r,2,budget*phasing_speed*.01f);
+    if(scale<1)DK2ML_SetArgFloat(r,2,(float)(budget*scale));
     return DK2ML_CALL_ORIGINAL;
 }
 static bool phase_native_init(void) {
@@ -127,6 +163,14 @@ static bool phase_native_init(void) {
        !phase_read((void*)(base+0x2a83e9),bytes,sizeof call)||memcmp(bytes,call,sizeof call))return false;
     for(unsigned i=0;i<sizeof fields/sizeof *fields;i++)
         if(api->GetFieldOffset(fields[i].type,fields[i].field)!=fields[i].offset)return false;
+    // Optional verified peer-intent binding. Keep the existing stationary-peer
+    // policy if a symbol or field is unavailable rather than disabling phasing.
+    void *moving=api->ResolveSymbol("Human_Server::IsMoving");
+    if((uintptr_t)moving==base+0x2a7ef0&&
+       api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED)
+        phase_is_moving=(bool (*)(const void *))moving;
+    else phase_is_moving=NULL;
+    api->Log("Solid Characters: relative soft phasing %s",phase_is_moving?"ready":"unavailable; stationary-peer fallback");
     phase_return=base+0x2a83ee;
     return api->CreateSafeHook(advance,phase_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
 }
