@@ -199,7 +199,7 @@ static void draw_module_settings(void) {
         if(imgui_slider("Slow phasing radius",slider_type,&character_radius,&radius_min,&radius_max,"%.2f m",0))changed(NULL,NULL);
         if(imgui_slider("Friendly solid core radius",slider_type,&friendly_core_radius,&core_min,&character_radius,"%.2f m",0))changed(NULL,NULL);
         if(imgui_slider("Phasing movement speed",slider_type,&phasing_speed,&phase_min,&phase_max,"%.0f%%",0))changed(NULL,NULL);
-        if(imgui_checkbox("Protect engaging friendlies (except when retreating)",&protect_engaging))changed(NULL,NULL);
+        if(imgui_checkbox("Prevent squeezing during engagement (except retreating)",&protect_engaging))changed(NULL,NULL);
     } else {
         if(imgui_checkbox("Pass through blocking civilians after a delay",&civilian_phasing))changed(NULL,NULL);
         if(imgui_slider("Civilian delay",slider_type,&civilian_delay_ms,&delay_min,&delay_max,"%.0f ms",0))changed(NULL,NULL);
@@ -211,7 +211,7 @@ static void draw_module_settings(void) {
 static void reset_module_settings(void){
  enabled=escape=leader_priority=civilian_phasing=true;
  character_radius=0.25f;civilian_delay_ms=500.0f;
- friendly_core_radius=.15f;phasing_speed=50;protect_engaging=true;
+ friendly_core_radius=.10f;phasing_speed=50;protect_engaging=true;
  gt_hotkey_reset(&solid_hotkey);
  changed(NULL,NULL);
 }
@@ -264,9 +264,9 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         wchar_t *radius_end;double radius_value=wcstod(radius_text,&radius_end);
         character_radius=valid_radius(radius_end==radius_text?.25f:(float)radius_value);
         wchar_t core_text[64];
-        GetPrivateProfileStringW(L"SolidCharacters",L"FriendlyCoreRadiusMeters",L"0.15",core_text,64,settings);
+        GetPrivateProfileStringW(L"SolidCharacters",L"FriendlyCoreRadiusMeters",L"0.10",core_text,64,settings);
         wchar_t *core_end;double core_value=wcstod(core_text,&core_end);
-        friendly_core_radius=phase_core(core_end==core_text?.15f:(float)core_value,character_radius);
+        friendly_core_radius=phase_core(core_end==core_text?.10f:(float)core_value,character_radius);
         phasing_speed=phase_speed_percent((float)GetPrivateProfileIntW(L"SolidCharacters",L"PhasingSpeedPercent",50,settings));
         protect_engaging=GetPrivateProfileIntW(L"SolidCharacters",L"ProtectEngagingFriendlies",1,settings)!=0;
         civilian_phasing=GetPrivateProfileIntW(L"SolidCharacters",L"CivilianPhasing",1,settings)!=0;
@@ -302,8 +302,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         option.label="Phasing movement speed";option.tooltip="Shared percentage of current movement speed, applied once per step. Steps of 5 percentage points.";
         option.value=&phasing_speed;option.min=phase_min;option.max=phase_max;option.format="%.0f%%";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.type=DK2ML_OPTION_BOOL;option.label="Protect engaging friendlies (except when retreating)";
-        option.tooltip="Use the full radius while either friendly has a shoot target. Independent retreat movement respects the configured core.";
+        option.type=DK2ML_OPTION_BOOL;option.label="Prevent squeezing during engagement (except retreating)";
+        option.tooltip="Keep friendlies from interfering with shots while allowing them to squeeze past when moving away from the target.";
         option.value=&protect_engaging;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
     } else {

@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.57-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.58-dev.
 
 ## Compatibility
 
@@ -202,3 +202,7 @@ On 114-B, Alt+V clears active and queued Wait for Clear and Alpha through Delta 
 ## Rake5000 Gameplay Tweaks 0.4.57-dev
 
 Solid Characters experimental first candidate on exact 114-B: universal slow phasing, configurable friendly solid core (including player-controlled NPCs), and directional protection for engaging friendlies with independent retreat exceptions. The existing RadiusMeters setting is retained and quantized to 0.05 m. Slowdown scales the native AdvanceAlongPath distance budget once before waypoint advancement; hard contacts cancel the step. Older layouts retain legacy collision. Active living shoot targets are supported by the native player-brain target binding; area suppression and target-state transitions require in-game validation. See backlog #9. Not a release; gameplay validation pending.
+
+## Rake5000 Gameplay Tweaks 0.4.58-dev
+
+Solid Characters: reduce the default friendly solid core radius to 0.10 m following initial gameplay testing; keep 0.25 m slow phasing radius and 50% phasing speed. Rename the engagement protection option in both menus to "Prevent squeezing during engagement (except retreating)" and clarify its tooltip. Existing saved settings remain unchanged.

@@ -9,7 +9,7 @@ static inline float phase_radius(float v) {
     return roundf(valid_radius(v)*20.0f)/20.0f;
 }
 static inline float phase_core(float v,float outer) {
-    return fminf(phase_radius(outer),fmaxf(0,roundf((isfinite(v)?v:.15f)*20.0f)/20.0f));
+    return fminf(phase_radius(outer),fmaxf(0,roundf((isfinite(v)?v:.10f)*20.0f)/20.0f));
 }
 static inline float phase_speed_percent(float v) {
     return fmaxf(25,fminf(75,roundf((isfinite(v)?v:50)*.2f)*5));

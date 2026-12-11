@@ -3,7 +3,7 @@
    advances its index or wait state. Only the human movement caller is scaled;
    recursive AdvanceAlongPath calls and other callers retain native arguments. */
 static bool phasing_available,protect_engaging=true;
-static float friendly_core_radius=.15f,phasing_speed=50;
+static float friendly_core_radius=.10f,phasing_speed=50;
 static const float core_min=0,phase_min=25,phase_max=75;
 static uintptr_t phase_return;
 static void *phase_humans;

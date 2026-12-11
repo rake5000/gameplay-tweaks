@@ -11,6 +11,7 @@ int main(void) {
     assert(fabsf(phase_radius(.273f)-.25f)<.001f);
     assert(fabsf(phase_core(.37f,.25f)-.25f)<.001f);
     assert(phase_core(-1,.25f)==0);
+    assert(fabsf(phase_core(NAN,.25f)-.10f)<.001f);
     assert(phase_speed_percent(52)==50&&phase_speed_percent(100)==75&&phase_speed_percent(2)==25);
     assert(check(p(-.8f,0),p(-.6f,0),p(0,0),true,idle,idle,.3)==PHASE_NORMAL);
     assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,idle,idle,.3)==PHASE_SLOW);
