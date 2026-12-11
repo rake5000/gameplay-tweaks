@@ -288,11 +288,40 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert((uint32_t)exercise_stub((void*)sh,hvt_stub_113_follow)==UINT32_MAX);
  assert((uint32_t)exercise_stub((void*)sh,hvt_stub_113_stop_follow)==UINT32_MAX);
  setint(sh+0x138,1);
+ // With the multiplayer exclusion removed, a valid path entry must run
+ // the real 1.13 control helper. The isolated MakeControllable test cleared
+ // its native StopActiveActivity binding on exit; bind a fixture callback
+ // here just as the real plugin binds the symbol during initialization.
  setint(c+0x290,2);
  assert(exercise_stub((void*)sh,hvt_stub_113_follow)==1);
  assert(exercise_stub((void*)sh,hvt_stub_113_stop_follow)&0x40);
- assert(exercise_path_entry_113((void*)sh,(void*)0x1234));
  assert(!has_direct_order(sh));
+ stop_activity_fn saved_stop_activity=native_stop_activity_113;
+ native_stop_activity_113=fake_stop_activity;
+ uintptr_t path_brain=ptr(sh+0x14c0);
+ assert(path_brain&&integer(path_brain+0x10)==1&&ptr(path_brain+0x30)==0xcccc);
+ expected_activity_brain=path_brain;
+ expected_activity_priority=7;
+ setptr(path_brain+0x48,0x4444);setint(path_brain+0x50,7);
+ unsigned stops_before=activity_stops;
+ unsigned owner_before=(unsigned)integer(sh+0x13c);
+ // Keep the genuine replay guard covered: the bridge must preserve its
+ // native registers without granting control or stopping NPC activity.
+ setptr(image+layout->replay,1);
+ assert(exercise_path_entry_113((void*)sh,(void*)0x1234));
+ assert(!has_direct_order(sh)&&activity_stops==stops_before&&ptr(path_brain+0x48)==0x4444);
+ setptr(image+layout->replay,0);
+ assert(exercise_path_entry_113((void*)sh,(void*)0x1234));
+ assert(has_direct_order(sh)&&activity_stops==stops_before+1);
+ assert(byte(sh+0x1520)&&integer(sh+0x110)==5);
+ assert(!ptr(path_brain+0x48)&&integer(path_brain+0x50)==-1);
+ assert((unsigned)integer(sh+0x13c)==owner_before);
+ // Further edits retain the direct order without stopping activity again.
+ assert(exercise_path_entry_113((void*)sh,(void*)0x1234));
+ assert(has_direct_order(sh)&&activity_stops==stops_before+1);
+ assert(exercise_stub((void*)sh,hvt_stub_113_follow)==1);
+ assert(!has_direct_order(sh));
+ native_stop_activity_113=saved_stop_activity;
  setint(c+0x290,1);
  // Rescue type write and release must happen together in native order.
  exercise_stub((void*)sh,hvt_stub_113_release);

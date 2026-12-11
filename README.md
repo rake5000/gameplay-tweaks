@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.61-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.62-dev.
 
 ## Compatibility
 
@@ -218,3 +218,7 @@ Shift+Alt+V clears automatically generated, unedited go-code holds while retaini
 ## Rake5000 Gameplay Tweaks 0.4.61-dev
 
 Remove explicit player-count/network-address exclusions and individual multiplayer tooltip warnings. Retain active-session, replay, ownership and local authoritative server requirements. Multiplayer compatibility remains untested.
+
+## Rake5000 Gameplay Tweaks 0.4.62-dev
+
+Fix the 1.13 HVT regression fixture exposed by multiplayer admission: a valid two-player path-entry bridge now reaches MakeControllable, whose StopActiveActivity callback had been cleared by the earlier isolated helper test. Supply the existing activity-cleanup fixture for that call and assert direct-order creation, exactly one cleanup, repeated-edit behavior, unchanged ownership, replay exclusion and Follow handoff. No gameplay changes; Alt+V and Shift+Alt+V remain unchanged. Multiplayer remains untested. Local build/test validation pending.
