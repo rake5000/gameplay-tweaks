@@ -95,7 +95,7 @@ static float health(uintptr_t p){float v=0;rd(p+0x28,&v,4);return v;}
 static void log_message(const char*s){if(api)api->Log("%s",s);}
 static bool local_game(void){
  uintptr_t c=ptr(client_slot),s=ptr(server_slot);
- return c&&s&&!ptr(image+layout->replay)&&integer(c+0x7e208)==8&&integer(c+0x290)==1&&ptr(c+0x28)&&ptr(s+0x28)&&!ptr(c+layout->net_server+0x18);
+ return c&&s&&!ptr(image+layout->replay)&&integer(c+0x7e208)==8&&ptr(c+0x28)&&ptr(s+0x28);
 }
 static bool hvt_template(uintptr_t h){uintptr_t t=ptr(h+0x20);return t&&integer(t+0x100)==1&&byte(t+0x37d);}
 static bool civilian_template(uintptr_t h){return startup_civilians&&integer(ptr(h+0x20)+0x100)==3;}
@@ -784,7 +784,7 @@ static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s
 static void frame(const DK2ML_Event *event,void *user){
  (void)event;(void)user;if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
- installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; single-player HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
+ installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }
 static float normalize_control_distance(float value){
  if(!isfinite(value))return 10.0f;
@@ -928,15 +928,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.type=DK2ML_OPTION_BOOL;option.onChange=changed;
  option.type=DK2ML_OPTION_BOOL;
  option.label="Control HVTs (restart required)";
- option.tooltip="Give movement orders to surrendered HVTs while a trooper can see them. Handcuffing allows permanent control and is still required for capture. Single player only.";
+ option.tooltip="Give movement orders to surrendered HVTs while a trooper can see them. Handcuffing allows permanent control and is still required for capture.";
  option.value=&enabled;option.onChange=changed;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  option.label="Control freed hostages (restart required)";
- option.tooltip="Give movement orders directly to freed hostages to plan their evacuation. Single player only.";
+ option.tooltip="Give movement orders directly to freed hostages to plan their evacuation.";
  option.value=&hostage_enabled;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  option.label="Control civilians (restart required)";
- option.tooltip="Move civilians out of danger or clear your squad's path while maintaining visual contact. Handcuffing allows permanent control. Single player only.";
+ option.tooltip="Move civilians out of danger or clear your squad's path while maintaining visual contact. Handcuffing allows permanent control.";
  option.value=&civilian_enabled;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  memset(&option,0,sizeof option);option.structSize=sizeof option;

@@ -282,7 +282,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     if(api->PublishInterface("Rake5000.Settings.SolidCharacters",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 3;
     option.type=DK2ML_OPTION_BOOL;option.label="Solid Characters";
-    option.tooltip=phasing_available?"Reduce unrealistic character overlap while allowing characters to squeeze past each other. Co-op requires matching settings and is untested.":"Reduce unrealistic character overlap by blocking movement through other characters. Co-op requires matching settings and is untested.";
+    option.tooltip=phasing_available?"Reduce unrealistic character overlap while allowing characters to squeeze past each other.":"Reduce unrealistic character overlap by blocking movement through other characters.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     option.label="Leader priority through turns";option.tooltip="Give leading troopers movement priority so teammates following behind do not obstruct them when moving around corners.";option.value=&leader_priority;

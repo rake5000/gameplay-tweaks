@@ -64,17 +64,15 @@ static void (*imgui_set_position)(void *,const NoticeVec *,int);
 static void (*imgui_end)(void);
 static void (*imgui_text)(const char *,...);
 static int off_time,off_template,off_health,off_id,off_hidden,off_surrendered;
-static int off_human_type,off_head,off_next,off_owner,off_clients,off_client_state;
+static int off_human_type,off_head,off_next,off_owner;
 static int off_origin,off_camera,off_eye,off_view;
 static int off_projection,off_near_plane,off_bounds,off_beauty,off_freelook;
 static bool native_frame_supported;
 static int off_base_pos,off_min_height,off_pitch_at_max,off_beauty_angles;
 static StockRotation native_stock_rotation;
-static uint32_t client_size;
-static int64_t running,badguy,disconnected,notice_flags;
+static int64_t running,badguy,notice_flags;
 
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
-static bool single_player(void *server);
 #include "auto_wait_native.h"
 #include "clear_holds_native.h"
 #include "wait_aim_handoff.h"
@@ -347,14 +345,6 @@ static void pan_to_contact(void *client,ContactPoint enemy,const ContactPoint *s
         move_to_point((unsigned char *)client+off_camera,&target);
     }
 }
-static bool single_player(void *server) {
-    // Do not issue pause commands in co-op. Connecting clients count too.
-    int count=0;
-    unsigned char *clients=(unsigned char *)server+off_clients;
-    for (int i=0;i<4;i++)
-        if (AT(int32_t,clients+i*client_size,off_client_state)!=disconnected) count++;
-    return count==1;
-}
 // Net_OnClientCommand(this, sClient&, eClientCommand, uint32, const BitPacker&).
 // Safe hooks preserve the game's live registers. Filter by local server and
 // command; movement, planning, camera input and unrelated commands pass through.
@@ -362,7 +352,7 @@ static int command_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *server=(void *)(uintptr_t)DK2ML_Arg(regs,0);
     int32_t command=(int32_t)DK2ML_Arg(regs,2);
-    bool ours=enabled && server && server==*server_slot && single_player(server);
+    bool ours=enabled && server && server==*server_slot;
     regs->scratch[0]=ours?(uintptr_t)server:0;
     regs->scratch[1]=(uint32_t)command;
     if(ours && command==resume_command &&
@@ -405,7 +395,7 @@ static void frame(const DK2ML_Event *event,void *user) {
         imgui_end();
     }
     void *client=event->gameClient,*server=*server_slot;
-    if (!client || api->GetGameState()!=running || api->IsReplaying() || !server || !single_player(server)) {
+    if (!client || api->GetGameState()!=running || api->IsReplaying() || !server) {
         reset(); last_client=client; return;
     }
     // Server simulation time stops while paused and follows the speed changer.
@@ -551,19 +541,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         !field(&off_head,"LinkedList<Human_Client>","head") ||
         !field(&off_next,"LinkedList<Human_Client>","next") ||
         !field(&off_owner,"LinkedList<Human_Client>","owner") ||
-        !field(&off_clients,"GameServer","m_clients") ||
         !field(&off_origin,"Entity_Common","m_origin") ||
         !field(&off_camera,"GameClient","m_camera") ||
         !field(&off_eye,"Camera","m_actualPos") ||
-        !field(&off_view,"Camera","m_matView") ||
-        !field(&off_client_state,"sClient","state")) return 3;
+        !field(&off_view,"Camera","m_matView")) return 3;
     if(!wait_init())return 8;
     if(api->GetTypeSize("Vector3")!=sizeof(ContactPoint) || api->GetTypeSize("Matrix")!=16*sizeof(float))return 3;
     init_native_framing();
-    client_size=api->GetTypeSize("sClient");
-    if (!client_size || !enumeration(&running,"GameClient::eCGameState","CGAMESTATE_RUNNING") ||
-        !enumeration(&badguy,"eHumanType","HUMAN_BADGUY") ||
-        !enumeration(&disconnected,"sClient::eClientState","STATE_NOT_CONNECTED")) return 4;
+    if (!enumeration(&running,"GameClient::eCGameState","CGAMESTATE_RUNNING") ||
+        !enumeration(&badguy,"eHumanType","HUMAN_BADGUY")) return 4;
     if(!enumeration(&pause_command,"eClientCommand","CCMD_PAUSE_GAME") ||
        !enumeration(&resume_command,"eClientCommand","CCMD_RESUME_GAME"))return 4;
     void *command_target=api->ResolveSymbol("GameServer::Net_OnClientCommand");
@@ -607,7 +593,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->PublishInterface("Rake5000.Settings.PauseOnContact",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 6;
     option.structSize=sizeof option;option.type=DK2ML_OPTION_BOOL;
     option.label="Auto-pause on enemy contact";
-    option.tooltip="Automatically pause when an enemy is spotted or spotted again after being out of squad sight for at least 2 seconds. Single player only.";
+    option.tooltip="Automatically pause when an enemy is spotted or spotted again after being out of squad sight for at least 2 seconds.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Allow automatic zoom out","Place Wait for clear"};

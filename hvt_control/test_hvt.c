@@ -132,9 +132,9 @@ static void check_session_layout_113(uintptr_t c){
  setptr(image+layout_113.replay,1);assert(!local_game());
  setptr(image+layout_113.replay,0);setptr(image+layout_112.replay,0);
  setptr(c+layout_112.net_server+0x18,1);assert(local_game());
- setptr(c+layout_113.net_server+0x18,1);assert(!local_game());
+ setptr(c+layout_113.net_server+0x18,1);assert(local_game());
  setptr(c+layout_113.net_server+0x18,0);setptr(c+layout_112.net_server+0x18,0);
- setint(c+0x290,2);assert(!local_game());setint(c+0x290,1);
+ setint(c+0x290,2);assert(local_game());setint(c+0x290,1);
  setint(c+layout_112.client_index,3);setint(c+layout_113.client_index,1);
  assert(integer(c+layout->client_index)==1);
  setint(c+layout_112.client_index,0);setint(c+layout_113.client_index,0);
@@ -242,7 +242,7 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  setint(t+0x100,1);
  assert(exercise_wheel_113((void*)ch,30)==0x1234);
  setint(c+0x290,2);
- assert(exercise_wheel_113((void*)ch,0)==0x1234);
+ assert(exercise_wheel_113((void*)ch,0)==2);
  setint(c+0x290,1);
  setptr(image+layout->waypoint_rows,0);
  setint(image+layout->waypoint_count,0);
@@ -258,8 +258,8 @@ static void check_modern_gates(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(!(exercise_rescue_113((void*)sh)&0x40));
  assert(!(exercise_stub((void*)ch,hvt_stub_113_13)&0x40));
  setbyte(sh+0x151f,0);setint(c+0x290,2);
- assert(!(exercise_playable_113((void*)ch,image+map_sites[0])&0x40));
- assert(!(exercise_stub((void*)sh,hvt_stub_113_6)&0x40));
+ assert(exercise_playable_113((void*)ch,image+map_sites[0])&0x40);
+ assert(exercise_stub((void*)sh,hvt_stub_113_6)&0x40);
  setint(c+0x290,1);
  // Civilians retain native category outside the explicitly patched arrest UI.
  setint(t+0x100,3);setint(sh+0x138,3);setbyte(ch+0x332,0);
@@ -339,8 +339,8 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  assert(exercise_stub((void*)ch,hvt_stub_114_b_roster)&0x40);
  assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40);
  setint(c+0x290,2);
- assert(!(exercise_playable_114_b((void*)ch,image+callers_114_b[0])&0x40));
- assert(!(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40));
+ assert(exercise_playable_114_b((void*)ch,image+callers_114_b[0])&0x40);
+ assert(exercise_r15_114_b((void*)ch,hvt_stub_114_b_closest)&0x40);
  setint(c+0x290,1);
  void(*server_stubs[])(void)={hvt_stub_114_b_count1,hvt_stub_114_b_count2,hvt_stub_114_b_arrest1,hvt_stub_114_b_arrest2};
  void(*rescue_stubs[])(void)={hvt_stub_114_b_rescue1,hvt_stub_114_b_rescue2,hvt_stub_114_b_rescue3};
@@ -505,7 +505,7 @@ int main(void){
  setbyte(ch+0x333,0);assert(hvt_gate((void*)ch,0)==1);setbyte(ch+0x333,1);
  setbyte(t+0x37d,0);assert(hvt_gate((void*)ch,0)==1);assert(hvt_gate((void*)sh,1)==1);setbyte(t+0x37d,1);
  setint(t+0x100,0);assert(hvt_gate((void*)ch,0)==0);setint(t+0x100,1);
- setint(c+0x290,2);assert(hvt_gate((void*)ch,0)==1);assert(hvt_gate((void*)ch,2)==1);setint(c+0x290,1);
+ setint(c+0x290,2);assert(hvt_gate((void*)ch,0)==0);assert(hvt_gate((void*)ch,2)==1);setint(c+0x290,1);
  setbyte(sh+0x151f,0);setbyte(sh+0x1520,0);installed=true;native_make=fake_make;
  setbyte(sh+0x151d,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151d,1);
  setbyte(sh+0x151e,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151e,1);
@@ -518,7 +518,7 @@ int main(void){
  setint(c+0x10581c,2);update_hvt((void*)sh);assert(integer(sh+0x13c)==13);setint(ch+0x32c,13);assert(native_owner_allows_selection((void*)ch,(void*)c));
  setint(c+0x10581c,1);assert(!native_owner_allows_selection((void*)ch,(void*)c));
  setint(c+0x10581c,4);setint(sh+0x13c,0);update_hvt((void*)sh);assert(!integer(sh+0x13c));
- setint(c+0x10581c,0);setint(c+0x290,2);update_hvt((void*)sh);assert(!integer(sh+0x13c));setint(c+0x290,1);
+ setint(c+0x10581c,0);setint(c+0x290,2);update_hvt((void*)sh);assert(integer(sh+0x13c)==1);setint(c+0x290,1);
  setbyte(sh+0x151f,0);
  assert(!hvt_gate((void*)sh,1));
  DK2ML_Regs regs={0},before;regs.rcx=sh;regs.r8=0x12345678;regs.xmm[3].lo=0x87654321;before=regs;
@@ -651,7 +651,7 @@ int main(void){
  // Loaded already-rescued HVTs are handled by the existing update callback, too.
  native_rescue_set_inactive((void*)sh);setbyte(sh+0x151f,0);update_hvt((void*)sh);assert(!byte(sh+0x1520));
  setbyte(t+0x37d,0);setbyte(sh+0x1520,1);inactive_pre(&regs,NULL);assert(byte(sh+0x1520));setbyte(t+0x37d,1);
- setint(c+0x290,2);inactive_pre(&regs,NULL);assert(byte(sh+0x1520));setint(c+0x290,1);
+ setptr(image+layout->replay,1);inactive_pre(&regs,NULL);assert(byte(sh+0x1520));setptr(image+layout->replay,0);
  // Civilian control uses the same native path/selection infrastructure without surrender or faction conversion.
  setbyte(s+0x7e218,7);setint(t+0x100,3);setbyte(t+0x37d,0);setint(sh+0x138,3);
  setbyte(sh+0x151d,1);setbyte(sh+0x151e,0);setbyte(sh+0x151f,0);setbyte(sh+0x1520,0);
@@ -685,13 +685,13 @@ int main(void){
  assert(hvt_gate((void*)ch,0)==3&&hvt_gate((void*)ch,4)==3);
  assert(exercise_stub((void*)ch,gates[23].stub)==3&&exercise_stub((void*)ch,gates[24].stub)==3);
  exercise_stub((void*)sh,gates[26].stub);assert(vip_events==1);startup_civilians=true;
- // Multiplayer never changes civilian arrest or interaction routing.
- setint(c+0x290,2);exercise_stub((void*)sh,gates[21].stub);assert(!byte(sh+0x151f));
- assert(hvt_gate((void*)ch,8)==3&&hvt_gate((void*)ch,7)==0);setint(c+0x290,1);
+ // Multiple players no longer disable civilian arrest or interaction routing.
+ setint(c+0x290,2);exercise_stub((void*)sh,gates[21].stub);assert(byte(sh+0x151f));
+ assert(hvt_gate((void*)ch,8)==1&&hvt_gate((void*)ch,7)==1);setint(c+0x290,1);
  // Dead and rescued civilians cannot regain selection or control.
  setfloat(sh+0x28,0);assert(!direct_eligible(sh));healthy(sh);
  native_rescue_set_inactive((void*)sh);update_hvt((void*)sh);assert(!byte(sh+0x1520)&&hvt_gate((void*)ch,0)==3);
- puts("PASS: civilian discovery/LOS control without surrender; ownership, direct orders/Follow, strict LOS expiry, AI/ownership restoration, reacquisition, permanent cuffed control, identity preservation; six new real assembly stubs; disabled/multiplayer exclusions; native VIP event suppression; rescued civilian cleanup.");
+ puts("PASS: civilian discovery/LOS control without surrender; ownership, direct orders/Follow, strict LOS expiry, AI/ownership restoration, reacquisition, permanent cuffed control, identity preservation; six new real assembly stubs; disabled exclusions and multiplayer admission; native VIP event suppression; rescued civilian cleanup.");
  // Acquisition, retention, loaded-subject reevaluation, range setting changes and
  // cuff exemptions must work identically for HVTs and civilians.
  for(unsigned kind=0;kind<2;kind++){
@@ -766,8 +766,8 @@ int main(void){
  setint(w+0x13c,41);assert(exercise_stub(waypoint,gates[27].stub)==41);
  setint(w+0x13c,6);setint(w,5);assert(exercise_stub(waypoint,gates[27].stub)==6);
  setint(w,41);setbyte(sh+0x151f,1);assert(exercise_stub(waypoint,gates[27].stub)==6);
- setbyte(sh+0x151f,0);setint(c+0x290,2);assert(exercise_stub(waypoint,gates[27].stub)==6);setint(c+0x290,1);
- puts("HVT arrest duplicate gate: PASS (look pin exempt; duplicate arrest, other orders, cuffed and multiplayer retain native classification)");
+ setbyte(sh+0x151f,0);setint(c+0x290,2);assert(exercise_stub(waypoint,gates[27].stub)==13);setint(c+0x290,1);
+ puts("HVT arrest duplicate gate: PASS (look pin exempt; duplicate arrest, other orders and cuffed retain native classification; multiplayer admitted)");
  setint(t+0x100,3);setint(sh+0x138,3);setbyte(sh+0x151e,0);
  startup_civilians=true;
  assert(exercise_stub(waypoint,gates[27].stub)==13);
@@ -805,7 +805,7 @@ int main(void){
  setbyte(sh+0x1520,1);setbyte(ch+0x333,1);update_hvt((void*)sh);
  assert(integer(sh+0x13c)==1&&direct_eligible(sh)&&hvt_gate((void*)ch,0)==0);
  assert(!(exercise_stub((void*)ch,gates[30].stub)&0x40));
- setint(c+0x290,2);assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
+ setint(c+0x290,2);assert(!(exercise_stub((void*)ch,gates[30].stub)&0x40));
  setint(c+0x290,1);
  startup_hostages=false;assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
  startup_hostages=true;
@@ -871,9 +871,9 @@ int main(void){
  assert(player_action_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  setint(sh+0x15c,4);hvt_finish_main_path_114_b(sh+0x148,2,2);
  assert(integer(sh+0x15c)==4&&!control_record(sh,false)->follow_handoff);
- setint(c+0x290,2);
+ setptr(image+layout->replay,1);
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
- setint(c+0x290,1);
+ setptr(image+layout->replay,0);
  setint(t+0x100,3);setint(sh+0x138,3);
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  setint(t+0x100,2);setint(sh+0x138,2);

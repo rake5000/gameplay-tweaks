@@ -110,7 +110,7 @@ int main(void){
  put64(c+0x2e8+16,op);assert(!pie_target_allowed(h,a));put64(c+0x2e8+16,h);
  put32(op+0x32c,2);assert(!pie_target_allowed(h,a));put32(op+0x32c,1);
  putfloat(op+0x28,0);assert(!pie_target_allowed(h,a));putfloat(op+0x28,100);
- put32(c+0x290,2);assert(!pie_target_allowed(h,a));put32(c+0x290,1);
+ put32(c+0x290,2);assert(pie_target_allowed(h,a));put32(c+0x290,1);
  // Toggle only changes new selection. Existing native tracking is left intact.
  wchar_t temp_dir[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp_dir));assert(GetTempFileNameW(temp_dir,L"pie",0,pie_config));
  pie_enabled=false;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",1,pie_config)==0);
@@ -137,7 +137,7 @@ int main(void){
  pie_accept=(void*)pie_test_accept_113;pie_reject=(void*)pie_test_reject_113;
  assert(pie_exercise_bridge_113((void*)h,(void*)a)==2);
  replaying=1;assert(pie_exercise_bridge_113((void*)h,(void*)a)==0);replaying=0;
- put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_113((void*)h,(void*)a)==0);
+ put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_113((void*)h,(void*)a)==2);
  put64(c+0xfe300+0x18,0);
  pie_brightness_site=pie_image+0x17bb2d;
  memcpy((void*)pie_brightness_site,pie_brightness_original_113,sizeof pie_brightness_original_113);
@@ -161,7 +161,7 @@ int main(void){
   pie_enabled=true;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==((type==1||type==2||type==3||(type==0&&vip))?2u:0u));
  }
  put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==0);replaying=0;
- put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==0);put64(c+0xfe300+0x18,0);
+ put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==2);put64(c+0xfe300+0x18,0);
  pie_brightness_site=pie_image+0x17186f;
  memcpy((void*)pie_brightness_site,pie_brightness_original_114_b,sizeof pie_brightness_original_114_b);
  putfloat(pie_image+0x76b6b8,2.0f);
@@ -172,6 +172,6 @@ int main(void){
  pie_full_brightness=false;assert(pie_test_fade_114_b(4)==0.5f);
  puts("Pie 114-B: native target parity, guarded continuations, RSI/EDI bridge and RIP-relative brightness divisor passed.");
  test_native_target_tracking();
- puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/nonlocal/multiplayer exclusions; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
+ puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/foreign-owner exclusions and multiplayer admission; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;
 }

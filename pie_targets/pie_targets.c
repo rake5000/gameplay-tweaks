@@ -60,8 +60,7 @@ static int pie_target_allowed_for_owner(uintptr_t human,unsigned owner_id){
  uintptr_t client=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0):0xff0ea8));
  uintptr_t server=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398):0xff2838));
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
- if(!client||!server||pie_u32(client+0x7e208)!=8||pie_u32(client+0x290)!=1||
-    replay||pie_ptr(client+(pie_modern?0xfe300:0xfe2e0)+0x18))return false;
+ if(!client||!server||pie_u32(client+0x7e208)!=8||replay)return false;
  unsigned id=pie_u32(human+0x10);
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
@@ -128,8 +127,7 @@ static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
  if(!pie_rescued_npc(target))return DK2ML_CALL_ORIGINAL;
  uintptr_t client=pie_ptr(pie_image+0x1039c60),server=pie_ptr(pie_image+0x103bc18);
  if(!client||!server||pie_ptr(pie_image+0x13acc68)||pie_u32(client+0x7e208)!=8||
-    pie_u32(client+0x290)!=1||!pie_ptr(client+0x28)||!pie_ptr(server+0x28)||
-    pie_ptr(client+0xfe300+0x18))return DK2ML_CALL_ORIGINAL;
+    !pie_ptr(client+0x28)||!pie_ptr(server+0x28))return DK2ML_CALL_ORIGINAL;
  unsigned target_id=pie_u32(target+0x10),index=pie_u32(client+0x10583c);
  if(!target_id||target_id>=12000||index>=4||
     pie_ptr(server+0x2e8+8*(uintptr_t)target_id)!=target)return DK2ML_CALL_ORIGINAL;
@@ -277,7 +275,6 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
      (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0) ||
      (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398) ||
      loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
-     loader->GetFieldOffset("GameClient::Server","netAddr")!=0x18 ||
      loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
      loader->GetFieldOffset("ActionWP_Client","m_action")!=0x1f0 ||
      loader->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
@@ -312,7 +309,7 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  DK2ML_Option o={0};o.structSize=sizeof o;o.type=DK2ML_OPTION_HEADER;o.label="Pie Targeting";
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  o.type=DK2ML_OPTION_BOOL;o.label="Pin pie points on civilians, VIPs and HVTs";
- o.tooltip="Allow troopers to keep their attention on civilians, VIPs, surrendered enemies and HVTs as they move, without changing firing permissions. Single player only.";
+ o.tooltip="Allow troopers to keep their attention on civilians, VIPs, surrendered enemies and HVTs as they move, without changing firing permissions.";
  o.value=&pie_enabled;o.onChange=pie_changed;
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  if(pie_brightness_site){

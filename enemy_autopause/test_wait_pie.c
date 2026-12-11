@@ -21,8 +21,7 @@ static unsigned w_action_size=0x54;
 static int64_t w_wait=7,w_waitcode=5,w_codes[4]={1,2,3,4};
 static uint32_t server_time;
 static void *server=&server_time,**server_slot=&server;
-static bool paused,co_op;
-static bool single_player(void *s) { return s==server && !co_op; }
+static bool paused;
 static bool is_paused(void *s) { assert(s==server); return paused; }
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
@@ -320,10 +319,11 @@ static void test_clear_holds(void) {
     DK2ML_Regs update=args(CLEAR_UPDATE_RETURN,NULL);
     update.rcx=(uintptr_t)server;
     clear_holds_queue(server,false);
-    co_op=true;
+    // A different server must not consume or execute a queued request.
+    update.rcx=(uintptr_t)&update;
     assert(clear_holds_server_pre(&update,NULL)==DK2ML_CALL_ORIGINAL);
     assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
-    co_op=false;
+    update.rcx=(uintptr_t)server;
     clear_holds_queue(server,false);
     clear_holds_reset();
     clear_holds_server_pre(&update,NULL);

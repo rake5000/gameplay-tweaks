@@ -104,7 +104,7 @@ static int clear_holds_server_pre(DK2ML_Regs *regs,void *user) {
     AcquireSRWLockExclusive(&clear_lock);
     if(clear_pending_server && clear_pending_server==server) {
         clear_pending_server=NULL;
-        if(server==*server_slot && single_player(server)) {
+        if(server==*server_slot) {
             void *head=AT(void *,wait_server_list,w_head),*node=AT(void *,wait_server_list,w_next);
             for(unsigned n=0;node && node!=head && n<WAIT_ENTITY_LIMIT;n++) {
                 void *human=AT(void *,node,w_owner);

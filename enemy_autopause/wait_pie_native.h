@@ -68,7 +68,7 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
 
     // Consume the request-only tag before native SetAction or replication.
     AT(int,action,WAIT_REQUEST_STATE)=0;
-    if (!*server_slot || !single_player(*server_slot)) return DK2ML_CALL_ORIGINAL;
+    if (!*server_slot) return DK2ML_CALL_ORIGINAL;
     // The native receiver ignores the return value at this guarded call site.
     if (tag!=wait_creation_tag()) return DK2ML_SKIP_ORIGINAL;
     regs->scratch[0]=1;
