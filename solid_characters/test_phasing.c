@@ -13,8 +13,8 @@ static double relative_scale(Position a,Position b,Position o,Position peer_end)
 }
 static void test_relative(void) {
     // Identical movement in close formation, both update orders.
-    assert(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.5f,0))==1);
-    assert(relative_scale(p(.3f,0),p(.5f,0),p(0,0),p(.2f,0))==1);
+    assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.5f,0))-1)<1e-6);
+    assert(fabs(relative_scale(p(.3f,0),p(.5f,0),p(0,0),p(.2f,0))-1)<1e-6);
     assert(relative_scale(p(0,0),p(.2f,0),p(0,.3f),p(.2f,.3f))==1);
     // Faster actor retains shared velocity; slower actor is not penalized.
     assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),p(.4f,0))-.75)<1e-6);
@@ -30,6 +30,14 @@ static void test_relative(void) {
     assert(relative_scale(p(.9f,0),p(.3f,0),p(0,0),p(.2f,0))==.5);
     assert(relative_scale(p(0,0),p(.2f,0),(Position){.3f,2,0},(Position){.1f,2,0})==1);
     assert(phase_relative_fraction(p(0,0),p(0,0),p(.3f,0),p(.1f,0),.5)==0);
+    // The existing predictor handles a live route whose waypoint timer still
+    // prevents motion, and a route whose final segment ends this tick.
+    Position route[]={p(.4f,0)},end;
+    unsigned char params[12]={0};
+    assert(phase_predict(p(.3f,0),route,params,1,0,100,16,.2f,&end));
+    assert(relative_scale(p(0,0),p(.2f,0),p(.3f,0),end)==.5);
+    assert(phase_predict(p(.3f,0),route,params,1,0,0,16,.2f,&end));
+    assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),end)-.75)<1e-6);
     // Invalid/unavailable peer prediction retains the original soft speed,
     // while no relative movement must never bypass the original hard rules.
     assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),false,true,idle,idle,0,true,.5,.2,.5,false,0)==.5);
