@@ -91,13 +91,13 @@ static void wait_facing_timer_post(DK2ML_Regs *regs, void *user) {
     uint32_t id=AT(uint32_t,hold,off_id);
     int code=AT(int,hold,w_action+w_code);
     if (code==w_no_code) {
-        *window=(WaitFacingWindow){server,human,id,now+180,now-32};
+        *window=(WaitFacingWindow){.server=server,.human=human,.hold=id,.until=now+180,.last_sample=now-32,.last_orientation=now-48};
         wait_facing_snapshot("complete",human,id,after);
     } else if (after>before) {
         *window=(WaitFacingWindow){0};
         wait_facing_snapshot("reset",human,id,after);
     } else if (after<before && (window->server!=server || window->human!=human || window->hold!=id)) {
-        *window=(WaitFacingWindow){server,human,id,now+500,now-32};
+        *window=(WaitFacingWindow){.server=server,.human=human,.hold=id,.until=now+500,.last_sample=now-32,.last_orientation=now-48};
         wait_facing_snapshot("countdown-start",human,id,after);
     } else if (after<before && window->server==server && window->human==human && window->hold==id) {
         // Keep sampling even when a countdown lasts longer than 500ms.
@@ -177,7 +177,7 @@ static int wait_facing_cmd_pre(DK2ML_Regs *regs,void *user) {
     uint32_t owner=AT(uint32_t,human,off_id);
     uintptr_t caller=regs->stack[0]-wait_pie_image;
     if (coordination && owner<WAIT_ENTITY_LIMIT && caller>=0x14a5000)
-        wait_facing_windows[owner]=(WaitFacingWindow){server,human,id,now+240,now-32};
+        wait_facing_windows[owner]=(WaitFacingWindow){.server=server,.human=human,.hold=id,.until=now+240,.last_sample=now-32,.last_orientation=now-48};
     ContactPoint direction=*(const ContactPoint *)(uintptr_t)regs->rdx;
     ++wait_facing_lines;
     api->Log("WAIT-FACING aim-command t=%u owner=%u hold=%u timer=%d callerRVA=%llx dir=(%.3f,%.3f)",
@@ -216,7 +216,7 @@ static void wait_facing_coord_post(DK2ML_Regs *regs,void *user) {
     if (owner>=WAIT_ENTITY_LIMIT) return;
     void *server=*server_slot;
     uint32_t now=AT(uint32_t,server,off_time);
-    wait_facing_windows[owner]=(WaitFacingWindow){server,human,id,now+240,now-32};
+    wait_facing_windows[owner]=(WaitFacingWindow){.server=server,.human=human,.hold=id,.until=now+240,.last_sample=now-32,.last_orientation=now-48};
     wait_facing_snapshot(user?"coord-release-after":"coord-arrival-after",human,id,-1);
 }
 

@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.63-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.64-dev.
 
 ## Compatibility
 
@@ -226,3 +226,7 @@ Fix the 1.13 HVT regression fixture exposed by multiplayer admission: a valid tw
 ## Rake5000 Gameplay Tweaks 0.4.63-dev
 
 Diagnostic-only candidate for the recurring #24 visible turn while an automatic Wait for Clear remains active. Restore the bounded 114-B WAIT-FACING trace from 0.4.47-dev, with additional first-three action queue IDs/types/codes/flags, recovery state, and native orientation pre/post samples. The production aim/hold logic is unchanged. Multiplayer remains untested. Remove temporary diagnostics after gameplay investigation.
+
+## Rake5000 Gameplay Tweaks 0.4.64-dev
+
+Fix the diagnostic-only WaitFacingWindow aggregate initializers: all four nonzero initializers now explicitly initialize last_orientation, avoiding missing-field-initializer errors under -Wall -Wextra -Werror. No gameplay changes. Local build validation pending.
