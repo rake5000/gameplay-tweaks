@@ -802,7 +802,7 @@ static int rescue_trace_pre(DK2ML_Regs *regs,void *user){
 }
 
 static void rescue_trace_post(DK2ML_Regs *regs,void *user){
- (void)user;
+ uintptr_t trace_base=(uintptr_t)user;
  static uintptr_t previous_map,previous_server;
  static int previous_time;
  static unsigned lines;
@@ -822,8 +822,8 @@ static void rescue_trace_post(DK2ML_Regs *regs,void *user){
  memset(&trace,0,sizeof trace);
  trace.result=(int)regs->rax;
  trace.reason=ptr((uintptr_t)regs->scratch[0]);
- if(!rd(image+0x13af3a8,trace.hostages,sizeof trace.hostages)||
-    !rd(image+0x13af3d8,trace.enemies,sizeof trace.enemies))return;
+ if(!rd(trace_base+0x13af3a8,trace.hostages,sizeof trace.hostages)||
+    !rd(trace_base+0x13af3d8,trace.enemies,sizeof trace.enemies))return;
  uintptr_t sentinel=ptr(human_list),node=ptr(human_list+8);
  for(unsigned i=0;node&&node!=sentinel&&i<64&&trace.humans<8;i++){
   uintptr_t h=ptr(node+0x18);
@@ -858,17 +858,18 @@ static void rescue_trace_post(DK2ML_Regs *regs,void *user){
  }
 }
 
-static void install_rescue_trace(void){
- void *target=api->ResolveSymbol("Scenario_Server::Evaluate");
- if((uintptr_t)target!=image+0x2db4a0||
-    api->CreateSafeHook(target,rescue_trace_pre,rescue_trace_post,NULL)!=DK2ML_OK||
-    api->EnableHook(target)!=DK2ML_OK){
+static bool install_rescue_trace(uintptr_t base){
+ static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18};
+ uintptr_t target=base+0x2db4a0;
+ if(!matches(target,head,sizeof head)||
+    api->CreateSafeHook((void*)target,rescue_trace_pre,rescue_trace_post,(void*)base)!=DK2ML_OK||
+    api->EnableHook((void*)target)!=DK2ML_OK){
   api->Log("HOSTAGE-TRACE evaluator hook unavailable");
-  return;
+  return false;
  }
  api->Log("HOSTAGE-TRACE evaluator ready, hostage control enabled=%d",startup_hostages);
+ return true;
 }
-
 static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
 static void frame(const DK2ML_Event *event,void *user){
  (void)event;(void)user;if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
@@ -1087,7 +1088,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
- if(layout==&layout_114_b)install_rescue_trace();
+ if(layout==&layout_114_b&&!install_rescue_trace(client_slot-0x1039c60))return 4;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
  if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and nine safe hooks ready.");
  else if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
