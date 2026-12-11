@@ -319,19 +319,19 @@ static void test_clear_holds(void) {
 
     DK2ML_Regs update=args(CLEAR_UPDATE_RETURN,NULL);
     update.rcx=(uintptr_t)server;
-    clear_holds_queue(server);
+    clear_holds_queue(server,false);
     co_op=true;
     assert(clear_holds_server_pre(&update,NULL)==DK2ML_CALL_ORIGINAL);
     assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
     co_op=false;
-    clear_holds_queue(server);
+    clear_holds_queue(server,false);
     clear_holds_reset();
     clear_holds_server_pre(&update,NULL);
     assert(!clear_holds_confirm(server));
 
     int stale=wait_creation_tag();
     paused=true;
-    clear_holds_queue(server);
+    clear_holds_queue(server,false);
     _Alignas(8) unsigned char action[0x54]={0};
     AT(int,action,w_atype)=7;
     AT(int,action,w_code)=4;
@@ -361,9 +361,23 @@ static void test_clear_holds(void) {
     // Simulate another automatic hold becoming available on the same route.
     waypoints[0][5]=markers[2];
     AT(int,units[0],w_actions+w_count)=6;
-    clear_holds_queue(server);
+    clear_holds_queue(server,false);
     clear_holds_server_pre(&update,NULL);
     assert(clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==5);
+    // Restore automatic Wait for Clear and a go-code alongside manual ones.
+    AT(int,units[0],w_actions+w_count)=7;
+    waypoints[0][5]=markers[0];waypoints[0][6]=markers[2];
+    InterlockedExchangePointer(&wait_auto_actions[50],markers[0]);
+    InterlockedExchangePointer(&wait_auto_actions[52],markers[2]);
+    int generation=wait_creation_tag();
+    clear_holds_queue(server,true);
+    clear_holds_server_pre(&update,NULL);
+    assert(clear_holds_confirm(server)==2 && wait_creation_tag()==generation);
+    assert(AT(int,units[0],w_actions+w_count)==6 && waypoints[0][5]==markers[0]);
+    assert(AT(int,markers[0],w_action+w_code)==5);
+    clear_holds_queue(server,false);
+    clear_holds_server_pre(&update,NULL);
+    assert(clear_holds_confirm(server)==1 && AT(int,units[0],w_actions+w_count)==5);
     puts("automatic-only clear preserves manual and edited holds, including changes back to the original code");
     puts("automatic-only clear checks ownership, pause independence, payload preservation and request cancellation");
 

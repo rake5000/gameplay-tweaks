@@ -9,6 +9,7 @@ static uintptr_t clear_image;
 static DeleteActionWaypoint clear_delete_waypoint;
 static SRWLOCK clear_lock=SRWLOCK_INIT;
 static void *clear_pending_server,*clear_completed_server;
+static bool clear_pending_gocodes_only,clear_completed_gocodes_only;
 static bool clear_controllable[WAIT_ENTITY_LIMIT];
 
 static void clear_holds_reset(void) {
@@ -18,17 +19,20 @@ static void clear_holds_reset(void) {
     ReleaseSRWLockExclusive(&clear_lock);
 }
 
-static bool clear_holds_confirm(void *server) {
+/* 0 = no completion, 1 = all holds, 2 = go-codes only. */
+static int clear_holds_confirm(void *server) {
     AcquireSRWLockExclusive(&clear_lock);
-    bool completed=server && clear_completed_server==server;
+    int completed=server && clear_completed_server==server?(clear_completed_gocodes_only?2:1):0;
     clear_completed_server=NULL;
     ReleaseSRWLockExclusive(&clear_lock);
     return completed;
 }
 
-static void clear_holds_queue(void *server) {
+static void clear_holds_queue(void *server,bool gocodes_only) {
     AcquireSRWLockExclusive(&clear_lock);
-    wait_cancel_creation_requests();
+    if(!gocodes_only)wait_cancel_creation_requests();
+    // An already queued full clear must not be narrowed by a second request.
+    if(clear_pending_server!=server || !gocodes_only)clear_pending_gocodes_only=gocodes_only;
     memset(clear_controllable,0,sizeof clear_controllable);
     void *head=AT(void *,human_list,off_head),*node=AT(void *,human_list,off_next);
     for(unsigned n=0;node && node!=head && n<WAIT_ENTITY_LIMIT;n++) {
@@ -69,7 +73,7 @@ void gameplay_clear_code_edit_post(DK2ML_Regs *regs) {
     }
 }
 
-static void clear_holds_for_owner(void *human,uint32_t id) {
+static void clear_holds_for_owner(void *human,uint32_t id,bool gocodes_only) {
     void *actions=(unsigned char *)human+w_actions;
     int count=AT(int,actions,w_count);
     void **items=AT(void **,actions,w_list);
@@ -83,6 +87,7 @@ static void clear_holds_for_owner(void *human,uint32_t id) {
         void *action=(unsigned char *)waypoint+w_action;
         if(AT(uint32_t,action,w_ownerid)!=id || AT(int,action,w_atype)!=w_wait)continue;
         int code=AT(int,action,w_code);
+        if(gocodes_only && code==w_waitcode)continue;
         if(code!=w_waitcode && code!=w_codes[0] && code!=w_codes[1] &&
            code!=w_codes[2] && code!=w_codes[3])continue;
         clear_delete_waypoint(human,waypoint);
@@ -107,9 +112,10 @@ static int clear_holds_server_pre(DK2ML_Regs *regs,void *user) {
                 if(!human || AT(int,human,w_type)!=w_good)continue;
                 uint32_t id=AT(uint32_t,human,off_id);
                 if(id<WAIT_ENTITY_LIMIT && clear_controllable[id])
-                    clear_holds_for_owner(human,id);
+                    clear_holds_for_owner(human,id,clear_pending_gocodes_only);
             }
             clear_completed_server=server;
+            clear_completed_gocodes_only=clear_pending_gocodes_only;
         }
     }
     ReleaseSRWLockExclusive(&clear_lock);
@@ -151,7 +157,7 @@ static bool clear_holds_init(void) {
 #else
 static bool clear_holds_ready;
 static void clear_holds_reset(void) {}
-static bool clear_holds_confirm(void *server) { (void)server;return false; }
-static void clear_holds_queue(void *server) { (void)server; }
+static int clear_holds_confirm(void *server) { (void)server;return 0; }
+static void clear_holds_queue(void *server,bool gocodes_only) { (void)server;(void)gocodes_only; }
 static bool clear_holds_init(void) { return false; }
 #endif

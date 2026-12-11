@@ -23,6 +23,7 @@ static bool enabled=true, baseline=true;
 static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.default_modifiers=GT_CTRL};
 static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
 static GT_Hotkey clear_hotkey={.default_key='V',.default_modifiers=GT_ALT};
+static GT_Hotkey clear_gocodes_hotkey={.default_key='V',.default_modifiers=GT_SHIFT|GT_ALT};
 static bool sound_enabled=true,text_enabled=CONTACT_TEXT_DEFAULT,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
@@ -178,8 +179,10 @@ static void draw_module_settings(void) {
     gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
-    if(clear_holds_ready)
+    if(clear_holds_ready) {
         gt_draw_binding_at(&clear_hotkey,"Clear automatic Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);
+        gt_draw_binding_at(&clear_gocodes_hotkey,"Clear automatic go-codes only","gt_clear_gocodes_binding",20.0f);
+    }
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
@@ -194,7 +197,7 @@ static void reset_module_settings(void){
  enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
  text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
- if(clear_holds_ready)gt_hotkey_reset(&clear_hotkey);
+ if(clear_holds_ready){gt_hotkey_reset(&clear_hotkey);gt_hotkey_reset(&clear_gocodes_hotkey);}
  framing_mode=CONTACT_FRAMING_DEFAULT;
  resume_lockout_seconds=resume_lockout_default;
  coord_radius=CONTACT_RADIUS_DEFAULT;coord_extra=coord_teammate_m=CONTACT_TRAVEL_DEFAULT;coord_code=CONTACT_CODE_DEFAULT;
@@ -385,6 +388,7 @@ static void frame(const DK2ML_Event *event,void *user) {
     bool pause_pressed=gt_hotkey_poll(&pause_hotkey,focused,menu);
     bool wait_pressed=gt_hotkey_poll(&wait_hotkey,focused,menu);
     bool clear_pressed=clear_holds_ready && gt_hotkey_poll(&clear_hotkey,focused,menu);
+    bool clear_gocodes_pressed=clear_holds_ready && gt_hotkey_poll(&clear_gocodes_hotkey,focused,menu);
     if(pause_pressed){enabled=!enabled;changed(NULL,NULL);}
     if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
@@ -410,7 +414,9 @@ static void frame(const DK2ML_Event *event,void *user) {
     last_client=client; last_time=now;
     if(clear_pressed) {
         wait_count=0;
-        clear_holds_queue(server);
+        clear_holds_queue(server,false);
+    } else if(clear_gocodes_pressed) {
+        clear_holds_queue(server,true);
     } else if(enabled && wait_enabled)wait_apply();
     else wait_count=0;
     bool seed=baseline || !enabled;
@@ -474,8 +480,9 @@ static void frame(const DK2ML_Event *event,void *user) {
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
     }
-    if(clear_holds_ready && clear_holds_confirm(server)) {
-        snprintf(notification,sizeof notification,"Automatic Wait for Clear and go-codes cleared");
+    int cleared=clear_holds_ready?clear_holds_confirm(server):0;
+    if(cleared) {
+        snprintf(notification,sizeof notification,"%s",cleared==2?"Automatic go-codes cleared":"Automatic Wait for Clear and go-codes cleared");
         notification_is_contact=false;
         notification_until=GetTickCount64()+2000;
     }
@@ -641,6 +648,9 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear automatic Wait for Clear and go-codes key",
                                  "Automatic hold clear modifiers"))return 6;
+        gt_hotkey_init(&clear_gocodes_hotkey,settings,L"AutoPause",L"ClearGoCodesKey",L"ClearGoCodesModifiers");
+        if(!gt_hotkey_add_options(api,&clear_gocodes_hotkey,"Clear automatic go-codes only key",
+                                 "Automatic go-code clear modifiers"))return 6;
     }
     contact_chime(chime);
     contact_denial_sound(denied_sound);
