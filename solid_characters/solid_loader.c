@@ -6,6 +6,8 @@
 #include <wchar.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "sliding.h"
+#include "../gameplay_tweaks/waypoint_movement.h"
+#include "phasing.h"
 #include "../gameplay_tweaks/hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
@@ -91,6 +93,8 @@ static int priority_for(const unsigned char *self,const unsigned char *other,Pos
     }
     return first?role:-role;
 }
+#include "phasing_native.h"
+/* Legacy behavior only for older, unverified native movement layouts. */
 typedef struct {uintptr_t actor,other;unsigned aid,bid;CivilianWait wait;} CivilianPair;
 static CivilianPair civilian_pairs[1024];
 static bool can_phase_civilian(const unsigned char *self,const unsigned char *other,Position start,Position other_pos,bool blocked) {
@@ -140,10 +144,15 @@ static int collision_pre(DK2ML_Regs *r,void *user) {
     float health;memcpy(&health,other+health_offset,sizeof health);
     Position origin;memcpy(&origin,other+origin_offset,sizeof origin);
     const unsigned char *self=(void *)(uintptr_t)DK2ML_Arg(r,0);
-    int traffic=health>0?priority_for(self,other,*start,*end,origin):0;
-    bool contact=distance_xz(*start,origin)<body_distance()||!segment_clear_radius(*start,*end,&origin,1,body_distance());
-    bool block=health>0 && traffic<=0 && contact && !(escape&&(separates(*start,*end,origin)||tolerant_escape(*start,*end,origin)));
-    if(health>0&&can_phase_civilian(self,other,*start,origin,block))block=false;
+    bool block=false;
+    if(phasing_available) {
+        block=health>0&&phase_pair(self,other,*start,*end,origin)==PHASE_BLOCKED;
+    } else {
+        int traffic=health>0?priority_for(self,other,*start,*end,origin):0;
+        bool contact=distance_xz(*start,origin)<body_distance()||!segment_clear_radius(*start,*end,&origin,1,body_distance());
+        block=health>0&&traffic<=0&&contact&&!(escape&&(separates(*start,*end,origin)||tolerant_escape(*start,*end,origin)));
+        if(health>0&&can_phase_civilian(self,other,*start,origin,block))block=false;
+    }
     if(block) {
         // Match the native blocking response. DoCollisions subsequently clips
         // the destination to the sweep hit; do not alter positions directly.
@@ -154,13 +163,24 @@ static int collision_pre(DK2ML_Regs *r,void *user) {
 }
 static void changed(const DK2ML_Option *option,void *user) {
     (void)option;(void)user;
-    character_radius=valid_radius(character_radius);
+    character_radius=phasing_available?phase_radius(character_radius):valid_radius(character_radius);
+    friendly_core_radius=phase_core(friendly_core_radius,character_radius);
+    phasing_speed=phase_speed_percent(phasing_speed);
     civilian_delay_ms=isfinite(civilian_delay_ms)?fmaxf(0,fminf(3000,civilian_delay_ms)):500;
     memset(traffic_pairs,0,sizeof traffic_pairs);memset(civilian_pairs,0,sizeof civilian_pairs);
     if(settings[0]) {
-        wchar_t delay_text[32];swprintf(delay_text,32,L"%.0f",(double)civilian_delay_ms);
-        WritePrivateProfileStringW(L"SolidCharacters",L"CivilianDelayMs",delay_text,settings);
-        WritePrivateProfileStringW(L"SolidCharacters",L"CivilianPhasing",civilian_phasing?L"1":L"0",settings);
+        if(phasing_available) {
+            wchar_t core_text[32],speed_text[32];
+            swprintf(core_text,32,L"%.2f",(double)friendly_core_radius);
+            swprintf(speed_text,32,L"%.0f",(double)phasing_speed);
+            WritePrivateProfileStringW(L"SolidCharacters",L"FriendlyCoreRadiusMeters",core_text,settings);
+            WritePrivateProfileStringW(L"SolidCharacters",L"PhasingSpeedPercent",speed_text,settings);
+            WritePrivateProfileStringW(L"SolidCharacters",L"ProtectEngagingFriendlies",protect_engaging?L"1":L"0",settings);
+        } else {
+            wchar_t delay_text[32];swprintf(delay_text,32,L"%.0f",(double)civilian_delay_ms);
+            WritePrivateProfileStringW(L"SolidCharacters",L"CivilianDelayMs",delay_text,settings);
+            WritePrivateProfileStringW(L"SolidCharacters",L"CivilianPhasing",civilian_phasing?L"1":L"0",settings);
+        }
         wchar_t radius_text[32];swprintf(radius_text,32,L"%.4f",(double)character_radius);
         WritePrivateProfileStringW(L"SolidCharacters",L"RadiusMeters",radius_text,settings);
         WritePrivateProfileStringW(L"SolidCharacters",L"LeaderPriority",leader_priority?L"1":L"0",settings);
@@ -175,15 +195,23 @@ static void draw_module_settings(void) {
     gt_draw_binding(&solid_hotkey,"Toggle Solid Characters","gt_solid_binding");
     if(imgui_checkbox("Leader priority through turns",&leader_priority))changed(NULL,NULL);
     if(imgui_checkbox("Allow characters to move apart",&escape))changed(NULL,NULL);
-    if(imgui_checkbox("Pass through blocking civilians after a delay",&civilian_phasing))changed(NULL,NULL);
-    if(imgui_slider("Civilian delay",slider_type,&civilian_delay_ms,&delay_min,&delay_max,"%.0f ms",0))changed(NULL,NULL);
-    imgui_text("Radius per character. Smaller values allow more overlap.");
-    if(imgui_slider("Character radius",slider_type,&character_radius,&radius_min,&radius_max,"%.2f m",0))changed(NULL,NULL);
-    imgui_text("Minimum centre distance: %.2f m",body_distance());
+    if(phasing_available) {
+        if(imgui_slider("Slow phasing radius",slider_type,&character_radius,&radius_min,&radius_max,"%.2f m",0))changed(NULL,NULL);
+        if(imgui_slider("Friendly solid core radius",slider_type,&friendly_core_radius,&core_min,&character_radius,"%.2f m",0))changed(NULL,NULL);
+        if(imgui_slider("Phasing movement speed",slider_type,&phasing_speed,&phase_min,&phase_max,"%.0f%%",0))changed(NULL,NULL);
+        if(imgui_checkbox("Protect engaging friendlies (except when retreating)",&protect_engaging))changed(NULL,NULL);
+    } else {
+        if(imgui_checkbox("Pass through blocking civilians after a delay",&civilian_phasing))changed(NULL,NULL);
+        if(imgui_slider("Civilian delay",slider_type,&civilian_delay_ms,&delay_min,&delay_max,"%.0f ms",0))changed(NULL,NULL);
+        imgui_text("Radius per character. Smaller values allow more overlap.");
+        if(imgui_slider("Character radius",slider_type,&character_radius,&radius_min,&radius_max,"%.2f m",0))changed(NULL,NULL);
+        imgui_text("Minimum centre distance: %.2f m",body_distance());
+    }
 }
 static void reset_module_settings(void){
  enabled=escape=leader_priority=civilian_phasing=true;
  character_radius=0.25f;civilian_delay_ms=500.0f;
+ friendly_core_radius=.15f;phasing_speed=50;protect_engaging=true;
  gt_hotkey_reset(&solid_hotkey);
  changed(NULL,NULL);
 }
@@ -226,6 +254,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         int64_t value;if(api->GetEnumValue("ImGuiWindowFlags_",flags[i],&value)!=DK2ML_OK)return 2;
         notice_flags|=(int)value;
     }
+    phasing_available=phase_native_init();
+    if(!phasing_available)api->Log("Solid Characters: new phasing unavailable on this native layout; retaining legacy collision.");
     const wchar_t *dir=api->GetConfigDir();
     if(dir&&dir[0]&&wcslen(dir)+wcslen(L"settings.ini")<MAX_PATH) {
         wcscpy(settings,dir);wcscat(settings,L"settings.ini");
@@ -233,6 +263,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         GetPrivateProfileStringW(L"SolidCharacters",L"RadiusMeters",L"0.25",radius_text,64,settings);
         wchar_t *radius_end;double radius_value=wcstod(radius_text,&radius_end);
         character_radius=valid_radius(radius_end==radius_text?.25f:(float)radius_value);
+        wchar_t core_text[64];
+        GetPrivateProfileStringW(L"SolidCharacters",L"FriendlyCoreRadiusMeters",L"0.15",core_text,64,settings);
+        wchar_t *core_end;double core_value=wcstod(core_text,&core_end);
+        friendly_core_radius=phase_core(core_end==core_text?.15f:(float)core_value,character_radius);
+        phasing_speed=phase_speed_percent((float)GetPrivateProfileIntW(L"SolidCharacters",L"PhasingSpeedPercent",50,settings));
+        protect_engaging=GetPrivateProfileIntW(L"SolidCharacters",L"ProtectEngagingFriendlies",1,settings)!=0;
         civilian_phasing=GetPrivateProfileIntW(L"SolidCharacters",L"CivilianPhasing",1,settings)!=0;
         civilian_delay_ms=(float)GetPrivateProfileIntW(L"SolidCharacters",L"CivilianDelayMs",500,settings);
         civilian_delay_ms=fmaxf(0,fminf(3000,civilian_delay_ms));
@@ -255,19 +291,36 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.tooltip="Recommended: allows separating or sideways movement so overlapping characters can escape.";
     option.value=&escape;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.label="Pass through blocking civilians after a delay";option.tooltip="After continuous civilian contact, allow this trooper to pass that civilian. Uses game time, not pause time. Other characters and walls retain collision.";option.value=&civilian_phasing;
-    if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Civilian pass-through delay (ms)";option.value=&civilian_delay_ms;
-    option.min=delay_min;option.max=delay_max;option.format="%.0f ms";
-    if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.type=DK2ML_OPTION_FLOAT;option.label="Character radius (metres)";
-    option.tooltip="Live setting: smaller radius allows more overlap. Applies during the current mission. Also available through SOLID in the mission Escape menu.";
-    option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
-    if(api->AddOption(&option)!=DK2ML_OK)return 3;
+    if(phasing_available) {
+        option.type=DK2ML_OPTION_FLOAT;option.label="Slow phasing radius";
+        option.tooltip="Radius per character. Movement slows when living collision circles overlap. Steps of 0.05 m.";
+        option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+        option.label="Friendly solid core radius";option.tooltip="Hard radius per friendly, including player-controlled NPCs. Zero permits full slow phasing. Clamped to slow phasing radius; steps of 0.05 m.";
+        option.value=&friendly_core_radius;option.min=core_min;option.max=radius_max;
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+        option.label="Phasing movement speed";option.tooltip="Shared percentage of current movement speed, applied once per step. Steps of 5 percentage points.";
+        option.value=&phasing_speed;option.min=phase_min;option.max=phase_max;option.format="%.0f%%";
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+        option.type=DK2ML_OPTION_BOOL;option.label="Protect engaging friendlies (except when retreating)";
+        option.tooltip="Use the full radius while either friendly has a shoot target. Independent retreat movement respects the configured core.";
+        option.value=&protect_engaging;
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+    } else {
+        option.label="Pass through blocking civilians after a delay";option.tooltip="After continuous civilian contact, allow this trooper to pass that civilian. Uses game time, not pause time. Other characters and walls retain collision.";option.value=&civilian_phasing;
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+        option.type=DK2ML_OPTION_FLOAT;option.label="Civilian pass-through delay (ms)";option.value=&civilian_delay_ms;
+        option.min=delay_min;option.max=delay_max;option.format="%.0f ms";
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+        option.type=DK2ML_OPTION_FLOAT;option.label="Character radius (metres)";
+        option.tooltip="Live setting: smaller radius allows more overlap. Applies during the current mission. Also available through SOLID in the mission Escape menu.";
+        option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
+        if(api->AddOption(&option)!=DK2ML_OK)return 3;
+    }
     if(!gt_hotkey_add_options(api,&solid_hotkey,"Solid Characters toggle key","Solid Characters modifiers"))return 3;
     if(api->CreateSafeHook(target,collision_pre,NULL,NULL)!=DK2ML_OK||api->EnableHook(target)!=DK2ML_OK)return 4;
     if(api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 4;
-    api->Log("Solid Characters ready; enabled=%d separation=%d; configurable collision toggle",enabled,escape);
+    api->Log("Solid Characters ready; enabled=%d separation=%d slow phasing=%d; configurable collision toggle",enabled,escape,phasing_available);
     changed(NULL,NULL);
     return 0;
 }

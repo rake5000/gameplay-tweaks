@@ -1,0 +1,52 @@
+#include "phasing.h"
+#include <assert.h>
+#include <stdio.h>
+static Position p(float x,float z){return (Position){x,0,z};}
+static PhaseAim aim(double x,double z){return (PhaseAim){true,x,z};}
+static const PhaseAim idle={0};
+static PhaseResult check(Position a,Position b,Position o,bool friendly,PhaseAim own,PhaseAim other,double core) {
+    return phase_evaluate(a,b,o,friendly,true,own,other,0,true,.5,core);
+}
+int main(void) {
+    assert(fabsf(phase_radius(.273f)-.25f)<.001f);
+    assert(fabsf(phase_core(.37f,.25f)-.25f)<.001f);
+    assert(phase_core(-1,.25f)==0);
+    assert(phase_speed_percent(52)==50&&phase_speed_percent(100)==75&&phase_speed_percent(2)==25);
+    assert(check(p(-.8f,0),p(-.6f,0),p(0,0),true,idle,idle,.3)==PHASE_NORMAL);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,idle,idle,.3)==PHASE_SLOW);
+    assert(check(p(-.4f,0),p(-.2f,0),p(0,0),true,idle,idle,.3)==PHASE_BLOCKED);
+    assert(check(p(-.4f,0),p(.4f,0),p(0,0),true,idle,idle,0)==PHASE_SLOW);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,idle,idle,.5)==PHASE_BLOCKED);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),false,idle,idle,.3)==PHASE_SLOW);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,idle,aim(1,0),.3)==PHASE_BLOCKED);
+    assert(check(p(0,-.55f),p(0,-.4f),p(0,0),true,idle,aim(1,0),.3)==PHASE_BLOCKED);
+    assert(check(p(.55f,0),p(.4f,0),p(0,0),true,idle,aim(1,0),.3)==PHASE_SLOW);
+    assert(check(p(.4f,0),p(.2f,0),p(0,0),true,aim(1,0),idle,.3)==PHASE_BLOCKED);
+    assert(check(p(.55f,0),p(.4f,0),p(0,0),true,aim(1,0),aim(-1,0),.3)==PHASE_SLOW);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,aim(1,0),aim(-1,0),.3)==PHASE_BLOCKED);
+    assert(check(p(-.55f,0),p(-.4f,0),p(0,0),true,aim(-1,0),aim(1,0),.3)==PHASE_SLOW);
+    assert(check(p(.2f,0),p(.25f,0),p(0,0),true,idle,idle,.3)==PHASE_SLOW);
+    assert(check(p(.2f,0),p(.1f,0),p(0,0),true,idle,idle,.3)==PHASE_BLOCKED);
+    assert(check(p(.4f,0),p(.45f,0),p(0,0),true,aim(1,0),idle,.3)==PHASE_NORMAL);
+    assert(phase_evaluate(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.3)==PHASE_NORMAL);
+    assert(phase_evaluate(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3)==PHASE_BLOCKED);
+    assert(!phase_contact(p(0,0),p(1,0),(Position){.5f,3,0},.5));
+    assert(phase_contact(p(-1,0),p(1,0),p(0,0),.3));
+    assert(!phase_retreat(p(0,0),p(0,1),aim(1,0)));
+    assert(phase_retreat(p(0,0),p(-1,1),aim(1,0)));
+    Position points[]={p(1,0),p(1,1),p(2,1)},end;
+    unsigned char params[36]={0};
+    assert(phase_predict(p(0,0),points,params,3,0,0,16,.5f,&end)&&fabsf(end.x-.5f)<.001f&&end.z==0);
+    assert(phase_predict(p(0,0),points,params,3,0,0,16,1.5f,&end)&&end.x==1&&fabsf(end.z-.5f)<.001f);
+    params[0]=1;
+    assert(phase_predict(p(0,0),points,params,3,0,0,16,1.5f,&end)&&end.x==1&&end.z==0);
+    assert(phase_predict(p(0,0),points,params,3,0,100,16,1.5f,&end)&&end.x==0&&end.z==0);
+    assert(!phase_predict(p(0,0),points,params,3,-1,0,16,1.5f,&end));
+    /* Existing queue and swept geometry contracts remain callable. */
+    TrafficHold hold={0};
+    assert(traffic_priority(&hold,p(0,0),p(.4f,0),1,0,1,0,1)==-1);
+    Position obstacle=p(0,0);
+    assert(!segment_clear_radius(p(-1,0),p(1,0),&obstacle,1,.3));
+    puts("Solid Characters: radii, full/soft contact, engagement, independent retreat, core, separation, leader and path prediction passed.");
+    return 0;
+}

@@ -1,0 +1,132 @@
+/* Exact 114-B movement boundary. See private symbol-checks run 48769736395.
+   AdvanceAlongPath's xmm2 is the native distance budget, BEFORE the function
+   advances its index or wait state. Only the human movement caller is scaled;
+   recursive AdvanceAlongPath calls and other callers retain native arguments. */
+static bool phasing_available,protect_engaging=true;
+static float friendly_core_radius=.15f,phasing_speed=50;
+static const float core_min=0,phase_min=25,phase_max=75;
+static uintptr_t phase_return;
+static void *phase_humans;
+enum {
+    PH_CONTROL=0x1520,PH_BRAIN=0x14c0,PH_BRAIN_OWNER=8,PH_BRAIN_TYPE=0x10,
+    PH_PLAYER_BRAIN=2,PH_TARGET=0x58,PH_AIM=0x234,PH_AIM_NEXT=0x18,
+    PH_WAIT=0x24,PH_PARAMS=0x40,PH_LIST_HEAD=0,PH_LIST_NEXT=8,PH_LIST_OWNER=24
+};
+static bool phase_read(const void *p,void *v,size_t n) {
+    SIZE_T got=0;
+    return p&&ReadProcessMemory(GetCurrentProcess(),p,v,n,&got)&&got==n;
+}
+static bool phase_friendly_actor(const unsigned char *h) {
+    if(!h)return false;
+    unsigned owner;int type;unsigned char controlled;
+    memcpy(&owner,h+owner_mask_offset,4);memcpy(&type,h+human_type_offset,4);
+    memcpy(&controlled,h+PH_CONTROL,1);
+    /* NPC Control grants local player indices 0..3 while retaining type.
+       An uncontrolled enemy must not become friendly merely by owning an AI bit. */
+    return (owner&15u)!=0&&(type==trooper_kind||controlled!=0);
+}
+static PhaseAim phase_aim(const unsigned char *h,Position origin) {
+    PhaseAim aim={0};
+    int type;memcpy(&type,h+human_type_offset,4);
+    if(type!=trooper_kind)return aim;
+    const unsigned char *brain=pointer_at(h,PH_BRAIN);
+    if(!brain||pointer_at(brain,PH_BRAIN_OWNER)!=h)return aim;
+    int brain_type;memcpy(&brain_type,brain+PH_BRAIN_TYPE,4);
+    if(brain_type!=PH_PLAYER_BRAIN)return aim;
+    const unsigned char *target=pointer_at(brain,PH_TARGET);
+    float health;
+    Position position;
+    if(!target||target==h||!phase_read(target+health_offset,&health,sizeof health)||
+       !(health>0))return aim;
+    aim.active=true;
+    if(phase_read(target+origin_offset,&position,sizeof position)) {
+        aim.x=(double)position.x-origin.x;aim.z=(double)position.z-origin.z;
+    }
+    if(!isfinite(aim.x)||!isfinite(aim.z)||hypot(aim.x,aim.z)<1e-8) {
+        memcpy(&position,h+PH_AIM+PH_AIM_NEXT,sizeof position);
+        aim.x=position.x;aim.z=position.z;
+    }
+    return aim;
+}
+static PhaseResult phase_pair(const unsigned char *self,const unsigned char *other,
+                              Position start,Position end,Position origin) {
+    if(!self||!other||self==other||!phase_contact(start,end,origin,body_distance()))return PHASE_NORMAL;
+    bool friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
+    PhaseAim a={0},b={0};
+    if(friendly&&protect_engaging){a=phase_aim(self,start);if(!a.active)b=phase_aim(other,origin);}
+    int priority=friendly?priority_for(self,other,start,end,origin):0;
+    return phase_evaluate(start,end,origin,friendly,protect_engaging,a,b,priority,escape,
+                          body_distance(),2.0*friendly_core_radius);
+}
+/* A hard contact cancels this movement step before native waypoint progress.
+   The original human collision callback remains a second guard. Soft contacts
+   combine by minimum speed, never by multiplying for each overlapping actor. */
+static int phase_budget_pre(DK2ML_Regs *r,void *user) {
+    (void)user;
+    if(!enabled||!phasing_available||!r->stack||r->stack[0]!=phase_return)return DK2ML_CALL_ORIGINAL;
+    const unsigned char *self=(const unsigned char *)(uintptr_t)r->rbx;
+    const unsigned char *wp=(const unsigned char *)(uintptr_t)r->rcx;
+    const Position *from=(const Position *)(uintptr_t)r->rdx;
+    float budget=DK2ML_ArgFloat(r,2);
+    int dt=(int)DK2ML_Arg(r,3);
+    if(!self||!wp||wp!=self+waypoints_offset||!from||!isfinite(budget)||budget<=0)
+        return DK2ML_CALL_ORIGINAL;
+    int index,count,wait,param_count;
+    const unsigned char *points=wp+points_offset,*params=wp+PH_PARAMS;
+    memcpy(&index,wp+index_offset,4);memcpy(&count,points+count_offset,4);
+    memcpy(&wait,wp+PH_WAIT,4);memcpy(&param_count,params+count_offset,4);
+    const Position *locations=pointer_at(points,list_offset);
+    const unsigned char *param_data=pointer_at(params,list_offset);
+    if(count<=0||param_count<count)return DK2ML_CALL_ORIGINAL;
+    Position start=*from,end;
+    if(!phase_predict(start,locations,param_data,count,index,wait,dt,budget,&end)||
+       distance_xz(start,end)<1e-8)return DK2ML_CALL_ORIGINAL;
+    bool slow=false,blocked=false;
+    void *head=pointer_at(phase_humans,PH_LIST_HEAD),*node=pointer_at(phase_humans,PH_LIST_NEXT);
+    /* Use the native human list, not the 12,000-slot generic entity pool. */
+    double reach=body_distance()+distance_xz(start,end);
+    for(unsigned n=0;node&&node!=head&&n<12000;n++) {
+        const unsigned char *other=pointer_at(node,PH_LIST_OWNER);
+        node=pointer_at(node,PH_LIST_NEXT);
+        if(!other||other==self)continue;
+        float health;Position origin;
+        memcpy(&health,other+health_offset,4);if(!(health>0))continue;
+        memcpy(&origin,other+origin_offset,sizeof origin);
+        if(fabs((double)origin.x-start.x)>reach||fabs((double)origin.z-start.z)>reach)continue;
+        PhaseResult result=phase_pair(self,other,start,end,origin);
+        if(result==PHASE_BLOCKED){blocked=true;break;}
+        if(result==PHASE_SLOW)slow=true;
+    }
+    if(blocked)DK2ML_SetArgFloat(r,2,0);
+    else if(slow)DK2ML_SetArgFloat(r,2,budget*phasing_speed*.01f);
+    return DK2ML_CALL_ORIGINAL;
+}
+static bool phase_native_init(void) {
+    if(!gameplay_is_114_b(api))return false;
+    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
+    void *advance=api->ResolveSymbol("Waypoints::AdvanceAlongPath");
+    phase_humans=api->ResolveSymbol("Human_Server::typeList");
+    static const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x60,0x44,0x29,0x49,0x24};
+    static const unsigned char call[]={0xe8,0x22,0x96,0xfc,0xff};
+    unsigned char bytes[sizeof entry];
+    struct {const char *type,*field;int offset;} fields[]={
+        {"Human_Server","m_isControlable",PH_CONTROL},{"Human_Server","m_pBrain",PH_BRAIN},
+        {"AI::Brain","m_pOwner",PH_BRAIN_OWNER},{"AI::Brain","m_eBrainType",PH_BRAIN_TYPE},
+        {"AI::BrainPlayer","m_currentTarget",PH_TARGET},{"AI::sFirearmTarget","pHuman",0},
+        {"Human_Server","m_aimDirection",PH_AIM},{"DirectionInterpolator","next",PH_AIM_NEXT},
+        {"Waypoints","m_waitTime",PH_WAIT},{"Waypoints","m_vParams",PH_PARAMS},
+        {"LinkedList<Human_Server>","head",PH_LIST_HEAD},{"LinkedList<Human_Server>","next",PH_LIST_NEXT},
+        {"LinkedList<Human_Server>","owner",PH_LIST_OWNER}
+    };
+    if((uintptr_t)advance!=base+0x271a10||(uintptr_t)phase_humans!=base+0x7e8098||
+       (uintptr_t)api->ResolveSymbol("Human_Server::OnHumanCollision")!=base+0x2be0c0||
+       waypoints_offset!=0x148||index_offset!=0x14||points_offset!=0x28||list_offset!=8||count_offset!=16||
+       health_offset!=0x28||origin_offset!=0x6c||owner_mask_offset!=0x13c||human_type_offset!=0x138||
+       api->GetTypeSize("Waypoints")!=88||
+       !phase_read(advance,bytes,sizeof entry)||memcmp(bytes,entry,sizeof entry)||
+       !phase_read((void*)(base+0x2a83e9),bytes,sizeof call)||memcmp(bytes,call,sizeof call))return false;
+    for(unsigned i=0;i<sizeof fields/sizeof *fields;i++)
+        if(api->GetFieldOffset(fields[i].type,fields[i].field)!=fields[i].offset)return false;
+    phase_return=base+0x2a83ee;
+    return api->CreateSafeHook(advance,phase_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
+}

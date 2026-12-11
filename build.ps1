@@ -33,6 +33,7 @@ function Invoke-SuiteTest {
     if($LASTEXITCODE -ne 0){throw "$Name failed with exit code $LASTEXITCODE"}
 }
 if($RunTests){
+    Invoke-SuiteTest 'test_solid_phasing' @('solid_characters/test_phasing.c')
     Invoke-SuiteTest 'test_crouched_waypoint' @('reload_walking_research/test_crouched_waypoint.c') @('-luser32')
     Invoke-SuiteTest 'test_contact_framing' @('enemy_autopause/test_contact_framing.c')
     Invoke-SuiteTest 'test_wait_placement' @('enemy_autopause/test_wait_placement.c')
