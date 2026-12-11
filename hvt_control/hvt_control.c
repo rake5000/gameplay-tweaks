@@ -299,7 +299,10 @@ static void set_direct_order(uintptr_t human,bool active){
 // native rescue finish all mission accounting and path cleanup; only release control.
 static void release_rescued_hvt(uintptr_t h){
  if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
- *(unsigned char*)(h+0x1520)=0;set_direct_order(h,false);
+ // On 114-B, the scenario tally uses the native freed bit with type 4
+ // to count rescued hostages. Type 4 already blocks our command paths.
+ if(layout!=&layout_114_b||!hostage_template(h))*(unsigned char*)(h+0x1520)=0;
+ set_direct_order(h,false);
  ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;r->follow_handoff=false;r->evacuation_path_sync=false;r->evacuation_handoff=false;}
 }
 // The native rescue function is inlined in 1.13. Its type assignment must

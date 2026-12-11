@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.52.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.53-dev.
 
 ## Compatibility
 
@@ -190,6 +190,10 @@ Remove temporary pie lifecycle, automatic hold creation, and facing traces. In-g
 
 - Automatic Wait for Clear and coordination preserve active pie points and keep troopers aimed through the automatic go-code release.
 - Troopers can walk or crouch-walk along planned routes during stationary grenade throws. Queued Run and Crouch changes take effect after the throw.
+
+## Rake5000 Gameplay Tweaks 0.4.53-dev
+
+On DK2 1.14-B, NPC Control preserves the native freed flag when a hostage is extracted so the game can count the rescue. Extracted hostages still lose command access. In-game verification is pending.
 
 ## Rake5000 Gameplay Tweaks 0.4.52
 

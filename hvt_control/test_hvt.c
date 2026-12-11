@@ -881,8 +881,23 @@ int main(void){
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&has_direct_order(sh));
  layout=&layout_114_b;
  assert(evacuate_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL&&!has_direct_order(sh));
+ // Native rescue changes the type before CleanupForInactive. Both tally
+ // gates must still see the freed bit while the command paths reject type 4.
+ prepare_direct_order((void*)sh);assert(has_direct_order(sh));
+ native_rescue_set_inactive((void*)sh);
+ assert(inactive_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL);
+ update_hvt((void*)sh);
+ assert(integer(sh+0x138)==4&&byte(sh+0x1520)&&!has_direct_order(sh));
+ assert(!(exercise_stub((void*)sh,hvt_stub_114_b_count1)&0x40));
+ assert(!(exercise_stub((void*)sh,hvt_stub_114_b_count2)&0x40));
+ assert(!direct_eligible(sh)&&hvt_gate((void*)ch,0)==2);
+ assert(npc_pre(&think,NULL)==DK2ML_CALL_ORIGINAL);
+ setbyte(sh+0x1520,0); // Preserve native classification for a hostage that was never freed.
+ assert(inactive_pre(&evac,NULL)==DK2ML_CALL_ORIGINAL);
+ assert(exercise_stub((void*)sh,hvt_stub_114_b_count2)&0x40);
  layout=&layout_112;
- puts("114-B hostage evacuation handoff: PASS (native AI resumed, deferred one-shot path sync, already-empty route, manual retake, other builds/subjects/sessions unaffected).");
+ setbyte(sh+0x1520,1);
+ puts("114-B hostage evacuation handoff and rescue tally: PASS.");
  native_rescue_set_inactive((void*)sh);update_hvt((void*)sh);
  assert(!byte(sh+0x1520)&&!has_direct_order(sh)&&hvt_gate((void*)ch,0)==2);
  assert(exercise_stub((void*)ch,gates[30].stub)&0x40);
