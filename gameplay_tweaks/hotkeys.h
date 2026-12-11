@@ -74,11 +74,11 @@ static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
         "Alt","Ctrl+Alt","Shift+Alt","Ctrl+Shift+Alt","Disabled"};
     DK2ML_Option option={0};
     option.structSize=sizeof option;option.type=DK2ML_OPTION_KEY;
-    option.label=key_label;option.tooltip="Select the base key for this hotkey.";
+    option.label=key_label;option.tooltip=NULL;
     option.value=&h->key;option.onChange=gt_hotkey_changed;option.user=h;
     if(api->AddOption(&option)!=DK2ML_OK)return false;
     option.type=DK2ML_OPTION_CHOICE;option.label=mods_label;
-    option.tooltip="Choose the exact modifier combination, or Disabled to turn off this hotkey.";
+    option.tooltip="Select Disabled to disable this hotkey.";
     option.value=&h->modifiers;option.choices=modifiers;option.choiceCount=9;
     return api->AddOption(&option)==DK2ML_OK;
 }

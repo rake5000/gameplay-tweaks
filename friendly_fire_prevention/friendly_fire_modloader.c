@@ -812,15 +812,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     DK2ML_Option opt={0};
     opt.structSize=sizeof opt; opt.type=DK2ML_OPTION_HEADER; opt.label="Friendly Fire Prevention";
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.type=DK2ML_OPTION_BOOL;opt.label="Enabled";opt.tooltip="Enable FFP protection; disabling this option restores vanilla radius and bypasses FFP logic.";
+    opt.type=DK2ML_OPTION_BOOL;opt.label="Enabled";opt.tooltip="Prevent troopers from firing through teammates and HVTs.";
     opt.value=&ui_enabled;opt.onChange=ui_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     opt.type=DK2ML_OPTION_FLOAT;opt.label="Safe-to-shoot radius (m)";
-    opt.tooltip="Distance at which the close-range exemption applies immediately.";
+    opt.tooltip="Teammates within this distance of the shooter do not block firing, allowing troopers to shoot while standing close together.";
     opt.value=&ui_radius;opt.min=0.25f;opt.max=3.0f;opt.format="%.2f m";opt.onChange=radius_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     opt.label="Clearance around friendlies (m)";
-    opt.tooltip="Adds this much clearance around friendly troopers when checking the firing lane.";
+    opt.tooltip="Additional safety margin around teammates to prevent shots from passing too close to them.";
     opt.value=&ui_lane_clearance;opt.min=0.0f;opt.max=1.0f;opt.format="%.2f m";opt.onChange=clearance_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     opt.label="Weapon-lowering range (m)";

@@ -282,24 +282,24 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     if(api->PublishInterface("Rake5000.Settings.SolidCharacters",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 3;
     option.type=DK2ML_OPTION_BOOL;option.label="Solid Characters";
-    option.tooltip="Living characters block movement. Narrow paths may jam. All co-op players need matching mod settings; multiplayer is untested.";
+    option.tooltip=phasing_available?"Reduce unrealistic character overlap while allowing characters to squeeze past each other. Co-op requires matching settings and is untested.":"Reduce unrealistic character overlap by blocking movement through other characters. Co-op requires matching settings and is untested.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.label="Leader priority through turns";option.tooltip="Front-to-back queue: front trooper clears rear contacts; order stays fixed until they separate. Walls and opposing traffic still block.";option.value=&leader_priority;
+    option.label="Leader priority through turns";option.tooltip="Give leading troopers movement priority so teammates following behind do not obstruct them when moving around corners.";option.value=&leader_priority;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     option.label="Allow characters to move apart";
-    option.tooltip="Recommended: allows separating or sideways movement so overlapping characters can escape.";
+    option.tooltip="Allow overlapping characters to move apart to prevent them from getting stuck.";
     option.value=&escape;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     if(phasing_available) {
         option.type=DK2ML_OPTION_FLOAT;option.label="Slow phasing radius";
-        option.tooltip="Radius per character. Movement slows when living collision circles overlap. Steps of 0.05 m.";
+        option.tooltip="Determines how close characters can get before slowing down to squeeze past each other.";
         option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.label="Friendly solid core radius";option.tooltip="Hard radius per friendly, including player-controlled NPCs. Zero permits full slow phasing. Clamped to slow phasing radius; steps of 0.05 m.";
+        option.label="Friendly solid core radius";option.tooltip="Prevent friendlies, including controlled NPCs, from moving through each other's solid core. Set to 0 to allow full slow phasing outside engagement protection.";
         option.value=&friendly_core_radius;option.min=core_min;option.max=radius_max;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.label="Phasing movement speed";option.tooltip="Shared percentage of current movement speed, applied once per step. Steps of 5 percentage points.";
+        option.label="Phasing movement speed";option.tooltip="Percentage of normal movement speed while squeezing past another character. Lower values make squeezing more difficult.";
         option.value=&phasing_speed;option.min=phase_min;option.max=phase_max;option.format="%.0f%%";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
         option.type=DK2ML_OPTION_BOOL;option.label="Prevent squeezing during engagement (except retreating)";
@@ -307,13 +307,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         option.value=&protect_engaging;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
     } else {
-        option.label="Pass through blocking civilians after a delay";option.tooltip="After continuous civilian contact, allow this trooper to pass that civilian. Uses game time, not pause time. Other characters and walls retain collision.";option.value=&civilian_phasing;
+        option.label="Pass through blocking civilians after a delay";option.tooltip="Allow troopers to pass blocking civilians after a short wait to prevent them from getting stuck.";option.value=&civilian_phasing;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.type=DK2ML_OPTION_FLOAT;option.label="Civilian pass-through delay (ms)";option.value=&civilian_delay_ms;
+        option.type=DK2ML_OPTION_FLOAT;option.label="Civilian pass-through delay (ms)";option.tooltip="How long a trooper must wait before being allowed to pass a blocking civilian.";option.value=&civilian_delay_ms;
         option.min=delay_min;option.max=delay_max;option.format="%.0f ms";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
         option.type=DK2ML_OPTION_FLOAT;option.label="Character radius (metres)";
-        option.tooltip="Live setting: smaller radius allows more overlap. Applies during the current mission. Also available through SOLID in the mission Escape menu.";
+        option.tooltip="Determines the size of each character's collision circle. Smaller values allow characters to move closer together.";
         option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
     }

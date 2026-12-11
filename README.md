@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.58-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.59-dev.
 
 ## Compatibility
 
@@ -206,3 +206,7 @@ Solid Characters experimental first candidate on exact 114-B: universal slow pha
 ## Rake5000 Gameplay Tweaks 0.4.58-dev
 
 Solid Characters: reduce the default friendly solid core radius to 0.10 m following initial gameplay testing; keep 0.25 m slow phasing radius and 50% phasing speed. Rename the engagement protection option in both menus to "Prevent squeezing during engagement (except retreating)" and clarify its tooltip. Existing saved settings remain unchanged.
+
+## Rake5000 Gameplay Tweaks 0.4.59-dev
+
+Revise Modloader settings tooltips across all Gameplay Tweaks features. Explain gameplay effects and intentions, retain important exceptions and compatibility notes, and remove redundant implementation details, slider increments and base-key help. Separate legacy collision and reload tooltips where behavior differs by game build. No gameplay logic, saved settings or defaults changed.

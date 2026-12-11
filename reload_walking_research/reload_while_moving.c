@@ -433,7 +433,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     DK2ML_Option o={0};o.structSize=sizeof(o);o.type=DK2ML_OPTION_HEADER;o.label=RWM_SETTINGS_TITLE;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
-    o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip="Experimental: standing friendly troops reload magazines while moving. Running slows to walking until the reload ends. Reloads with go codes retain normal behavior.";o.value=&enabled;o.onChange=changed;
+    o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip=crouched_waypoint_reloads?"Keep troopers moving during magazine reloads, including crouch-walking at planned reload waypoints. Sprinting slows to walking. Reloads with go codes behave normally.":"Keep standing troopers moving during magazine reloads. Sprinting slows to walking. Reloads with go codes behave normally.";o.value=&enabled;o.onChange=changed;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
 #ifdef RWM_GAMEPLAY_HOTKEY
     gt_hotkey_init(&reload_hotkey,config,L"Plugin",L"ToggleKey",L"ToggleModifiers");

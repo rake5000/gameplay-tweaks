@@ -312,12 +312,12 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  DK2ML_Option o={0};o.structSize=sizeof o;o.type=DK2ML_OPTION_HEADER;o.label="Pie Targeting";
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  o.type=DK2ML_OPTION_BOOL;o.label="Pin pie points on civilians, VIPs and HVTs";
- o.tooltip="Allow native pie/aim tracking of visible, living civilians, VIPs, surrendered enemies and HVTs. Single player. Does not change firing permissions. Applies to new pin attempts immediately.";
+ o.tooltip="Allow troopers to keep their attention on civilians, VIPs, surrendered enemies and HVTs as they move, without changing firing permissions. Single player only.";
  o.value=&pie_enabled;o.onChange=pie_changed;
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  if(pie_brightness_site){
   o.label="Full brightness while drawing pie";
-  o.tooltip="Keeps the blue look/pie preview at its far-cursor brightness while dragging.";
+  o.tooltip="Keep the blue aiming preview fully visible regardless of cursor distance.";
   o.value=&pie_full_brightness;o.onChange=pie_brightness_changed;
   if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  }

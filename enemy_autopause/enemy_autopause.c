@@ -600,37 +600,37 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->PublishInterface("Rake5000.Settings.PauseOnContact",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 6;
     option.structSize=sizeof option;option.type=DK2ML_OPTION_BOOL;
     option.label="Auto-pause on enemy contact";
-    option.tooltip="Pauses on new contact or after 2 game seconds out of squad sight. Single player only.";
+    option.tooltip="Automatically pause when an enemy is spotted or spotted again after being out of squad sight for at least 2 seconds. Single player only.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     const char *labels[]={"Play sounds","Show contact text notification","Pan camera to spotted enemy","Allow automatic zoom out","Place Wait for clear"};
-    const char *tips[]={"Contact warning plus a quiet unavailable tone on the first blocked resume. Uses Windows app audio volume.",
+    const char *tips[]={"Play an audio alert on enemy contact and a warning when attempting to unpause too early.",
         "Shows a brief enemy-contact message when auto-pause triggers.",
-        "With several contacts, selects the enemy nearest to the current camera center.",
-        "If both cannot fit at the current zoom, zoom out only as far as necessary, within camera limits.",
-        "The configured Wait for clear hotkey toggles automatic placement. Reuses an unfinished clear marker within 0.3m along the same remaining route."};
+        "Automatically move the camera to show the newly spotted enemy. If several enemies are spotted, prioritize the one closest to the camera center.",
+        "Zoom out only as much as necessary to fit the enemy and the spotting trooper on screen.",
+        "Automatically place a Wait for clear waypoint to let the spotting trooper engage the enemy before continuing along the planned route."};
     bool *values[]={&sound_enabled,&text_enabled,&pan_enabled,&auto_zoom_out,&wait_enabled};
     for(unsigned i=0;i<sizeof values/sizeof values[0];i++) {
         option.label=labels[i];option.tooltip=tips[i];option.value=values[i];
         if(api->AddOption(&option)!=DK2ML_OK)return 6;
     }
     option.type=DK2ML_OPTION_CHOICE;option.label="Camera framing mode";
-    option.tooltip="Choose how to frame the enemy and spotter. Enemy only restores legacy behavior. Dual-character modes share the same minimum zoom-out.";
+    option.tooltip="Choose how strongly the camera prioritizes the enemy over the spotting trooper, from minimal camera movement to centering on the enemy.";
     option.value=&framing_mode;option.choices=framing_names;option.choiceCount=FRAME_MODE_COUNT;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
-    option.label="Coordinate nearby teammates with go codes";option.tooltip="When a new clear marker is placed, nearby friendlies advance along their routes before holding; the spotter holds farther along his route.";option.value=&coord_enabled;
+    option.label="Coordinate nearby teammates with go codes";option.tooltip="Coordinate nearby teammates so the squad can regroup and resume its advance together after enemy contact.";option.value=&coord_enabled;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_INT;option.label="Nearby teammate radius";option.tooltip="Radius around each spotter receiving a new Wait for clear marker, in 0.1 m steps (10 dm = 1 m).";option.value=&coord_radius_ticks;option.min=5;option.max=300;option.format="%d dm";option.onChange=distance_ticks_changed;
+    option.type=DK2ML_OPTION_INT;option.label="Nearby teammate radius";option.tooltip="Determines how close teammates must be to the spotting trooper to participate in automatic coordination.";option.value=&coord_radius_ticks;option.min=5;option.max=300;option.format="%d dm";option.onChange=distance_ticks_changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Uses native go codes, shared with manually placed orders.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;option.onChange=changed;
+    option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Go code used to resume automatically coordinated teammates. Also affects manually assigned orders using the same code.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.type=DK2ML_OPTION_INT;option.label="Spotter travel beyond Wait for clear";option.tooltip="Clamped to the route endpoint. In 0.1 m steps (10 dm = 1 m). Skipped when no distinct point exists.";option.value=&coord_extra_ticks;option.min=1;option.max=10;option.format="%d dm";option.choices=NULL;option.choiceCount=0;option.onChange=distance_ticks_changed;
+    option.type=DK2ML_OPTION_INT;option.label="Spotter travel beyond Wait for clear";option.tooltip="How far the spotting trooper advances after clearing the threat before waiting for the squad.";option.value=&coord_extra_ticks;option.min=1;option.max=10;option.format="%d dm";option.choices=NULL;option.choiceCount=0;option.onChange=distance_ticks_changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    option.label="Nearby teammate travel distance";option.tooltip="Distance along each teammate's remaining route before holding, in 0.1 m steps (10 dm = 1 m). Set 0 to hold at the current position.";option.value=&coord_teammate_ticks;option.min=0;option.max=10;option.format="%d dm";
+    option.label="Nearby teammate travel distance";option.tooltip="How far nearby teammates advance along their planned routes before waiting. Set to 0 to hold their current positions.";option.value=&coord_teammate_ticks;option.min=0;option.max=10;option.format="%d dm";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.type=DK2ML_OPTION_FLOAT;option.onChange=changed;
-    option.label="Unpause delay";option.tooltip="How long you must wait before you can unpause after enemy contact. Set 0 to unpause as soon as the pause takes effect.";
+    option.label="Unpause delay";option.tooltip="Prevent accidental unpausing immediately after enemy contact. Set to 0 to disable the delay.";
     option.value=&resume_lockout_seconds;option.min=resume_lockout_min;option.max=resume_lockout_max;option.format="%.1f s";
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     if(!gt_hotkey_add_options(api,&pause_hotkey,"Pause On Contact toggle key","Pause On Contact modifiers") ||

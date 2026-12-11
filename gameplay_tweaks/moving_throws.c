@@ -730,18 +730,18 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.structSize=sizeof(option);
     option.type=DK2ML_OPTION_BOOL;
     option.label="Throw while moving";
-    option.tooltip="Master switch for all movement and detonation-wait changes. OFF restores native throwing and fuse waiting for new throws. Active throws keep their original policy. Grenade inaccuracy is independent.";
+    option.tooltip="Allow troopers to continue moving during grenade throws. Disabling restores normal throwing and detonation waiting. Grenade inaccuracy is unaffected.";
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     if(!gt_hotkey_add_options(loader,&throw_hotkey,"Moving Throws toggle key","Moving Throws modifiers"))return 1;
     option.label="Regular throws while moving (when enabled)";option.value=&regular_enabled;
-    option.tooltip="Allow movement during standard hand throws while the master switch is ON. Preference is retained when OFF.";
+    option.tooltip="Allow troopers to throw grenades without stopping their advance.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.label="Angled throws while moving (when enabled)";option.value=&angled_enabled;
-    option.tooltip="Allow moving throws with a lateral launch offset while the master switch is ON. Near walls or doorways the trajectory can become obstructed.";
+    option.tooltip="Allow angled throws without stopping. Movement may cause the grenade to hit nearby walls or doorways.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.label="Wait for detonation (when enabled)";option.value=&wait_for_detonation;
-    option.tooltip="Use native fuse waiting while Moving Throws is ON. With the master switch OFF, native waiting always applies regardless of this preference.";
+    option.tooltip="Make troopers wait for their grenade to detonate before continuing their advance.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     const DK2ML_Option heading={
         .structSize=sizeof(DK2ML_Option),
@@ -753,12 +753,12 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     max_miss=read_distance(L"MaxMissAt20m",L"1.2",miss_limit);
     option.type=DK2ML_OPTION_FLOAT;option.min=0.0f;option.max=range_limit;
     option.label="Precise throw distance";option.value=&precise_distance;option.format="%.1f m";
-    option.tooltip="Throws at or inside this distance have no spread.";
+    option.tooltip="Maximum distance at which grenades can be thrown with perfect accuracy.";
     option.onChange=spread_changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.label="Maximum miss radius at 20 m";option.value=&max_miss;
     option.max=miss_limit;option.format="%.2f m";
-    option.tooltip="Spread grows linearly beyond the precise distance. Zero disables spread.";
+    option.tooltip="Determines how far a grenade may land from its intended target at a throwing distance of 20 m. Set to 0 for perfect accuracy at all distances.";
     return loader->AddOption(&option)!=DK2ML_OK;
 }
 
