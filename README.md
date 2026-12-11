@@ -1,6 +1,6 @@
 # Rake5000 Gameplay Tweaks
 
-Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.62-dev.
+Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.63-dev.
 
 ## Compatibility
 
@@ -222,3 +222,7 @@ Remove explicit player-count/network-address exclusions and individual multiplay
 ## Rake5000 Gameplay Tweaks 0.4.62-dev
 
 Fix the 1.13 HVT regression fixture exposed by multiplayer admission: a valid two-player path-entry bridge now reaches MakeControllable, whose StopActiveActivity callback had been cleared by the earlier isolated helper test. Supply the existing activity-cleanup fixture for that call and assert direct-order creation, exactly one cleanup, repeated-edit behavior, unchanged ownership, replay exclusion and Follow handoff. No gameplay changes; Alt+V and Shift+Alt+V remain unchanged. Multiplayer remains untested. Local build/test validation pending.
+
+## Rake5000 Gameplay Tweaks 0.4.63-dev
+
+Diagnostic-only candidate for the recurring #24 visible turn while an automatic Wait for Clear remains active. Restore the bounded 114-B WAIT-FACING trace from 0.4.47-dev, with additional first-three action queue IDs/types/codes/flags, recovery state, and native orientation pre/post samples. The production aim/hold logic is unchanged. Multiplayer remains untested. Remove temporary diagnostics after gameplay investigation.
