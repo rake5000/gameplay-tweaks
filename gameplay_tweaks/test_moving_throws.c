@@ -46,7 +46,9 @@ static void test_client_transition(void) {
     P(h,0)=(uintptr_t)server_action_table;
     throws[0]=(Throw){.human=h,.action=a,.human_id=1,.action_id=2};
     assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
+    verbose_trace=true;
     trace_observe(&throws[0],"reused human");
+    verbose_trace=false;
     assert(throws[0].trace_liveness==LIFE_HUMAN);
     P(h,0)=(uintptr_t)human_table;
     P(a,0)=(uintptr_t)human_table;
@@ -72,7 +74,7 @@ static void test_client_transition(void) {
 /* Use the production start, movement, windup, release and finish callbacks
    rather than merely testing a translated vector. */
 static void test_angled_throws(void) {
-    angled_enabled=true;
+    throw_mode=THROW_MODE_MOVING;
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
     uintptr_t actions[]={a};
@@ -152,20 +154,51 @@ static void test_angled_throws(void) {
     assert(memcmp((void *)(cmd.rdx+0x10),(void *)(a+0x144),sizeof(Vec3))==0);
     assert(finish_pre(&finish,NULL)==DK2ML_CALL_ORIGINAL);
     memset(throws,0,sizeof throws);server_slot=NULL;human_type=0;
-    angled_enabled=false;
+    throw_mode=THROW_MODE_MOVING;
     free((void *)h);free((void *)a);free((void *)server);free((void *)item);
     puts("PASS: angled left/right moving throws, native queue refusal, lateral launch offsets, unchanged target and spread, sprint handoff, stationary preservation");
 }
 
+static void test_throw_mode_migration(void) {
+    wchar_t dir[MAX_PATH],file[MAX_PATH],value[32];
+    assert(GetTempPathW(MAX_PATH,dir) && GetTempFileNameW(dir,L"gtm",0,file));
+    const wchar_t *section=L"MovingThrows";
+    assert(WritePrivateProfileStringW(section,L"Enabled",L"0",file));
+    assert(WritePrivateProfileStringW(section,L"WaitForDetonation",L"1",file));
+    assert(WritePrivateProfileStringW(section,L"ToggleKey",L"75",file));
+    assert(WritePrivateProfileStringW(section,L"ToggleModifiers",L"3",file));
+    assert(WritePrivateProfileStringW(L"ThrowAccuracy",L"MaxMissAt20m",L"0.9",file));
+    const wchar_t *const old[]={L"RegularEnabled",L"AngledEnabled",L"RegularSmart",L"AngledSmart"};
+    for(unsigned i=0;i<4;i++)assert(WritePrivateProfileStringW(section,old[i],i%2?L"1":L"0",file));
+    assert(load_throw_mode(file)==THROW_MODE_SMART);
+    assert(GetPrivateProfileIntW(section,L"ThrowMode",99,file)==2);
+    for(unsigned i=0;i<4;i++)assert(!GetPrivateProfileStringW(section,old[i],L"",value,32,file));
+    assert(GetPrivateProfileIntW(section,L"Enabled",99,file)==0);
+    assert(GetPrivateProfileIntW(section,L"WaitForDetonation",99,file)==1);
+    assert(GetPrivateProfileIntW(section,L"ToggleKey",99,file)==75);
+    assert(GetPrivateProfileIntW(section,L"ToggleModifiers",99,file)==3);
+    assert(GetPrivateProfileStringW(L"ThrowAccuracy",L"MaxMissAt20m",L"",value,32,file)&&!wcscmp(value,L"0.9"));
+    for(int mode=0;mode<3;mode++) {
+        assert(WritePrivateProfileStringW(section,L"ThrowMode",mode==0?L"0":mode==1?L"1":L"2",file));
+        assert(load_throw_mode(file)==mode);
+    }
+    assert(DeleteFileW(file));
+    puts("PASS: one-time Smart migration preserves unrelated settings and subsequent mode choices");
+}
 static void test_throw_settings(void) {
-    assert(enabled && regular_enabled && !angled_enabled && !wait_for_detonation && throw_hotkey.key=='F' && throw_hotkey.modifiers==GT_ALT);
-    assert(moving_geometry_enabled(THROW_REGULAR) && !moving_geometry_enabled(THROW_ANGLED));
-    angled_enabled=true;regular_enabled=false;
-    assert(moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
-    enabled=false;
-    assert(!moving_geometry_enabled(THROW_ANGLED) && !moving_geometry_enabled(THROW_REGULAR));
-    enabled=true;regular_enabled=true;angled_enabled=false;
-    assert(!moving_geometry_enabled(THROW_INVALID));
+    assert(enabled && throw_mode==THROW_MODE_SMART && !wait_for_detonation && throw_hotkey.key=='F' && throw_hotkey.modifiers==GT_ALT);
+    for(int mode=0;mode<3;mode++) {
+        throw_mode=mode;
+        for(int master=0;master<2;master++) {
+            enabled=master!=0;
+            assert(moving_geometry_enabled(THROW_REGULAR)==(master&&mode!=THROW_MODE_STATIONARY));
+            assert(moving_geometry_enabled(THROW_ANGLED)==(master&&mode!=THROW_MODE_STATIONARY));
+            assert(smart_geometry(THROW_REGULAR)==(mode==THROW_MODE_SMART));
+            assert(smart_geometry(THROW_ANGLED)==(mode==THROW_MODE_SMART));
+            assert(!moving_geometry_enabled(THROW_INVALID) && !smart_geometry(THROW_INVALID));
+        }
+    }
+    enabled=true;throw_mode=THROW_MODE_MOVING;
     GT_Hotkey h={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
     for(int mods=0;mods<8;mods++){
         h.modifiers=mods;h.was_down=false;
@@ -219,7 +252,7 @@ static void test_throw_settings(void) {
     h.capturing=true;gt_hotkey_reset(&h);
     assert(!h.capturing&&h.key=='F'&&h.modifiers==GT_ALT);
     assert(DeleteFileW(file));
-    puts("PASS: regular/angled defaults and independent preferences, master switch, all modifier combinations, disabled bindings, key validation, persistence and focus/menu guards");
+    puts("PASS: unified Smart default and mode preferences, master switch, all modifier combinations, disabled bindings, key validation, persistence and focus/menu guards");
 }
 /* Exercise master gating and both subordinate policies through the real callbacks. */
 static void test_detonation_wait(void) {
@@ -237,7 +270,7 @@ static void test_detonation_wait(void) {
     const uint32_t first=30;
     for(unsigned master=0;master<2;master++)for(unsigned angled=0;angled<2;angled++)
     for(unsigned move=0;move<2;move++)for(unsigned wait=0;wait<2;wait++){
-        enabled=master!=0;regular_enabled=angled_enabled=move!=0;
+        enabled=master!=0;throw_mode=move?THROW_MODE_MOVING:THROW_MODE_STATIONARY;
         wait_for_detonation=wait!=0;
         U(a,0x188)=0;U(h,0x15c)=0;U(h,0x180)=20;
         U(h,0x1218)=U(h,0x121c)=first;U(h,0x1fc)=0;
@@ -288,7 +321,7 @@ static void test_detonation_wait(void) {
         assert(!find_throw(h));
     }
     // Stationary no-wait also works with no path and must not invent movement.
-    enabled=true;regular_enabled=angled_enabled=false;wait_for_detonation=false;U(a,0x188)=0;
+    enabled=true;throw_mode=THROW_MODE_STATIONARY;wait_for_detonation=false;U(a,0x188)=0;
     U(h,0x180)=U(h,0x15c);U(h,0x1218)=U(h,0x121c)=first;
     DK2ML_Regs start={.rcx=a},finish={.rcx=a};
     grenade_action_pre(&start,NULL);assert(start.scratch[0]==h && (start.scratch[3]&START_NO_MOVEMENT));
@@ -297,7 +330,7 @@ static void test_detonation_wait(void) {
     U(h,0x121c)=first+5;
     assert(finish_pre(&finish,NULL)==DK2ML_SKIP_ORIGINAL && finish.rax==1);
     memset(throws,0,sizeof throws);server_slot=NULL;
-    enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
+    enabled=true;throw_mode=THROW_MODE_MOVING;wait_for_detonation=false;
     free((void*)h);free((void*)a);free((void*)server);free((void*)item);
     puts("PASS: master OFF restores native throws and waiting; master ON regular/angled moving/stationary and wait combinations; latched policy, release and queue guards");
 }
@@ -328,6 +361,7 @@ static void test_smart_policy(void) {
 int main(void) {
     test_client_transition();
     test_smart_policy();
+    test_throw_mode_migration();
     test_throw_settings();
     test_angled_throws();
     test_detonation_wait();
@@ -643,12 +677,12 @@ int main(void) {
 
     /* Backlog #20: throw from rest with a preplanned ordinary walking
        route (no Run waypoint). Also cover an exhausted route, a later
-       route, independent geometry settings and native detonation waiting. */
+       route, unified geometry settings and native detonation waiting. */
     for(unsigned angled=0;angled<2;angled++)
     for(unsigned allow=0;allow<2;allow++)
     for(unsigned wait=0;wait<2;wait++)
     for(unsigned route=0;route<2;route++) {
-        regular_enabled=angled_enabled=allow!=0;
+        throw_mode=allow?THROW_MODE_MOVING:THROW_MODE_STATIONARY;
         wait_for_detonation=wait!=0;
         U(a,0x188)=0; U(h,0x1fc)=STAND;
         U(h,0x15c)=0; U(h,0x180)=route?20:0;
@@ -694,7 +728,7 @@ int main(void) {
         assert(finish_pre(&finish_regs,NULL)==(wait?DK2ML_CALL_ORIGINAL:DK2ML_SKIP_ORIGINAL));
         assert(!find_throw(h));
     }
-    regular_enabled=true; angled_enabled=wait_for_detonation=false;
+    throw_mode=THROW_MODE_MOVING;wait_for_detonation=false;
 
     /* Crouch is a stance, not an eligibility restriction. Verify stationary
        and already-moving crouch starts retain native gait flags through
