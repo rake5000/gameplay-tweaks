@@ -292,6 +292,42 @@ static void stepped_settings(void) {
     setup();
     reset_module_settings();assert(suppression_fire_rate==5.0f && fire_rate_option==5);
 }
+static void machine_gun_rate_exemption(void) {
+    setup();globals=&globals_112;
+    mg_exemption_available=true;suppression_fire_rate=5.0f;
+    firing_human=(uintptr_t)human;U32(action,0x188)=ACTIVE;
+    const uint32_t categories[]={0x4F577AAFu,0x583134D3u,0x25DD5DD3u,
+        0x0BB9A971u,0x12019E56u,0,0x923191CFu,0xF144C6C2u};
+    for(unsigned i=0;i<sizeof categories/sizeof *categories;i++){
+        U32(template,0x68)=categories[i];
+        U32(weapon,0x2c)=9;U32(weapon,0x38)=70;
+        DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
+        assert(fire_rate_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
+        assert((regs.scratch[0]==0)==(i<3));
+        fire_rate_post(&regs,NULL);
+        assert(U32(weapon,0x38)==(i<3?70u:200u));
+    }
+    U32(template,0x68)=0x4F577AAFu;
+    mg_exemption_available=false;
+    U32(weapon,0x38)=70;
+    DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
+    fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==200);
+    mg_exemption_available=true;U32(template,0x68)=0x0BB9A971u;
+    U32(weapon,0x38)=300;fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==300); /* Do not accelerate slower guns. */
+    U32(weapon,0x38)=70;regs.rax=0;
+    fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==70); /* Failed native shot. */
+    regs.rax=1;firing_human=0;
+    fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==70); /* Normal fire. */
+    firing_human=(uintptr_t)human;suppression_fire_rate=0;
+    fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==70);
+    firing_human=0;mg_exemption_available=false;suppression_fire_rate=5.0f;
+    puts("PASS: native MG categories exempt, unmatched categories capped, unsupported layout fallback and normal fire unchanged");
+}
 static void area_shot_radius(void) {
     for(unsigned version=112;version<=114;version++) {
         setup();
@@ -359,6 +395,7 @@ static void shared_114_b_waypoint_edit(void) {
 }
 
 int main(void) {
+    machine_gun_rate_exemption();
     area_shot_radius();
     stepped_settings();active_arc_rendering();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();

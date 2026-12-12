@@ -10,11 +10,12 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "../gameplay_tweaks/waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.0","Rake5000","",112);
-__declspec(dllexport) const char *DESCRIPTION="Walking area fire until the next action waypoint. Another suppression waypoint retargets. Toggle under Rake5000 Modules / Movement & Combat.";
+DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.1","Rake5000","",112);
+__declspec(dllexport) const char *DESCRIPTION="Walking area fire until the next action waypoint. Another suppression waypoint retargets. Toggle under Rake5000 Gameplay Tweaks / Suppression.";
 static const DK2ML_API *api;
 static uintptr_t image,human_type,client_human_type,client_action_type,client_wall_type;
 static bool game_113,game_114,game_114_b;
+static bool mg_exemption_available;
 static bool enabled=true;
 static bool all_firearms=true,previous_all_firearms=true;
 static float minimum_distance=1.0f,aim_radius=0.2f;
@@ -637,13 +638,23 @@ static void shot_post(DK2ML_Regs *r,void *user) {
    the firing-state recovery interval. Extend only this invocation's cooldown
    after a successful managed suppression shot; never shorten a slower gun's
    interval or alter shared ammo/weapon/attack parameters. */
+/* Equipment_Template::category is a HashedString at +0x60 on 114-B.
+   Its case-sensitive FNV-1a hash at +0x68 classifies stock handheld MGs
+   and modded weapons declaring the same categories. */
+static bool machine_gun_template(uintptr_t weapon_template) {
+    if(!mg_exemption_available)return false;
+    const uint32_t category=U32(weapon_template,0x68);
+    return category==0x4F577AAFu || category==0x583134D3u || category==0x25DD5DD3u;
+}
 static int fire_rate_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;
     if(!enabled || suppression_fire_rate<=0 || !firing_human ||
        r->rcx!=PTR(firing_human,0x1398))return DK2ML_CALL_ORIGINAL;
     uintptr_t a=first_action(firing_human),item=r->rcx;
-    if(!managed(a) || owner(a)!=firing_human || !item ||
-       !PTR(item,0x20) || U32(PTR(item,0x20),0x20)!=0 || PTR(PTR(item,0x20),0x198))return DK2ML_CALL_ORIGINAL;
+    if(!managed(a) || owner(a)!=firing_human || !item)return DK2ML_CALL_ORIGINAL;
+    const uintptr_t weapon_template=PTR(item,0x20);
+    if(!weapon_template || U32(weapon_template,0x20)!=0 || PTR(weapon_template,0x198) ||
+       machine_gun_template(weapon_template))return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=item;r->scratch[1]=(uint32_t)ceilf(1000.0f/suppression_fire_rate);
     return DK2ML_CALL_ORIGINAL;
 }
@@ -787,7 +798,8 @@ static void draw_settings(void) {
     if(imgui_slider("Aiming-area radius (m)",float_type,&aim_radius,&radius_low,&radius_high,"%.1f m",0))changed(NULL,NULL);
     const int rate_low=0,rate_high=25;
     if(imgui_slider("Suppression fire-rate limit (rounds/sec)",int_type,&fire_rate_option,&rate_low,&rate_high,"%d",0))targeting_changed(NULL,NULL);
-    imgui_text("0 = unlimited. Slower guns keep their natural rate; normal fire is unchanged.");
+    imgui_text(mg_exemption_available?"0 = unlimited. Machine guns are exempt. Normal fire is unchanged.":
+               "0 = unlimited. Machine gun exemption unavailable on this build. Normal fire is unchanged.");
     imgui_text("Suppression ends at the next action waypoint; another suppression retargets.");
     imgui_text("Equip a firearm first. Unsupported guns use repeated single shots.");
     r5k_settings_heading(api,imgui_text,"Increased Suppression",false);
@@ -817,6 +829,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(version!=112 && version!=113 && version!=114)return 1;
     game_113=version>=113;game_114=version==114;game_114_b=gameplay_is_114_b(api);
     globals=game_114_b?&globals_114_b:game_114?&globals_114:game_113?&globals_113:&globals_112;
+    /* Only the inspected 114-B category/hash layout is supported. Preserve
+       the existing limiter if the field lookup or build guard fails. */
+    mg_exemption_available=game_114_b &&
+        api->GetFieldOffset("Equipment_Template","category")==0x60 &&
+        api->GetFieldOffset("Equipment","m_pTemplate")==0x20;
+    api->Log("Moving Suppression: machine gun exemption=%s",mg_exemption_available?"ready":"unavailable");
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera)return 1;
     image=camera-(game_113?(game_114_b?0x187f60:game_114?0x1924d0:0x1920e0):0x187f70);
@@ -904,7 +922,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.value=&aim_radius_option;o.choiceCount=9;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_INT;o.choices=NULL;o.choiceCount=0;
-    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip="Limit the rate of suppressive fire to conserve ammunition and sustain suppression longer. Set to 0 for unlimited fire rate. Normal fire is unaffected.";
+    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip=mg_exemption_available?"Limit suppressive fire to conserve ammunition. Machine guns are exempt. Set to 0 for unlimited fire rate. Normal fire is unaffected.":"Limit suppressive fire to conserve ammunition. Machine gun exemption is unavailable on this build. Set to 0 for unlimited fire rate. Normal fire is unaffected.";
     o.value=&fire_rate_option;o.min=0;o.max=25;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o=(DK2ML_Option){.structSize=sizeof o,.type=DK2ML_OPTION_HEADER,.label="Increased Suppression"};
@@ -942,6 +960,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
           hook("ActionWP_Server::OnClientChangedAction",game_114_b?0x294790:0x285000,changed_action_pre,changed_action_post)))return 1;
     if(game_114_b ? !suppression_install_native_114_b() : (game_113&&!suppression_install_native_113()))return 1;
     apply_intensity();
-    api->Log("Moving Suppression 0.8.0 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
+    api->Log("Moving Suppression 0.8.1 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
     return 0;
 }
