@@ -20,6 +20,8 @@ typedef struct Throw {
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
     bool angled, movement_allowed, wait_for_detonation;
+    unsigned trace_gate, trace_checks, trace_allowed;
+    bool trace_command_seen;
 } Throw;
 
 static const DK2ML_API *api;
@@ -160,15 +162,32 @@ static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
     return 0;
 }
 
+/* Temporary dev diagnostics: action IDs correlate start, movement and release.
+   Movement checks are counted, but only gate transitions are logged. */
+#define THROW_TRACE(...) do { if(api && api->Log) api->Log("Moving Throws trace: " __VA_ARGS__); } while(0)
+
 static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
     r->scratch[0]=0;
     // The master switch restores all native movement and fuse-wait behavior
     // for new throws. Already tracked actions keep their latched policy.
-    if(!enabled || U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
-    uintptr_t h=find_entity(U(a,0x16c));
-    if(throw_exclusion(h,a) || U(h,0x1218)!=U(h,0x121c))
+    if(U(a,0x13c)!=ACTION_THROW || U(a,0x188)!=0) return DK2ML_CALL_ORIGINAL;
+    if(!enabled) {
+        THROW_TRACE("start action=%u human=%u native: master disabled",U(a,0x10),U(a,0x16c));
         return DK2ML_CALL_ORIGINAL;
+    }
+    uintptr_t h=find_entity(U(a,0x16c));
+    const char *exclusion=throw_exclusion(h,a);
+    if(exclusion) {
+        if(!h || U(h,0x138)==0)
+            THROW_TRACE("start action=%u human=%u native: %s",U(a,0x10),U(a,0x16c),exclusion);
+        return DK2ML_CALL_ORIGINAL;
+    }
+    if(U(h,0x1218)!=U(h,0x121c)) {
+        THROW_TRACE("start action=%u human=%u native: busy queue head=%u tail=%u",
+                    U(a,0x10),U(h,0x10),U(h,0x121c),U(h,0x1218));
+        return DK2ML_CALL_ORIGINAL;
+    }
     ThrowGeometry geometry=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150));
     bool allow_movement=moving_geometry_enabled(geometry);
     bool stationary_start=false;
@@ -183,6 +202,10 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
            queue ownership and pending-action guards decide when to walk. */
         stationary_start=!has_path || (standing && !started_while_moving);
     }
+    THROW_TRACE("start action=%u human=%u geometry=%u regular=%d angled=%d allow=%d stationary=%d wait=%d collision=%d from_move=%d from_run=%d flags=0x%x path=%u/%u",
+                U(a,0x10),U(h,0x10),(unsigned)geometry,regular_enabled,angled_enabled,allow_movement,
+                stationary_start,wait_for_detonation,collision_start,entering_from_movement==a,
+                entering_from_run==a,U(h,0x1fc),U(h,0x15c),U(h,0x180));
     // With both modifications off, leave the entire action native.
     if(!allow_movement && wait_for_detonation)return DK2ML_CALL_ORIGINAL;
     // A stationary throw may still need tracking solely to bypass fuse waiting.
@@ -206,7 +229,11 @@ static int action_pre(DK2ML_Regs *r,void *user) {
 static void action_post(DK2ML_Regs *r,void *user) {
     (void)user;
     uintptr_t h=r->scratch[0],a=r->scratch[1];
-    if(!h || U(a,0x188)!=1) return;
+    if(!h) return;
+    if(U(a,0x188)!=1) {
+        THROW_TRACE("track action=%u rejected: native state=%u",U(a,0x10),U(a,0x188));
+        return;
+    }
     uint32_t first=(uint32_t)r->scratch[2],tail=U(h,0x1218);
     bool angled=(r->scratch[3]&START_ANGLED)!=0;
     if(tail-first!=5 || U(h,0x121c)!=first ||
@@ -214,8 +241,7 @@ static void action_post(DK2ML_Regs *r,void *user) {
        U(command(h,first+2),0)!=2 || U(command(h,first+3),0)!=0 ||
        U(command(h,first+4),0)!=17) {
         /* Do not assume a special native sequence is interchangeable. */
-        if(angled && api && api->Log)
-            api->Log("Moving Throws: angled action=%u unsupported queue count=%u head_delta=%u types=%u/%u/%u/%u/%u",
+        THROW_TRACE("track action=%u rejected: unsupported queue count=%u head_delta=%u types=%u/%u/%u/%u/%u",
                      U(a,0x10),tail-first,U(h,0x121c)-first,
                      U(command(h,first),0),U(command(h,first+1),0),
                      U(command(h,first+2),0),U(command(h,first+3),0),
@@ -223,9 +249,15 @@ static void action_post(DK2ML_Regs *r,void *user) {
         return;
     }
     uint32_t slot=U(command(h,first+2),0x58);
-    if(slot>=27) return;
+    if(slot>=27) {
+        THROW_TRACE("track action=%u rejected: slot=%u",U(a,0x10),slot);
+        return;
+    }
     uintptr_t item=P(h,0x12c0+slot*8);
-    if(!item || !U(item,0x3c)) return;
+    if(!item || !U(item,0x3c)) {
+        THROW_TRACE("track action=%u rejected: missing or empty item slot=%u",U(a,0x10),slot);
+        return;
+    }
     for(unsigned i=0;i<64;i++) if(!action_live(&throws[i])) {
         throws[i]=(Throw){.human=h,.action=a,.item=item,.human_id=U(h,0x10),
             .action_id=U(a,0x10),.first_command=first,.end_command=tail,
@@ -235,8 +267,11 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled,
             .movement_allowed=(r->scratch[3]&START_NO_MOVEMENT)==0,
             .wait_for_detonation=(r->scratch[3]&START_WAIT)!=0};
+        THROW_TRACE("track action=%u human=%u first=%u end=%u slot=%u",
+                    U(a,0x10),U(h,0x10),first,tail,slot);
         return;
     }
+    THROW_TRACE("track action=%u rejected: tracking table full",U(a,0x10));
 }
 
 static bool own_queue(const Throw *t) {
@@ -264,11 +299,40 @@ static bool room_before_next_action(const Throw *t) {
     return true;
 }
 
+typedef enum ThrowWalkGate {
+    WALK_UNSEEN, WALK_ALLOWED, WALK_NO_TRACK, WALK_DISABLED, WALK_SYNC,
+    WALK_QUEUE, WALK_NO_PATH, WALK_NEXT_ACTION
+} ThrowWalkGate;
+
+static ThrowWalkGate throw_walk_gate(const Throw *t) {
+    /* Same short-circuit order as the movement eligibility policy. */
+    if(!t) return WALK_NO_TRACK;
+    if(!t->movement_allowed) return WALK_DISABLED;
+    if(U(t->action,0x174)!=0) return WALK_SYNC;
+    if(!own_queue(t)) return WALK_QUEUE;
+    if(U(t->human,0x15c)>=U(t->human,0x180)) return WALK_NO_PATH;
+    if(!room_before_next_action(t)) return WALK_NEXT_ACTION;
+    return WALK_ALLOWED;
+}
+
 static bool can_walk_during_throw(const Throw *t) {
-    /* A late route can begin during the native weapon switch, before
-       the grenade command reaches the front of the same owned queue. */
-    return t && t->movement_allowed && U(t->action,0x174)==0 && own_queue(t) &&
-           U(t->human,0x15c)<U(t->human,0x180) && room_before_next_action(t);
+    return throw_walk_gate(t)==WALK_ALLOWED;
+}
+
+static void trace_walk_gate(Throw *t,ThrowWalkGate gate) {
+    static const char *const names[]={"unseen","allowed","untracked","geometry disabled",
+                                    "synchronized","queue changed","path exhausted","next action boundary"};
+    t->trace_checks++;
+    if(gate==WALK_ALLOWED) t->trace_allowed++;
+    if(t->trace_gate==(unsigned)gate) return;
+    t->trace_gate=(unsigned)gate;
+    uintptr_t h=t->human;
+    uintptr_t next=next_pending_action(h,t->action);
+    THROW_TRACE("walk action=%u human=%u gate=%s flags=0x%x path=%u/%u queue=%u/%u expected=%u/%u next=%u type=%u wp=%u checks=%u allowed=%u",
+                t->action_id,t->human_id,names[gate],U(h,0x1fc),U(h,0x15c),U(h,0x180),
+                U(h,0x121c),U(h,0x1218),t->first_command,t->end_command,
+                next?U(next,0x10):0,next?U(next,0x13c):0,next?U(next,0x184):0,
+                t->trace_checks,t->trace_allowed);
 }
 
 /* G and a wheel click both enter WaypointMenu_OnEvent. The click can
@@ -387,12 +451,15 @@ static void blend_post(DK2ML_Regs *r,void *user) {
 static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     r->scratch[0]=0;
     Throw *t=find_throw(r->rcx);
-    if(!can_walk_during_throw(t)) return DK2ML_CALL_ORIGINAL;
+    ThrowWalkGate gate=throw_walk_gate(t);
+    if(t && update_movement) trace_walk_gate(t,gate);
+    if(gate!=WALK_ALLOWED) return DK2ML_CALL_ORIGINAL;
     if(update_movement && t->stationary_start && !t->late_walk_started && !t->released) {
         /* Native windup already chose its launch origin. Measure movement
            from the transition and move that origin only at release. */
         t->windup_position=V(t->human,0x6c);
         t->late_walk_started=true;
+        THROW_TRACE("late walk action=%u path=%u/%u",t->action_id,U(t->human,0x15c),U(t->human,0x180));
     }
     /* STAND is the stop bit, not the stance. Preserve CROUCH and every
        other native movement flag while the engine calculates its gait. */
@@ -422,9 +489,16 @@ static int snapshot_pre(DK2ML_Regs *r,void *user) {
 static int throw_command_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     Throw *t=find_throw(r->rcx);
-    if(t && t->movement_allowed && (!t->stationary_start || t->late_walk_started) && own_queue(t) &&
+    bool adjust=t && t->movement_allowed && (!t->stationary_start || t->late_walk_started) && own_queue(t) &&
        U(t->human,0x121c)==t->first_command+2 && command(t->human,t->first_command+2)==r->rdx &&
-       P(t->human,0x1398)==t->item && U(r->rdx,4)==0) {
+       P(t->human,0x1398)==t->item && U(r->rdx,4)==0;
+    if(t && !t->trace_command_seen) {
+        t->trace_command_seen=true;
+        THROW_TRACE("command action=%u adjust=%d stationary=%d late=%d owned=%d head=%u expected=%u item_match=%d",
+                    t->action_id,adjust,t->stationary_start,t->late_walk_started,own_queue(t),
+                    U(t->human,0x121c),t->first_command+2,P(t->human,0x1398)==t->item);
+    }
+    if(adjust) {
         Vec3 origin=V(r->rdx,0x10), pos=V(t->human,0x6c);
         if(t->stationary_start) {
             /* Walking began before native windup. Apply the movement so
@@ -523,6 +597,11 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
             origin->z+=delta.z;
             moving=!t->stationary_start || delta.x!=0.0f || delta.y!=0.0f || delta.z!=0.0f;
         }
+        Vec3 actual=V(t->human,0x6c);
+        THROW_TRACE("release action=%u human=%u moving_policy=%d stationary_start=%d late=%d windup=%d displacement=%.3f checks=%u allowed=%u flags=0x%x path=%u/%u",
+                    t->action_id,t->human_id,moving,t->stationary_start,t->late_walk_started,t->windup_seen,
+                    hypotf(actual.x-t->initial_position.x,actual.z-t->initial_position.z),
+                    t->trace_checks,t->trace_allowed,U(t->human,0x1fc),U(t->human,0x15c),U(t->human,0x180));
         t->windup_seen=false;
         t->released=true;
         break;
@@ -587,6 +666,8 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
                         U(h,0x15c)<U(h,0x180) &&
                         room_before_next_action(t) && U(h,0x204)==0 && U(h,0x208)==0;
     bool wait=t->wait_for_detonation;
+    THROW_TRACE("finish action=%u human=%u released=%d wait=%d resume_run=%d checks=%u allowed=%u",
+                t->action_id,t->human_id,released,wait,resume_running,t->trace_checks,t->trace_allowed);
     *t=(Throw){0};
     // Native ActionGrenade owns the wait and its subsequent continuation.
     if(!released || wait) return DK2ML_CALL_ORIGINAL;
