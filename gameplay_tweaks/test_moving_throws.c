@@ -46,6 +46,13 @@ static void test_angled_throws(void) {
         U(h,0x1218)=first+6;action_post(&start,NULL);assert(!find_throw(h));
         U(h,0x1218)=first+5;action_post(&start,NULL);
         Throw *tracked=find_throw(h);assert(tracked && tracked->angled && tracked->resume_running);
+        assert(throw_life(tracked)==LIFE_LIVE);
+        U(a,0x170)=0;assert(throw_life(tracked)==LIFE_FLAGS && !find_throw(h));
+        U(a,0x170)=2;assert(find_throw(h)==tracked);
+        U(a,0x13c)=ACTION_SPRINT;assert(throw_life(tracked)==LIFE_TYPE && !find_throw(h));
+        U(a,0x13c)=ACTION_THROW;
+        P(server,0x2e8+16)=0;assert(throw_life(tracked)==LIFE_ACTION && !find_throw(h));
+        P(server,0x2e8+16)=a;assert(find_throw(h)==tracked);
         enabled=false; // A started throw finishes consistently across a toggle.
         movement_pre(&move,NULL);assert(!(U(h,0x1fc)&STAND));
         movement_post(&move,NULL);assert(U(h,0x1fc)&STAND);

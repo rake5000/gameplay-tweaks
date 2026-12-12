@@ -22,6 +22,9 @@ typedef struct Throw {
     bool angled, movement_allowed, wait_for_detonation;
     unsigned trace_gate, trace_checks, trace_allowed;
     bool trace_command_seen;
+    unsigned trace_liveness, trace_finish, trace_observations;
+    uint32_t trace_path_length, trace_head, trace_tail, trace_action_state;
+    bool trace_path_available, trace_item_match;
 } Throw;
 
 static const DK2ML_API *api;
@@ -69,16 +72,77 @@ static uintptr_t find_entity(uint32_t id) {
     return server && id && id<12000 ? P(server,0x2e8+(uintptr_t)id*8) : 0;
 }
 
-static bool action_live(const Throw *t) {
-    return t->human && find_entity(t->human_id)==t->human &&
-           find_entity(t->action_id)==t->action &&
-           U(t->action,0x16c)==t->human_id &&
-           U(t->action,0x13c)==ACTION_THROW && (U(t->action,0x170)&3)==2;
+/* Keep the exact existing liveness policy and short-circuit order.
+   Never read a saved entity pointer after its pool identity fails. */
+typedef enum ThrowLife {
+    LIFE_EMPTY, LIFE_LIVE, LIFE_HUMAN, LIFE_ACTION, LIFE_OWNER, LIFE_TYPE, LIFE_FLAGS
+} ThrowLife;
+
+static ThrowLife throw_life(const Throw *t) {
+    if(!t->human) return LIFE_EMPTY;
+    if(find_entity(t->human_id)!=t->human) return LIFE_HUMAN;
+    if(find_entity(t->action_id)!=t->action) return LIFE_ACTION;
+    if(U(t->action,0x16c)!=t->human_id) return LIFE_OWNER;
+    if(U(t->action,0x13c)!=ACTION_THROW) return LIFE_TYPE;
+    if((U(t->action,0x170)&3)!=2) return LIFE_FLAGS;
+    return LIFE_LIVE;
+}
+
+static bool action_live(const Throw *t) { return throw_life(t)==LIFE_LIVE; }
+
+#define THROW_TRACE(...) do { if(api && api->Log) api->Log("Moving Throws trace: " __VA_ARGS__); } while(0)
+
+static const char *life_name(ThrowLife life) {
+    static const char *const names[]={"empty","live","human identity changed","action identity changed",
+                                     "owner changed","action type changed","action flags changed"};
+    return names[life];
+}
+
+static void trace_life(Throw *t,ThrowLife life,const char *site) {
+    if(!t->human || t->trace_liveness==(unsigned)life) return;
+    t->trace_liveness=(unsigned)life;
+    THROW_TRACE("lifecycle action=%u human=%u site=%s state=%s released=%d checks=%u allowed=%u",
+                t->action_id,t->human_id,site,life_name(life),t->released,t->trace_checks,t->trace_allowed);
+    if(life==LIFE_OWNER || life==LIFE_TYPE || life==LIFE_FLAGS)
+        THROW_TRACE("lifecycle native action=%u owner=%u type=%u flags=0x%x state=%u sync=%u",
+                    t->action_id,U(t->action,0x16c),U(t->action,0x13c),U(t->action,0x170),
+                    U(t->action,0x188),U(t->action,0x174));
+}
+
+/* Observe tracked throws by owner independently of find_throw and the
+   movement callback. Only log changes, not individual simulation ticks. */
+static void trace_observe(Throw *t,const char *site) {
+    if(!api || !api->Log || !t->human) return;
+    ThrowLife life=throw_life(t);
+    trace_life(t,life,site);
+    if(life==LIFE_HUMAN) return;
+    uintptr_t h=t->human;
+    uint32_t index=U(h,0x15c), length=U(h,0x180);
+    uint32_t head=U(h,0x121c), tail=U(h,0x1218);
+    bool available=index<length, item_match=P(h,0x1398)==t->item;
+    uint32_t state=life==LIFE_ACTION?UINT32_MAX:U(t->action,0x188);
+    if(t->trace_observations++ && t->trace_path_length==length &&
+       t->trace_path_available==available && t->trace_head==head &&
+       t->trace_tail==tail && t->trace_action_state==state && t->trace_item_match==item_match) return;
+    t->trace_path_length=length;t->trace_path_available=available;
+    t->trace_head=head;t->trace_tail=tail;t->trace_action_state=state;t->trace_item_match=item_match;
+    Vec3 pos=V(h,0x6c);
+    uint32_t count=U(h,0x1538);
+    uintptr_t list=P(h,0x1530);
+    /* Compare the list head without dereferencing an unverified action. */
+    bool first_matches=list && count && count<=256 && P(list,0)==t->action;
+    THROW_TRACE("observe action=%u human=%u site=%s life=%s state=%u path=%u/%u queue=%u/%u flags=0x%x actions=%u first_match=%d item_match=%d displacement=%.3f checks=%u allowed=%u released=%d",
+                t->action_id,t->human_id,site,life_name(life),state,index,length,head,tail,U(h,0x1fc),
+                count,first_matches,item_match,hypotf(pos.x-t->initial_position.x,pos.z-t->initial_position.z),
+                t->trace_checks,t->trace_allowed,t->released);
 }
 
 static Throw *find_throw(uintptr_t human) {
-    for(unsigned i=0;i<64;i++)
-        if(throws[i].human==human && action_live(&throws[i])) return &throws[i];
+    for(unsigned i=0;i<64;i++) if(throws[i].human==human && human) {
+        ThrowLife life=throw_life(&throws[i]);
+        trace_life(&throws[i],life,"lookup");
+        if(life==LIFE_LIVE) return &throws[i];
+    }
     return NULL;
 }
 
@@ -161,10 +225,6 @@ static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
     }
     return 0;
 }
-
-/* Temporary dev diagnostics: action IDs correlate start, movement and release.
-   Movement checks are counted, but only gate transitions are logged. */
-#define THROW_TRACE(...) do { if(api && api->Log) api->Log("Moving Throws trace: " __VA_ARGS__); } while(0)
 
 static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     uintptr_t a=r->rcx;
@@ -259,6 +319,11 @@ static void action_post(DK2ML_Regs *r,void *user) {
         return;
     }
     for(unsigned i=0;i<64;i++) if(!action_live(&throws[i])) {
+        if(throws[i].human) {
+            trace_observe(&throws[i],"reuse");
+            THROW_TRACE("discard action=%u human=%u reason=slot reuse replacement=%u released=%d",
+                        throws[i].action_id,throws[i].human_id,U(a,0x10),throws[i].released);
+        }
         throws[i]=(Throw){.human=h,.action=a,.item=item,.human_id=U(h,0x10),
             .action_id=U(a,0x10),.first_command=first,.end_command=tail,
             .slot=slot,.initial_count=U(item,0x3c),
@@ -269,6 +334,7 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .wait_for_detonation=(r->scratch[3]&START_WAIT)!=0};
         THROW_TRACE("track action=%u human=%u first=%u end=%u slot=%u",
                     U(a,0x10),U(h,0x10),first,tail,slot);
+        trace_observe(&throws[i],"track");
         return;
     }
     THROW_TRACE("track action=%u rejected: tracking table full",U(a,0x10));
@@ -378,7 +444,10 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
     r->scratch[0]=moving_throw_client;
     moving_throw_client=0;
     uintptr_t client=r->rcx;
-    uintptr_t human=find_entity(U(client,0x10));
+    uint32_t owner=U(client,0x10);
+    uintptr_t human=find_entity(owner);
+    if(api && api->Log) for(unsigned i=0;i<64;i++)
+        if(throws[i].human && throws[i].human_id==owner) trace_observe(&throws[i],"client");
     if(refresh_waypoint_visuals) {
         uint32_t id=gameplay_reload_completed_run(human);
         if(id && id<12000 && gameplay_hvt_local_session() && *run_client_slot) {
@@ -583,7 +652,19 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
     bool moving=false, angled=false;
     for(unsigned i=0;i<64;i++) {
         Throw *t=&throws[i];
-        if(t->item!=item || !action_live(t)) continue;
+        if(!t->human) continue;
+        if(t->item!=item) {
+            if(t->human_id==U(item,0x28) && !t->released) {
+                trace_observe(t,"release item mismatch");
+                THROW_TRACE("release bypass action=%u human=%u reason=tracked item mismatch",t->action_id,t->human_id);
+            }
+            continue;
+        }
+        trace_observe(t,"release");
+        if(!action_live(t)) {
+            THROW_TRACE("release bypass action=%u human=%u reason=%s",t->action_id,t->human_id,life_name(throw_life(t)));
+            continue;
+        }
         if(!own_queue(t) || P(t->human,0x1398)!=t->item ||
            U(t->human,0x121c)!=t->first_command+2) {
             THROW_TRACE("release bypass action=%u owned=%d item_match=%d head=%u expected=%u",
@@ -639,7 +720,8 @@ static int projectile_pre(DK2ML_Regs *r,void *user) {
            its release state. The projectile reads those vectors by reference. */
         uintptr_t item=origin-0x40;
         if(U(item,0x28)==(uint32_t)r->rdx) release_for_item(r,item,true);
-    }
+        else THROW_TRACE("projectile bypass human=%u reason=owner mismatch item_owner=%u",(uint32_t)r->rdx,U(item,0x28));
+    } else THROW_TRACE("projectile bypass human=%u reason=vector contract mismatch",(uint32_t)r->rdx);
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -650,12 +732,34 @@ static void release_post(DK2ML_Regs *r,void *user) {
     memcpy((void *)(item+0x50),&r->scratch[1],sizeof(Vec3));
 }
 
+static void trace_finish_gate(Throw *t,unsigned gate,const char *reason) {
+    if(t->trace_finish==gate) return;
+    t->trace_finish=gate;
+    THROW_TRACE("finish gate action=%u human=%u reason=%s released=%d checks=%u allowed=%u",
+                t->action_id,t->human_id,reason,t->released,t->trace_checks,t->trace_allowed);
+    trace_observe(t,"finish");
+}
+
 static int finish_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     uintptr_t a=r->rcx,h=find_entity(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
-    if(!t || t->action!=a || U(a,0x188)!=1 || U(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
-    if(U(h,0x1218)!=t->end_command)return DK2ML_CALL_ORIGINAL;
+    if(!t || t->action!=a) {
+        if(api && api->Log) for(unsigned i=0;i<64;i++) {
+            Throw *old=&throws[i];
+            if(old->human && old->action_id==U(a,0x10) && old->human_id==U(a,0x16c))
+                trace_finish_gate(old,1,"no live matching throw");
+        }
+        return DK2ML_CALL_ORIGINAL;
+    }
+    if(U(a,0x188)!=1 || U(a,0x174)!=0) {
+        trace_finish_gate(t,2,"native state or synchronization changed");
+        return DK2ML_CALL_ORIGINAL;
+    }
+    if(U(h,0x1218)!=t->end_command) {
+        trace_finish_gate(t,3,"queue tail changed");
+        return DK2ML_CALL_ORIGINAL;
+    }
     if(t->stationary_start && (U(h,0x15c)>=U(h,0x180) || !room_before_next_action(t)))
         t->deferred_run=false;
     /* Verify release through the native inventory decrement as well. The
@@ -665,7 +769,11 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
     if(U(h,0x121c)!=U(h,0x1218)) {
         // Keep the native weapon restore sequence in charge. For moving
         // throws, let it finish before handing off to native fuse waiting.
-        if(!released || !own_queue(t)) return DK2ML_CALL_ORIGINAL;
+        if(!released || !own_queue(t)) {
+            trace_finish_gate(t,4,"native queue still active without verified release/ownership");
+            return DK2ML_CALL_ORIGINAL;
+        }
+        trace_finish_gate(t,5,"waiting for weapon restore");
         DK2ML_SetResult(r,0);
         return DK2ML_SKIP_ORIGINAL;
     }
@@ -707,6 +815,9 @@ static int grenade_action_pre(DK2ML_Regs *r,void *user) {
 
 static void reset(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;
+    for(unsigned i=0;i<64;i++) if(throws[i].human)
+        THROW_TRACE("discard action=%u human=%u reason=map reset released=%d checks=%u allowed=%u",
+                    throws[i].action_id,throws[i].human_id,throws[i].released,throws[i].trace_checks,throws[i].trace_allowed);
     memset(throws,0,sizeof(throws));
 }
 static void save_movement(void) {
