@@ -21,7 +21,7 @@ typedef struct Throw {
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
     bool angled, movement_allowed, wait_for_detonation;
-    bool smart, smart_held;
+    bool smart, smart_held, smart_params_logged;
     unsigned smart_trials, smart_steps, smart_caps, smart_reason;
     uint64_t smart_ticks;
     unsigned trace_gate, trace_checks, trace_allowed;
@@ -683,6 +683,9 @@ static bool smart_bind(void) {
         smart_param(&smart_accel_offset,"acceleration",0x268,4,size) &&
         smart_param(&smart_impact_offset,"triggerOnImpact",0x270,1,size);
     QueryPerformanceFrequency(&smart_frequency);
+    if(api->Log && ok)
+        api->Log("Smart Throws: ProjectileParams size=%d mass=0x%x velocity=0x%x acceleration=0x%x impact=0x%x",
+                 size,smart_mass_offset,smart_velocity_offset,smart_accel_offset,smart_impact_offset);
     return ok;
 }
 typedef struct {
@@ -697,43 +700,53 @@ typedef struct {
 /* Read native data only after resolving a live owned server action and
    inventory item. Before windup the selected grenade need not be equipped. */
 static bool smart_query(SmartQuery *q,Throw *t) {
-    q->t=t;q->failure="native contract";
+    q->t=t;q->failure="world or action contract";
     if(!smart_native_available||!smart_common_slot||!server_slot||!*server_slot||
        *(const uint8_t *)(*server_slot+0x60a00)||
        *smart_common_slot!=*server_slot||!P(*server_slot,0x10)||
        !action_live(t)||!own_queue(t)||t->slot>=27)return false;
     uintptr_t h=t->human,item=t->item;
+    q->failure="inventory identity";
     if(!P(h,0)||P(P(h,0),8)!=human_type||P(h,0x12c0+t->slot*8)!=item||
        !item||U(item,0x28)!=t->human_id)return false;
     uintptr_t templ=P(item,0x20);
-    if(!templ)return false;
+    if(!templ){q->failure="missing template";return false;}
     uintptr_t params=templ+0x108;
     float mass=*(float *)(params+smart_mass_offset);
     float velocity=*(float *)(params+smart_velocity_offset);
     float accel=*(float *)(params+smart_accel_offset);
-    if(!isfinite(mass)||mass<=0||velocity!=0||accel!=0||
-       *(uint8_t *)(params+smart_impact_offset)) {
-        q->failure="unsupported projectile";return false;
+    unsigned impact=*(uint8_t *)(params+smart_impact_offset);
+    if(!t->smart_params_logged) {
+        t->smart_params_logged=true;
+        THROW_TRACE("smart params action=%u slot=%u mass=%.9g velocity=%.9g acceleration=%.9g impact=%u",
+                    t->action_id,t->slot,mass,velocity,accel,impact);
     }
+    if(!isfinite(mass)||mass<=0) {q->failure="invalid mass";return false;}
+    if(velocity!=0) {q->failure="nonzero configured velocity";return false;}
+    if(accel!=0) {q->failure="nonzero configured acceleration";return false;}
+    if(impact) {q->failure="impact triggered";return false;}
     uintptr_t cmd=command(h,t->first_command+2);
+    q->failure="command identity";
     if(U(cmd,0)!=2||U(cmd,0x58)!=t->slot)return false;
     q->collider=U(h,0x2c);
-    if(q->collider==UINT32_MAX)return false;
+    if(q->collider==UINT32_MAX){q->failure="invalid collider";return false;}
     q->mass=mass;
     q->armed=U(item,0x2c)==4 && U(item,0x30)==5;
     if(q->armed) {
+        q->failure="armed command ownership";
         if(P(h,0x1398)!=item||U(h,0x121c)!=t->first_command+2)return false;
         q->origin=V(item,0x40);q->target=V(item,0x50);q->angle=*(float *)(item+0x4c);
         q->reference=(t->windup_seen||t->late_walk_started)?t->windup_position:V(h,0x6c);
         uint32_t elapsed=U(item,0x34),duration=U(item,0x38);
-        if(duration>10000||elapsed>duration)return false;
+        if(duration>10000||elapsed>duration){q->failure="invalid release timer";return false;}
         q->remaining=(int)(duration-elapsed);
     } else {
-        if(U(cmd,4)!=0)return false;
+        if(U(cmd,4)!=0){q->failure="command initialized but grenade not armed";return false;}
         q->origin=V(cmd,0x10);q->target=V(cmd,0x1c);q->angle=*(float *)(cmd+0x0c);
         q->reference=t->stationary_start?(t->late_walk_started?t->windup_position:V(h,0x6c)):t->initial_position;
         q->remaining=-1;
     }
+    q->failure="invalid launch geometry";
     return smart_finite(q->origin)&&smart_finite(q->target)&&smart_finite(q->reference)&&
            isfinite(q->angle)&&q->angle>0&&q->angle<90;
 }
