@@ -491,6 +491,21 @@ static void cancel_command(uintptr_t h,uint32_t id) {
 static bool fixed_target(uintptr_t a) {
     return isfinite(F32(a,0x150)) && isfinite(F32(a,0x154)) && isfinite(F32(a,0x158));
 }
+#ifdef GAMEPLAY_SUITE_BUILD
+/* Temporary read-only animation investigation (#34). The caller has already
+   validated the live human and client/server pools. Reuse suppression's
+   own command ownership rather than guessing from the visual pose. */
+uint32_t gameplay_suppression_trace_action(uintptr_t h,uintptr_t action_type) {
+    if(!enabled || !h || !action_type || !walking_primary(h))return 0;
+    uintptr_t a=first_action(h);
+    if(!a || !PTR(a,0) || PTR(PTR(a,0),8)!=action_type)return 0;
+    uint32_t id=U32(a,0x10);
+    if(!identity(a,id) || !managed(a) || U32(a,0x13c)!=SUPPRESSION ||
+       (U32(a,0x170)&3)!=2 || U32(a,0x174) || owner(a)!=h ||
+       !fixed_target(a) || !find_command(h,id))return 0;
+    return id;
+}
+#endif
 /* Use the original native command callback and firearm state machine, but do
    not queue CmdSuppressArea's movement, posture, view-lock or weapon swaps. */
 static int action_pre(DK2ML_Regs *r,void *user) {

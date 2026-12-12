@@ -70,6 +70,23 @@ static void tick(void) {
     DK2ML_Regs r={0};r.rcx=(uintptr_t)action;
     assert(action_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL);
 }
+static void test_suppression_trace_scope(void){
+    setup();
+    uintptr_t action_vtable[]={0,0x5678};
+    PTR(action,0)=(uintptr_t)action_vtable;
+    tick();
+    assert(gameplay_suppression_trace_action((uintptr_t)human,action_vtable[1])==2);
+    assert(!gameplay_suppression_trace_action((uintptr_t)human,0x9999));
+    enabled=false;
+    assert(!gameplay_suppression_trace_action((uintptr_t)human,action_vtable[1]));
+    enabled=true;U32(action,0x174)=1;
+    assert(!gameplay_suppression_trace_action((uintptr_t)human,action_vtable[1]));
+    U32(action,0x174)=0;U32(action,0x16c)=3;
+    assert(!gameplay_suppression_trace_action((uintptr_t)human,action_vtable[1]));
+    U32(action,0x16c)=1;
+    cancel_command((uintptr_t)human,2);
+    assert(!gameplay_suppression_trace_action((uintptr_t)human,action_vtable[1]));
+}
 static void transitions_do_not_cancel(void) {
     /* Guarded -> raise -> ready -> firing prep -> firing -> reload -> ready. */
     const uint32_t states[]={3,4,5,7,9,8,10,11,5,6,4,5};
@@ -489,6 +506,7 @@ int main(void) {
     machine_gun_rate_exemption();
     area_shot_radius();
     stepped_settings();active_arc_rendering();
+    test_suppression_trace_scope();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
     shared_114_b_waypoint_edit();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");

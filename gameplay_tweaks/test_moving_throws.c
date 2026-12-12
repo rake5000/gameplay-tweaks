@@ -11,6 +11,10 @@ uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type) 
     return 0;
 }
 void gameplay_contact_toggle_notice(const char *message) { (void)message; }
+static uint32_t test_suppression_action;
+uint32_t gameplay_suppression_trace_action(uintptr_t human,uintptr_t action_type){
+    assert(human && action_type);return test_suppression_action;
+}
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>
@@ -27,6 +31,36 @@ static void init_entity_types(uintptr_t human,uintptr_t action) {
 static void test_log(const char *format,...) { (void)format; }
 static void test_refresh(void *waypoint) { (void)waypoint; assert(false); }
 
+static unsigned suppression_log_count;
+static void test_suppression_log(const char *format,...) {
+    if(!strncmp(format,"SUPPRESSION-ANIM human=",22))++suppression_log_count;
+}
+static void test_suppression_animation_trace(void) {
+    uintptr_t client=(uintptr_t)calloc(1,0x1100),manager=(uintptr_t)calloc(1,0x6c58);
+    uintptr_t clip1=(uintptr_t)calloc(1,0x80),clip2=(uintptr_t)calloc(1,0x80);
+    assert(client && manager && clip1 && clip2);
+    uintptr_t clips[]={clip1,clip2};
+    P(client,0x178)=manager;U(client,0x10)=17;
+    P(manager,0x6c48)=(uintptr_t)clips;U(manager,0x6c50)=2;
+    strcpy((char*)(client+0x100c),"strafe_l");
+    strcpy((char*)clip1,"rifle_character_walk_aim_l");strcpy((char*)clip2,"longBarrel_aim");
+    DK2ML_API loader={.Log=test_suppression_log};api=&loader;
+    suppression_anim_trace=true;suppression_trace_client=client;suppression_trace_action=5;
+    suppression_anim_records=0;suppression_log_count=0;memset(suppression_anim_seen,0,sizeof suppression_anim_seen);
+    suppression_anim_observe(manager);assert(suppression_log_count==1);
+    suppression_anim_observe(manager);assert(suppression_log_count==1);
+    assert(strstr(suppression_anim_seen[17].pose,"strafe_l") && strstr(suppression_anim_seen[17].pose,"longBarrel_aim"));
+    strcpy((char*)(client+0x100c),"walk_b");strcpy((char*)clip1,"longBarrel_walk");
+    suppression_anim_observe(manager);assert(suppression_log_count==2);
+    suppression_trace_action=0;suppression_anim_observe(manager);assert(suppression_log_count==2);
+    suppression_trace_action=5;suppression_anim_records=SUPPRESSION_ANIM_TRACE_LIMIT;
+    suppression_anim_observe(manager);assert(suppression_log_count==2);
+    assert(clips[0]==clip1 && clips[1]==clip2 && !strcmp((char*)clip1,"longBarrel_walk"));
+    suppression_anim_trace=false;suppression_trace_client=0;suppression_trace_action=0;api=NULL;
+    suppression_anim_records=0;memset(suppression_anim_seen,0,sizeof suppression_anim_seen);
+    free((void*)client);free((void*)manager);free((void*)clip1);free((void*)clip2);
+    puts("PASS: bounded read-only suppression animation trace; deduplication and cap");
+}
 static void test_client_transition(void) {
     uintptr_t client=(uintptr_t)calloc(1,0x60a08), server=(uintptr_t)calloc(1,0x60a08);
     uintptr_t client_human[3]={0}, human[3]={0}, action[3]={0};
@@ -397,6 +431,7 @@ static void test_smart_policy(void) {
 }
 int main(void) {
     test_client_transition();
+    test_suppression_animation_trace();
     test_smart_policy();
     test_throw_mode_migration();
     test_throw_dropdown();
