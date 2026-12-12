@@ -5,10 +5,10 @@
 #include <string.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#define GT_CAPTURE_BRIDGE 1
 #include "hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_hotkey_capture.h"
 
-GT_Hotkey *gt_active_capture;
 static bool gt_capture_swallowed[256];
 static int gameplay_capture_active(void) {
     return gt_active_capture&&gt_active_capture->capturing;
@@ -46,7 +46,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.4.76-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.4.77-dev","Rake5000","",114);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.

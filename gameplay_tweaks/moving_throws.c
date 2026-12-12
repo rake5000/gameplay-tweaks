@@ -7,7 +7,10 @@
 #include <stdio.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#define GT_CAPTURE_BRIDGE 1
 #include "hotkeys.h"
+/* Defined here so the standalone moving-throws regression also links. */
+GT_Hotkey *gt_active_capture;
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "smart_throws.h"
 
