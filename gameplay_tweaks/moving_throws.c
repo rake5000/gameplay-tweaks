@@ -51,7 +51,8 @@ static uintptr_t grenade_target_type;
 static uintptr_t human_type, action_server_type;
 static bool (*checkbox)(const char *,bool *);
 static void (*throw_begin_disabled)(bool),(*throw_end_disabled)(void);
-static void (*throw_indent)(float),(*throw_unindent)(float);
+static bool (*throw_combo_array)(const char *,int *,const char *const *,int,int);
+static bool (*throw_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
 static bool (*slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
@@ -1102,16 +1103,32 @@ void gameplay_moving_throws_reset(void) {
     changed(NULL,NULL);spread_changed(NULL,NULL);
 }
 
-static void draw_throw_mode(const char *label,int *mode,const char *id) {
-    if(!gt_text)return;
-    if(!gt_same_line||(!gt_button_plain&&!gt_button_ex))return;
-    char button[80];snprintf(button,sizeof button,"%s###%s",throw_modes[*mode],id);
-    const GT_HotkeyVec size={250.0f,0};
-    bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
-    gt_same_line(0,-1);
-    if(gt_align_text)gt_align_text();
-    gt_text("%s",label);
-    if(clicked&&enabled){*mode=(*mode+1)%3;save_movement();}
+static bool throw_mode_item(void *data,int index,const char **out) {
+    (void)data;
+    if(index<0||index>=3)return false;
+    *out=throw_modes[index];return true;
+}
+static void draw_throw_mode(void) {
+    int selected=throw_mode;
+    bool picked=false;
+    const char *label="Throw mode###throw_mode";
+    if(throw_combo_array)
+        picked=throw_combo_array(label,&selected,throw_modes,3,-1);
+    else if(throw_combo_legacy)
+        picked=throw_combo_legacy(label,&selected,throw_mode_item,NULL,3,-1);
+    else if(gt_text&&gt_same_line&&(gt_button_plain||gt_button_ex)) {
+        /* Retain a working selector on builds with no compatible Combo. */
+        char button[80];snprintf(button,sizeof button,"%s###throw_mode",throw_modes[throw_mode]);
+        const GT_HotkeyVec size={gt_binding_control_width(),0};
+        picked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+        if(picked)selected=(throw_mode+1)%3;
+        gt_same_line(0,-1);
+        if(gt_align_text)gt_align_text();
+        gt_text("Throw mode");
+    }
+    if(picked&&enabled&&selected>=0&&selected<3&&selected!=throw_mode){
+        throw_mode=selected;save_movement();
+    }
 }
 void gameplay_moving_throws_draw(void) {
     if(gt_text&&api)r5k_settings_heading(api,gt_text,"Grenade throws",false);
@@ -1120,7 +1137,7 @@ void gameplay_moving_throws_draw(void) {
     bool disabled_scope=!enabled && throw_begin_disabled && throw_end_disabled;
     if(disabled_scope)throw_begin_disabled(true);
     if(enabled || disabled_scope) {
-        draw_throw_mode("Throw mode",&throw_mode,"throw_mode");
+        draw_throw_mode();
         if(checkbox && checkbox("Wait for detonation",&wait_for_detonation) && enabled) save_movement();
     }else if(gt_text){
         gt_text("Throw mode: %s (inactive)",throw_modes[throw_mode]);
@@ -1221,8 +1238,22 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
     throw_begin_disabled=(void*)api->ResolveSymbol("ImGui::BeginDisabled");
     throw_end_disabled=(void*)api->ResolveSymbol("ImGui::EndDisabled");
-    throw_indent=(void*)api->ResolveSymbol("ImGui::Indent");
-    throw_unindent=(void*)api->ResolveSymbol("ImGui::Unindent");
+    throw_combo_array=NULL;throw_combo_legacy=NULL;
+    if(v114b) {
+        /* Match the callback overload already verified by Pause On Contact. */
+        void *combo=api->ResolveSymbol("ImGui::Combo");
+        static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
+        unsigned char actual[sizeof head];SIZE_T count=0;
+        if((uintptr_t)combo==image+0x3161b0&&
+           ReadProcessMemory(GetCurrentProcess(),combo,actual,sizeof actual,&count)&&
+           count==sizeof actual&&!memcmp(actual,head,sizeof head))
+            throw_combo_legacy=(void*)combo;
+    }else if(modern)
+        throw_combo_array=(void*)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z");
+    else
+        throw_combo_legacy=(void*)api->ResolveSymbol("ImGui::Combo");
+    if(api->Log&&!throw_combo_array&&!throw_combo_legacy)
+        api->Log("Moving Throws: compatible dropdown unavailable; using cycling selector.");
     int64_t slider_type=0;
     if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&slider_type)!=DK2ML_OK) return 1;
     float_type=(int)slider_type;

@@ -185,6 +185,39 @@ static void test_throw_mode_migration(void) {
     assert(DeleteFileW(file));
     puts("PASS: one-time Smart migration preserves unrelated settings and subsequent mode choices");
 }
+static float test_item_width(void){return 426.0f;}
+static int test_picked_mode;
+static bool test_combo_legacy(const char *label,int *selected,bool (*getter)(void *,int,const char **),void *data,int count,int height){
+    assert(!strcmp(label,"Throw mode###throw_mode")&&count==3&&height==-1);
+    const char *name=NULL;
+    for(int i=0;i<3;i++){assert(getter(data,i,&name));assert(!strcmp(name,throw_modes[i]));}
+    assert(!getter(data,-1,&name)&&!getter(data,3,&name));
+    *selected=test_picked_mode;return true;
+}
+static bool test_combo_array(const char *label,int *selected,const char *const *items,int count,int height){
+    assert(!strcmp(label,"Throw mode###throw_mode")&&count==3&&height==-1);
+    for(int i=0;i<3;i++)assert(!strcmp(items[i],throw_modes[i]));
+    *selected=test_picked_mode;return true;
+}
+static void test_throw_dropdown(void){
+    gt_calc_item_width=test_item_width;
+    assert(gt_binding_control_width()==426.0f);
+    gt_calc_item_width=NULL;assert(gt_binding_control_width()==250.0f);
+    wchar_t dir[MAX_PATH];
+    assert(GetTempPathW(MAX_PATH,dir)&&GetTempFileNameW(dir,L"gtd",0,config));
+    throw_combo_legacy=test_combo_legacy;throw_combo_array=NULL;
+    enabled=true;throw_mode=THROW_MODE_SMART;
+    test_picked_mode=THROW_MODE_STATIONARY;draw_throw_mode();
+    assert(throw_mode==THROW_MODE_STATIONARY&&load_throw_mode(config)==THROW_MODE_STATIONARY);
+    throw_combo_array=test_combo_array;test_picked_mode=THROW_MODE_MOVING;draw_throw_mode();
+    assert(throw_mode==THROW_MODE_MOVING&&load_throw_mode(config)==THROW_MODE_MOVING);
+    enabled=false;test_picked_mode=THROW_MODE_SMART;draw_throw_mode();
+    assert(throw_mode==THROW_MODE_MOVING&&load_throw_mode(config)==THROW_MODE_MOVING);
+    assert(DeleteFileW(config));config[0]=0;
+    throw_combo_legacy=NULL;throw_combo_array=NULL;
+    enabled=true;throw_mode=THROW_MODE_SMART;
+    puts("PASS: throw dropdown choices, both native UI signatures, persistence and disabled gating");
+}
 static void test_throw_settings(void) {
     assert(enabled && throw_mode==THROW_MODE_SMART && !wait_for_detonation && throw_hotkey.key=='F' && throw_hotkey.modifiers==GT_ALT);
     for(int mode=0;mode<3;mode++) {
@@ -366,6 +399,7 @@ int main(void) {
     test_client_transition();
     test_smart_policy();
     test_throw_mode_migration();
+    test_throw_dropdown();
     test_throw_settings();
     test_angled_throws();
     test_detonation_wait();

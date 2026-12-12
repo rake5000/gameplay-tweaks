@@ -63,6 +63,11 @@ static void (*gt_text)(const char*,...);
 static void (*gt_same_line)(float,float);
 static void (*gt_align_text)(void);
 static float (*gt_text_line_height)(void);
+static float (*gt_calc_item_width)(void);
+static inline float gt_binding_control_width(void) {
+    float width=gt_calc_item_width?gt_calc_item_width():250.0f;
+    return width>=100.0f&&width<=16384.0f?width:250.0f;
+}
 static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
                                          const char *key_label,const char *mods_label) {
     h->ui_api=api;
@@ -72,6 +77,7 @@ static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
     gt_same_line=(void*)api->ResolveSymbol("ImGui::SameLine");
     gt_align_text=(void*)api->ResolveSymbol("ImGui::AlignTextToFramePadding");
     gt_text_line_height=(void*)api->ResolveSymbol("ImGui::GetTextLineHeight");
+    gt_calc_item_width=(void*)api->ResolveSymbol("ImGui::CalcItemWidth");
     if((!gt_button_plain&&!gt_button_ex)||!gt_text||!gt_same_line)
         api->Log("Gameplay Tweaks: in-mission hotkey controls unavailable; use Modloader settings.");
     static const char *const modifiers[]={"None","Ctrl","Shift","Ctrl+Shift",
@@ -181,12 +187,12 @@ static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char 
     if(h->capturing)caption="Press key...";
     const size_t n=strlen(caption);
     snprintf(button,sizeof button,"%s%s###%s",caption,n&&caption[n-1]=='#'?" ":"",id);
-    /* Match the shared menu's fixed-width slider column. Native sliders
-       render controls on the left and captions on the right. */
+    /* CalcItemWidth is the same native width used by sliders and combos. */
     (void)offset_em;
-    const GT_HotkeyVec size={184.0f,0},clear_size={60.0f,0};
+    const float clear_width=60.0f,gap=6.0f;
+    const GT_HotkeyVec size={gt_binding_control_width()-clear_width-gap,0},clear_size={clear_width,0};
     bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
-    gt_same_line(0,6.0f);
+    gt_same_line(0,gap);
     char clear_label[160];snprintf(clear_label,sizeof clear_label,"Clear###%s_clear",id);
     bool cleared=gt_button_plain?gt_button_plain(clear_label,&clear_size):gt_button_ex(clear_label,&clear_size,0);
     if(cleared)gt_hotkey_clear(h);
