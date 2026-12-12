@@ -392,7 +392,10 @@ int main(void) {
     assert(!throw_exclusion(h,a));
     V(h,0x6c)=(Vec3){0};
     V(a,0x144)=(Vec3){0,1,1};
+    throw_mode=THROW_MODE_STATIONARY;
     action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT)); // No walking; skip wait.
+    throw_mode=THROW_MODE_MOVING;
+    action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && !(action_regs.scratch[3]&START_NO_MOVEMENT) && (action_regs.scratch[3]&START_ANGLED));
     assert(throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED);
     assert(!throw_exclusion(h,a));
     assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
