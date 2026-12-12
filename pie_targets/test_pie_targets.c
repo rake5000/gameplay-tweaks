@@ -40,7 +40,7 @@ static DK2ML_Status fake_option(const DK2ML_Option *o){
  options++;return DK2ML_OK;
 }
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *value){
- assert(!strcmp(name,"Rake5000.Settings.PieTargets")&&version==2&&value==&pie_settings);published++;return DK2ML_OK;
+ assert(!strcmp(name,"Rake5000.Settings.PieTargets")&&version==R5K_SETTINGS_API_VERSION&&value==&pie_settings);published++;return DK2ML_OK;
 }
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u){
  assert(type==DK2ML_EVENT_FRAME&&fn==pie_frame&&!u);subscribed++;return DK2ML_OK;

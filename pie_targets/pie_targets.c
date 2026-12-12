@@ -256,8 +256,7 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  o.tooltip="Allow troopers to keep their attention on civilians, VIPs, surrendered enemies and HVTs as they move, without changing firing permissions.";
  o.value=&pie_enabled;o.onChange=pie_changed;
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
- /* Version 2 has the same settings ABI but no longer owns preview brightness. */
- if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",2,&pie_settings)!=DK2ML_OK)return 1;
+ if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,&pie_settings)!=DK2ML_OK)return 1;
  if(pie_114_b){
   pie_bind_deletion();
   pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
