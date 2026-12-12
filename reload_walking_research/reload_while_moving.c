@@ -329,15 +329,24 @@ static int end_pre(DK2ML_Regs *r,void *u) {
     DK2ML_SetResult(r,1); return DK2ML_SKIP_ORIGINAL;
 }
 #ifdef INSTALL_WAYPOINT_MOVEMENT
-uint32_t gameplay_reload_completed_run(uintptr_t h) {
-    if(!enabled || !eligible(h) || reloading(h)) return 0;
+uint32_t gameplay_reload_completed_run(uintptr_t h,uintptr_t waypoint_type) {
+    if(!enabled || !h || !waypoint_type) return 0;
     uintptr_t actions=PTR(h,0x1530);
     uint32_t count=U32(h,0x1538);
     if(!actions || !count || count>256) return 0;
     uintptr_t a=PTR(actions,0);
-    if(!a || U32(a,0x16c)!=U32(h,0x10) || U32(a,0x13c)!=8 ||
+    if(!a || !PTR(a,0) || PTR(PTR(a,0),8)!=waypoint_type ||
+       U32(a,0x16c)!=U32(h,0x10) || U32(a,0x13c)!=8 ||
        (U32(a,0x170)&3)!=2 || U32(a,0x188)!=CUSTOM_RELOAD) return 0;
-    return U32(a,0x10);
+    /* SetEquippedItem takes the pointer from the human's native inventory.
+       Check ownership before reading weapon state on the client update path. */
+    uintptr_t item=PTR(h,0x1398);
+    if(!item) return 0;
+    for(unsigned slot=0;slot<27;slot++) {
+        if(PTR(h,0x12c0+slot*8)==item)
+            return eligible(h) && U32(item,0x2c)!=10 ? U32(a,0x10) : 0;
+    }
+    return 0;
 }
 #endif
 /* Native sprint intent stays intact outside the movement calculation. Nothing is

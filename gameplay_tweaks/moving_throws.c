@@ -35,12 +35,12 @@ static uintptr_t run_waypoint_type;
 static uint32_t crouch_toggle_action;
 static void (*refresh_waypoint_visuals)(void *);
 extern bool gameplay_hvt_local_session(void);
-extern uint32_t gameplay_reload_completed_run(uintptr_t human);
+extern uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type);
 static uintptr_t grenade_launch_return;
 static bool inline_clip_names;
 static int clip_mask_offset=0x18, clip_additive_offset=0x50;
 static uintptr_t grenade_target_type;
-static uintptr_t human_type;
+static uintptr_t human_type, action_server_type;
 static bool (*checkbox)(const char *,bool *);
 static void (*throw_begin_disabled)(bool),(*throw_end_disabled)(void);
 static void (*throw_indent)(float),(*throw_unindent)(float);
@@ -68,8 +68,17 @@ static uintptr_t command(uintptr_t human,uint32_t index) {
 }
 
 static uintptr_t find_entity(uint32_t id) {
-    uintptr_t server=*server_slot;
+    uintptr_t server=server_slot?*server_slot:0;
     return server && id && id<12000 ? P(server,0x2e8+(uintptr_t)id*8) : 0;
+}
+
+static bool entity_type_is(uintptr_t entity,uintptr_t type) {
+    return entity && type && P(entity,0) && P(P(entity,0),8)==type;
+}
+
+static uintptr_t find_human(uint32_t id) {
+    uintptr_t entity=find_entity(id);
+    return entity_type_is(entity,human_type) && U(entity,0x10)==id ? entity : 0;
 }
 
 /* Keep the exact existing liveness policy and short-circuit order.
@@ -80,8 +89,9 @@ typedef enum ThrowLife {
 
 static ThrowLife throw_life(const Throw *t) {
     if(!t->human) return LIFE_EMPTY;
-    if(find_entity(t->human_id)!=t->human) return LIFE_HUMAN;
-    if(find_entity(t->action_id)!=t->action) return LIFE_ACTION;
+    if(find_human(t->human_id)!=t->human) return LIFE_HUMAN;
+    if(find_entity(t->action_id)!=t->action || !entity_type_is(t->action,action_server_type) ||
+       U(t->action,0x10)!=t->action_id) return LIFE_ACTION;
     if(U(t->action,0x16c)!=t->human_id) return LIFE_OWNER;
     if(U(t->action,0x13c)!=ACTION_THROW) return LIFE_TYPE;
     if((U(t->action,0x170)&3)!=2) return LIFE_FLAGS;
@@ -236,7 +246,7 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
         THROW_TRACE("start action=%u human=%u native: master disabled",U(a,0x10),U(a,0x16c));
         return DK2ML_CALL_ORIGINAL;
     }
-    uintptr_t h=find_entity(U(a,0x16c));
+    uintptr_t h=find_human(U(a,0x16c));
     const char *exclusion=throw_exclusion(h,a);
     if(exclusion) {
         if(!h || U(h,0x138)==0)
@@ -353,7 +363,9 @@ static bool room_before_next_action(const Throw *t) {
     bool first_pending=true;
     for(uint32_t i=1;i<count;i++) {
         uintptr_t next=P(list,i*8);
-        if(!next || (U(next,0x170)&1)) continue;
+        if(!next) continue;
+        if(!entity_type_is(next,action_server_type)) return false;
+        if(U(next,0x170)&1) continue;
         /* Native collision cannot start a second action behind an active
            throw. The first plain gait change (Run or Crouch Toggle) can
            remain queued while the trooper moves in the current stance.
@@ -416,7 +428,7 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     if(!waypoint || !P(waypoint,0) || P(P(waypoint,0),8)!=run_waypoint_type)
         return DK2ML_CALL_ORIGINAL;
     uint32_t owner=U(waypoint,0x220);
-    uintptr_t h=find_entity(owner);
+    uintptr_t h=find_human(owner);
     Throw *t=h?find_throw(h):NULL;
     bool active_throw=t && id==t->action_id;
     bool potential=waypoint==*run_potential_slot;
@@ -444,13 +456,22 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
     r->scratch[0]=moving_throw_client;
     moving_throw_client=0;
     uintptr_t client=r->rcx;
+    if(!client) return DK2ML_CALL_ORIGINAL;
     uint32_t owner=U(client,0x10);
-    uintptr_t human=find_entity(owner);
+    if(run_client_slot) {
+        uintptr_t game_client=*run_client_slot, server=*server_slot;
+        /* On 114-B, GameCommon::ExitMap marks the pool while destroying its entries. */
+        if(!game_client || !server || !owner || owner>=12000 ||
+           *(const uint8_t *)(game_client+0x60a00) || *(const uint8_t *)(server+0x60a00) ||
+           P(game_client,0x2e8+(uintptr_t)owner*8)!=client) return DK2ML_CALL_ORIGINAL;
+    }
+    uintptr_t human=find_human(owner);
+    if(!human) return DK2ML_CALL_ORIGINAL;
     if(api && api->Log) for(unsigned i=0;i<64;i++)
         if(throws[i].human && throws[i].human_id==owner) trace_observe(&throws[i],"client");
-    if(refresh_waypoint_visuals) {
-        uint32_t id=gameplay_reload_completed_run(human);
-        if(id && id<12000 && gameplay_hvt_local_session() && *run_client_slot) {
+    if(refresh_waypoint_visuals && gameplay_hvt_local_session()) {
+        uint32_t id=gameplay_reload_completed_run(human,action_server_type);
+        if(id && id<12000 && *run_client_slot) {
             uintptr_t a=P(*run_client_slot,0x2e8+(uintptr_t)id*8);
             /* The server retains a Sprint waypoint to resume running. Bring
                the stale local Reload waypoint into line with that action. */
@@ -614,9 +635,8 @@ static float throw_sample(uint32_t seed) {
 static void apply_spread(DK2ML_Regs *r,uintptr_t item,bool moving) {
     if(max_miss<=0.0f) return;
     uint32_t owner=U(item,0x28);
-    uintptr_t human=find_entity(owner);
-    if(!human || !human_type || !P(human,0) || P(P(human,0),8)!=human_type ||
-       U(human,0x138)!=0 || P(human,0x1398)!=item) return;
+    uintptr_t human=find_human(owner);
+    if(!human || U(human,0x138)!=0 || P(human,0x1398)!=item) return;
     uint32_t head=U(human,0x121c);
     if(head==U(human,0x1218)) return;
     uintptr_t cmd=command(human,head);
@@ -742,7 +762,7 @@ static void trace_finish_gate(Throw *t,unsigned gate,const char *reason) {
 
 static int finish_pre(DK2ML_Regs *r,void *user) {
     (void)user;
-    uintptr_t a=r->rcx,h=find_entity(U(a,0x16c));
+    uintptr_t a=r->rcx,h=find_human(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
     if(!t || t->action!=a) {
         if(api && api->Log) for(unsigned i=0;i<64;i++) {
@@ -987,8 +1007,10 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     float_type=(int)slider_type;
     grenade_target_type=(uintptr_t)api->ResolveSymbol("GrenadeTarget_Server::GetType");
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
-    if(!checkbox || !slider || !grenade_target_type || !human_type ||
-       (v114b&&(grenade_target_type!=image+0x29e280||human_type!=image+0x2a2320)) ||
+    action_server_type=(uintptr_t)api->ResolveSymbol("ActionWP_Server::GetType");
+    if(!checkbox || !slider || !grenade_target_type || !human_type || !action_server_type ||
+       (v114b&&(grenade_target_type!=image+0x29e280||human_type!=image+0x2a2320||
+                action_server_type!=image+0x293770)) ||
        (uintptr_t)server_slot!=image+(modern?(v114b?0x103bc18:version==114?0x105f3b8:0x105f398):0xff2838) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_inventory")!=0x12c0 ||

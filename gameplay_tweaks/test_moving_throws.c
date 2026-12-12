@@ -4,11 +4,70 @@
 #include <stdint.h>
 static bool test_local_session=true;
 bool gameplay_hvt_local_session(void) { return test_local_session; }
-uint32_t gameplay_reload_completed_run(uintptr_t human) { (void)human; return 0; }
+static unsigned reload_checks;
+uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type) {
+    assert(human && waypoint_type);
+    ++reload_checks;
+    return 0;
+}
 void gameplay_contact_toggle_notice(const char *message) { (void)message; }
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>
+
+static uintptr_t human_table[]={0,456}, server_action_table[]={0,789};
+
+static void init_entity_types(uintptr_t human,uintptr_t action) {
+    human_type=human_table[1];
+    action_server_type=server_action_table[1];
+    P(human,0)=(uintptr_t)human_table;
+    P(action,0)=(uintptr_t)server_action_table;
+}
+
+static void test_log(const char *format,...) { (void)format; }
+static void test_refresh(void *waypoint) { (void)waypoint; assert(false); }
+
+static void test_client_transition(void) {
+    uintptr_t client=(uintptr_t)calloc(1,0x60a08), server=(uintptr_t)calloc(1,0x60a08);
+    uintptr_t client_human[3]={0}, human[3]={0}, action[3]={0};
+    uintptr_t ch=(uintptr_t)client_human,h=(uintptr_t)human,a=(uintptr_t)action;
+    assert(client && server);
+    init_entity_types(h,a);
+    U(ch,0x10)=U(h,0x10)=1; U(a,0x10)=2;
+    P(client,0x2f0)=ch; P(server,0x2f0)=h; P(server,0x2f8)=a;
+    run_client_slot=&client;server_slot=&server;
+    refresh_waypoint_visuals=test_refresh;
+    DK2ML_Regs regs={.rcx=ch};
+    DK2ML_API loader={.Log=test_log};
+    api=&loader;
+
+    /* After pool reuse, a different entity type can occupy the same ID
+       and allocation. The buffers deliberately end before human/action fields. */
+    P(h,0)=(uintptr_t)server_action_table;
+    throws[0]=(Throw){.human=h,.action=a,.human_id=1,.action_id=2};
+    assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
+    trace_observe(&throws[0],"reused human");
+    assert(throws[0].trace_liveness==LIFE_HUMAN);
+    P(h,0)=(uintptr_t)human_table;
+    P(a,0)=(uintptr_t)human_table;
+    assert(throw_life(&throws[0])==LIFE_ACTION);
+    /* Both pools can still be populated during native teardown. */
+    *(uint8_t *)(server+0x60a00)=1;
+    assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
+    *(uint8_t *)(server+0x60a00)=0;
+    P(client,0x2f0)=0;
+    assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
+    P(client,0x2f0)=ch;
+    memset(throws,0,sizeof throws);
+    test_local_session=false;
+    assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
+    test_local_session=true;
+    assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && reload_checks==1);
+
+    api=NULL; refresh_waypoint_visuals=NULL; run_client_slot=NULL; server_slot=NULL;
+    free((void *)client); free((void *)server);
+    puts("PASS: client transition rejects recycled entities, teardown and nonlocal reload reads");
+}
 
 /* Use the production start, movement, windup, release and finish callbacks
    rather than merely testing a translated vector. */
@@ -16,10 +75,10 @@ static void test_angled_throws(void) {
     angled_enabled=true;
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400),item=(uintptr_t)calloc(1,0x60);
-    uintptr_t vtable[2]={0,456},actions[]={a};
+    uintptr_t actions[]={a};
     assert(h && a && server && item);
     server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
-    P(h,0)=(uintptr_t)vtable;human_type=456;
+    init_entity_types(h,a);
     U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
     U(a,0x170)=2;U(a,0x168)=1;
     P(h,0x1530)=(uintptr_t)actions;U(h,0x1538)=1;
@@ -169,6 +228,7 @@ static void test_detonation_wait(void) {
     uintptr_t actions[]={a};
     assert(h && a && server && item);
     server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
+    init_entity_types(h,a);
     U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
     U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
     U(h,0x180)=20;U(h,0x1538)=1;P(h,0x1530)=(uintptr_t)actions;
@@ -243,6 +303,7 @@ static void test_detonation_wait(void) {
 }
 
 int main(void) {
+    test_client_transition();
     test_throw_settings();
     test_angled_throws();
     test_detonation_wait();
@@ -251,6 +312,7 @@ int main(void) {
     assert(h && a && server && item);
     uintptr_t actions[3]={a,0,0};
     server_slot=&server;P(server,0x2e8+8)=h;P(server,0x2e8+16)=a;
+    init_entity_types(h,a);
     U(h,0x10)=1;U(a,0x10)=2;U(a,0x16c)=1;
     U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
     U(h,0x180)=20;U(h,0x1538)=1;P(h,0x1530)=(uintptr_t)actions;
@@ -390,6 +452,7 @@ int main(void) {
     U(h,0x180)=20;
     uintptr_t run=(uintptr_t)calloc(1,0x200), second=(uintptr_t)calloc(1,0x200);
     assert(run && second);
+    P(run,0)=P(second,0)=(uintptr_t)server_action_table;
     actions[1]=run; U(h,0x1538)=2;
     U(run,0x16c)=1;
     U(run,0x184)=U(h,0x15c);
@@ -473,6 +536,7 @@ int main(void) {
        action remains native, and the active throw owns the walk until done. */
     uintptr_t planned_run=(uintptr_t)calloc(1,0x200);
     assert(planned_run);
+    P(planned_run,0)=(uintptr_t)server_action_table;
     actions[1]=planned_run; U(h,0x1538)=2;
     U(planned_run,0x13c)=ACTION_SPRINT; U(planned_run,0x16c)=1;
     U(planned_run,0x184)=U(h,0x15c)+1;
@@ -503,6 +567,7 @@ int main(void) {
        handoff as Run. Exercise both crouch and uncrouch and preserve
        the current stance until the queued native action can run. */
     uintptr_t toggle=(uintptr_t)calloc(1,0x200), other=(uintptr_t)calloc(1,0x200);
+    P(toggle,0)=P(other,0)=(uintptr_t)server_action_table;
     assert(toggle && other);
     const uint32_t fixture_crouch_action=42; // Symbolic fixture, not a game RVA/enum assumption.
     for(unsigned crouched=0;crouched<2;crouched++) {
@@ -647,7 +712,7 @@ int main(void) {
     assert(miss_radius(3.0f)==0.0f && fabsf(miss_radius(10.0f)-1.2f*7.0f/17.0f)<1e-6f);
     assert(fabsf(miss_radius(20.0f)-1.2f)<1e-6f && miss_radius(25.0f)==miss_radius(20.0f));
     precise_distance=20.0f;assert(miss_radius(25.0f)==0.0f);precise_distance=3.0f;
-    P(h,0)=vtable;P(vtable,8)=human_type=456;
+    P(h,0)=(uintptr_t)human_table;
     U(item,0x28)=1;U(item,0x2c)=5;U(h,0x121c)=first+2;
     V(h,0x6c)=(Vec3){0};V(item,0x40)=(Vec3){0,1,0};
     V(item,0x50)=(Vec3){20,0,0};

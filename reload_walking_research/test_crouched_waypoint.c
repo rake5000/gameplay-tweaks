@@ -1,4 +1,11 @@
 #include <assert.h>
+#include <stdbool.h>
+#include "../enemy_autopause/sdk/include/dk2ml.h"
+static bool gameplay_is_114_b(const DK2ML_API *api) { (void)api; return true; }
+static bool install_test_hook(const DK2ML_API *api,DK2ML_PreFn pre,DK2ML_PostFn post) {
+    (void)api; (void)pre; (void)post; return true;
+}
+#define INSTALL_WAYPOINT_MOVEMENT install_test_hook
 #define RWM_GAMEPLAY_HOTKEY 1
 #include "reload_while_moving.c"
 
@@ -78,4 +85,21 @@ int main(void) {
     U32(item,0x2c)=5;
     assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20);
     puts("114-B crouch reload: planned reload keeps crouch gait and route; stationary, parked and busy cases preserve native behavior.");
+    // Check action identity and inventory membership before reading weapon state.
+    uintptr_t waypoint_vtable[]={0,123};
+    PTR(a,0)=(uintptr_t)waypoint_vtable;
+    U32(h,0x10)=U32(a,0x16c)=1;
+    U32(a,0x10)=2; U32(a,0x170)=2; U32(a,0x188)=CUSTOM_RELOAD;
+    U32(h,0x1fc)=0; U32(h,0x1230)=0;
+    PTR(h,0x1398)=1;
+    U32(a,0x13c)=1;
+    assert(!gameplay_reload_completed_run(h,123));
+    U32(a,0x13c)=8;
+    assert(!gameplay_reload_completed_run(h,123));
+    PTR(h,0x1398)=PTR(h,0x12c0+8)=(uintptr_t)item;
+    U32(item,0x2c)=10;
+    assert(!gameplay_reload_completed_run(h,123));
+    U32(item,0x2c)=5;
+    assert(gameplay_reload_completed_run(h,123)==2);
+    puts("PASS: completed reload visual sync requires a live owned magazine and Run marker");
 }
