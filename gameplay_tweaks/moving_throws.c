@@ -583,11 +583,21 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
     bool moving=false, angled=false;
     for(unsigned i=0;i<64;i++) {
         Throw *t=&throws[i];
-        if(t->item!=item || !action_live(t) || !own_queue(t) ||
-           P(t->human,0x1398)!=t->item ||
-           U(t->human,0x121c)!=t->first_command+2) continue;
+        if(t->item!=item || !action_live(t)) continue;
+        if(!own_queue(t) || P(t->human,0x1398)!=t->item ||
+           U(t->human,0x121c)!=t->first_command+2) {
+            THROW_TRACE("release bypass action=%u owned=%d item_match=%d head=%u expected=%u",
+                        t->action_id,own_queue(t),P(t->human,0x1398)==t->item,
+                        U(t->human,0x121c),t->first_command+2);
+            continue;
+        }
         angled=t->angled;
-        if(t->released || (!t->stationary_start && !t->windup_seen)) continue;
+        if(t->released) continue;
+        if(!t->stationary_start && !t->windup_seen) {
+            THROW_TRACE("release bypass action=%u no windup seen checks=%u allowed=%u",
+                        t->action_id,t->trace_checks,t->trace_allowed);
+            continue;
+        }
         if(t->movement_allowed && (t->windup_seen || t->late_walk_started)) {
             Vec3 pos=V(t->human,0x6c);
             Vec3 delta={pos.x-t->windup_position.x,pos.y-t->windup_position.y,pos.z-t->windup_position.z};
@@ -598,9 +608,11 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
             moving=!t->stationary_start || delta.x!=0.0f || delta.y!=0.0f || delta.z!=0.0f;
         }
         Vec3 actual=V(t->human,0x6c);
-        THROW_TRACE("release action=%u human=%u moving_policy=%d stationary_start=%d late=%d windup=%d displacement=%.3f checks=%u allowed=%u flags=0x%x path=%u/%u",
+        THROW_TRACE("release action=%u human=%u moving_policy=%d stationary_start=%d late=%d windup=%d displacement=%.3f windup_displacement=%.3f checks=%u allowed=%u flags=0x%x path=%u/%u",
                     t->action_id,t->human_id,moving,t->stationary_start,t->late_walk_started,t->windup_seen,
                     hypotf(actual.x-t->initial_position.x,actual.z-t->initial_position.z),
+                    (t->windup_seen || t->late_walk_started)?
+                        hypotf(actual.x-t->windup_position.x,actual.z-t->windup_position.z):0.0f,
                     t->trace_checks,t->trace_allowed,U(t->human,0x1fc),U(t->human,0x15c),U(t->human,0x180));
         t->windup_seen=false;
         t->released=true;

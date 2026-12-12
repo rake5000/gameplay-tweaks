@@ -49,6 +49,7 @@ static void test_angled_throws(void) {
         enabled=false; // A started throw finishes consistently across a toggle.
         movement_pre(&move,NULL);assert(!(U(h,0x1fc)&STAND));
         movement_post(&move,NULL);assert(U(h,0x1fc)&STAND);
+        assert(tracked->trace_gate==WALK_ALLOWED && tracked->trace_checks==1 && tracked->trace_allowed==1);
         U(h,0x121c)=first+2;
         V(cmd.rdx,0x10)=V(a,0x144);V(cmd.rdx,0x1c)=V(a,0x150);
         V(h,0x6c)=(Vec3){11,0.25f,10.5f};
@@ -79,6 +80,7 @@ static void test_angled_throws(void) {
     U(a,0x188)=1;U(h,0x1218)=first+5;action_post(&start,NULL);
     assert(find_throw(h) && find_throw(h)->stationary_start);
     movement_pre(&move,NULL);assert(U(h,0x1fc)&STAND);
+    assert(find_throw(h)->trace_gate==WALK_NO_PATH && find_throw(h)->trace_checks==1 && !find_throw(h)->trace_allowed);
     U(h,0x121c)=first+2;V(cmd.rdx,0x10)=V(a,0x144);
     throw_command_pre(&cmd,NULL);
     assert(memcmp((void *)(cmd.rdx+0x10),(void *)(a+0x144),sizeof(Vec3))==0);
