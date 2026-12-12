@@ -1112,9 +1112,7 @@ static void draw_throw_mode(const char *label,int *mode,const char *id) {
 }
 void gameplay_moving_throws_draw(void) {
     if(gt_text&&api)r5k_settings_heading(api,gt_text,"Grenade throws",false);
-    char label[144];
-    gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
-    if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
+    if(checkbox && checkbox("Throw while moving###moving_throws_enabled",&enabled)) changed(NULL,NULL);
     gt_draw_binding(&throw_hotkey,"Toggle Moving Throws","gt_throw_binding");
     bool disabled_scope=!enabled && throw_begin_disabled && throw_end_disabled;
     if(disabled_scope)throw_begin_disabled(true);

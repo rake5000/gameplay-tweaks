@@ -162,9 +162,7 @@ static void draw_distance(const char *label,int *ticks,int min,int max,float *me
 }
 static void draw_module_settings(void) {
     r5k_settings_heading(api,imgui_text,"Contact response",false);
-    char label[144];
-    gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
-    if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
+    if(imgui_checkbox("Auto-pause on enemy contact###contact_enabled",&enabled))changed(NULL,NULL);
     gt_draw_binding_at(&pause_hotkey,"Toggle Pause On Contact","gt_contact_binding",20.0f);
     if(imgui_slider("Unpause delay",(int)coord_float_type,&resume_lockout_seconds,&resume_lockout_min,&resume_lockout_max,"%.1f s",0))save();
     if(imgui_checkbox("Play sounds",&sound_enabled))save();
@@ -178,8 +176,7 @@ static void draw_module_settings(void) {
         if(framing_mode!=FRAME_ENEMY_ONLY && imgui_checkbox("Allow automatic zoom out",&auto_zoom_out))save();
     }
     r5k_settings_heading(api,imgui_text,"Automatic holds",false);
-    gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
-    if(imgui_checkbox(label,&wait_enabled))wait_changed();
+    if(imgui_checkbox("Place Wait for clear###contact_wait",&wait_enabled))wait_changed();
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
     if(clear_holds_ready) {
         gt_draw_binding_at(&clear_hotkey,"Clear automatic Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);

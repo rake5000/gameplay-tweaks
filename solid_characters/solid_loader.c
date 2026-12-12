@@ -190,8 +190,7 @@ static void changed(const DK2ML_Option *option,void *user) {
 }
 static void draw_module_settings(void) {
     r5k_settings_heading(api,imgui_text,"Solid Characters",false);
-    char label[128];gt_hotkey_label(label,sizeof label,"Solid Characters","solid_enabled",&solid_hotkey);
-    if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
+    if(imgui_checkbox("Solid Characters###solid_enabled",&enabled))changed(NULL,NULL);
     gt_draw_binding(&solid_hotkey,"Toggle Solid Characters","gt_solid_binding");
     if(imgui_checkbox("Leader priority through turns",&leader_priority))changed(NULL,NULL);
     if(imgui_checkbox("Allow characters to move apart",&escape))changed(NULL,NULL);

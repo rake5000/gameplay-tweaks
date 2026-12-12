@@ -240,9 +240,13 @@ static void test_throw_settings(void) {
     h.capturing=true;
     assert(gt_capture_key(&h,VK_ESCAPE,0,false)&&!h.capturing&&h.key=='K');
     h.capturing=true;
-    assert(gt_capture_key(&h,VK_DELETE,0,false)&&h.modifiers==GT_DISABLED);
+    assert(gt_capture_key(&h,VK_DELETE,0,false)&&h.key==VK_DELETE&&h.modifiers==0);
+    h.capturing=true;assert(gt_capture_key(&h,VK_BACK,0,false)&&h.key==VK_BACK&&h.modifiers==0);
     gt_hotkey_init(&loaded,file,L"Hotkeys",L"Key",L"Modifiers");
-    assert(loaded.key=='K'&&loaded.modifiers==GT_DISABLED);
+    assert(loaded.key==VK_BACK&&loaded.modifiers==0);
+    gt_hotkey_clear(&h);assert(!h.capturing&&h.modifiers==GT_DISABLED);
+    gt_hotkey_init(&loaded,file,L"Hotkeys",L"Key",L"Modifiers");
+    assert(loaded.key==VK_BACK&&loaded.modifiers==GT_DISABLED);
     h.capturing=true;h.frame_serial=3;h.draw_serial=1;
     gt_capture_check(&h,true,true,false);assert(!h.capturing);
     h.capturing=true;h.draw_serial=3;

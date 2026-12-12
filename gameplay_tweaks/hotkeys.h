@@ -15,6 +15,10 @@ typedef struct GT_Hotkey {
     const DK2ML_API *ui_api;
     const wchar_t *file, *section, *key_name, *modifier_name;
 } GT_Hotkey;
+#ifdef GT_CAPTURE_BRIDGE
+#include "../enemy_autopause/sdk/include/rake_hotkey_capture.h"
+extern GT_Hotkey *gt_active_capture;
+#endif
 static inline bool gt_valid_key(int key) {
     return (key==VK_MBUTTON || key==VK_XBUTTON1 || key==VK_XBUTTON2 ||
            (key>=0x08 && key<=0xfe)) && key!=VK_SHIFT && key!=VK_CONTROL &&
@@ -127,6 +131,10 @@ static inline void gt_hotkey_label(char *out,size_t size,const char *base,const 
    Only sample new key presses during the provider's visible draw callback.
    The native Esc menu and the shared settings window own game input. */
 static inline void gt_capture_begin(GT_Hotkey *h) {
+#ifdef GT_CAPTURE_BRIDGE
+    if(gt_active_capture&&gt_active_capture!=h)gt_active_capture->capturing=false;
+    gt_active_capture=h;
+#endif
     h->capturing=true;h->draw_serial=h->frame_serial;
     for(int key=0;key<256;key++)h->capture_down[key]=(GetAsyncKeyState(key)&0x8000)!=0;
 }
@@ -134,18 +142,23 @@ static inline bool gt_capture_key(GT_Hotkey *h,int key,int modifiers,bool win) {
     if(!h->capturing)return false;
     if(key==VK_ESCAPE){h->capturing=false;return true;}
     if(win)return false;
-    if((key==VK_BACK||key==VK_DELETE)&&modifiers==0) {
-        h->modifiers=GT_DISABLED;
-    } else {
-        if(!gt_valid_key(key)||modifiers<0||modifiers>=GT_DISABLED)return false;
-        h->key=key;h->modifiers=modifiers;
-    }
+    if(!gt_valid_key(key)||modifiers<0||modifiers>=GT_DISABLED)return false;
+    h->key=key;h->modifiers=modifiers;
     gt_hotkey_changed(NULL,h);
     return true;
 }
+static inline void gt_hotkey_clear(GT_Hotkey *h) {
+    h->modifiers=GT_DISABLED;gt_hotkey_changed(NULL,h);
+}
 static inline void gt_capture_scan(GT_Hotkey *h) {
     if(!h->capturing)return;
+#ifdef GT_CAPTURE_BRIDGE
+    const bool dispatched=h->ui_api&&h->ui_api->GetInterface&&h->ui_api->GetInterface(R5K_HOTKEY_DISPATCH_INTERFACE,1,NULL);
+#endif
     for(int key=1;key<255;key++){
+#ifdef GT_CAPTURE_BRIDGE
+        if(dispatched&&key!=VK_MBUTTON&&key!=VK_XBUTTON1&&key!=VK_XBUTTON2)continue;
+#endif
         bool down=(GetAsyncKeyState(key)&0x8000)!=0;
         bool edge=down&&!h->capture_down[key];
         h->capture_down[key]=down;
@@ -171,16 +184,20 @@ static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char 
     /* Match the shared menu's fixed-width slider column. Native sliders
        render controls on the left and captions on the right. */
     (void)offset_em;
-    const GT_HotkeyVec size={250.0f,0};
+    const GT_HotkeyVec size={184.0f,0},clear_size={60.0f,0};
     bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+    gt_same_line(0,6.0f);
+    char clear_label[160];snprintf(clear_label,sizeof clear_label,"Clear###%s_clear",id);
+    bool cleared=gt_button_plain?gt_button_plain(clear_label,&clear_size):gt_button_ex(clear_label,&clear_size,0);
+    if(cleared)gt_hotkey_clear(h);
     gt_same_line(0,-1);
     if(gt_align_text)gt_align_text();
     gt_text("%s",label);
-    if(clicked){
+    if(clicked&&!cleared){
         if(h->capturing)h->capturing=false;
         else if(h->ui_api->IsGameFocused()&&h->ui_api->IsGameMenuOpen())gt_capture_begin(h);
     }
-    if(h->capturing)gt_text("Press a key with optional Ctrl/Shift/Alt. Esc cancels; Backspace/Delete clears.");
+    if(h->capturing)gt_text("Press a key with optional Ctrl/Shift/Alt. Esc cancels; Clear unbinds.");
 }
 
 static inline void gt_draw_binding(GT_Hotkey *h,const char *label,const char *id) {

@@ -20,7 +20,7 @@ $sources=@(
  'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s',
  'suppression_moving_research/native_113_bridge.s'
 ) | ForEach-Object {Join-Path $root $_}
-Invoke-Zig (@('cc','-shared','-target','x86_64-windows-gnu','-O2','-Wall','-Wextra','-Werror')+
+Invoke-Zig (@('cc','-shared','-target','x86_64-windows-gnu','-O2','-Wall','-Wextra','-Werror','-DGT_CAPTURE_BRIDGE')+
  $sources+@('-o',(Join-Path $build 'Rake5000GameplayTweaks.dll'),'-luser32','-lwinmm','-lgdi32'))
 
 function Invoke-SuiteTest {

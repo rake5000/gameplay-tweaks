@@ -2,10 +2,51 @@
 #include <windows.h>
 #include <wchar.h>
 #include <stdio.h>
+#include <string.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#include "hotkeys.h"
+#include "../enemy_autopause/sdk/include/rake_hotkey_capture.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.4.75-dev","Rake5000","",114);
+GT_Hotkey *gt_active_capture;
+static bool gt_capture_swallowed[256];
+static int gameplay_capture_active(void) {
+    return gt_active_capture&&gt_active_capture->capturing;
+}
+static void gameplay_capture_cancel(void) {
+    if(gt_active_capture)gt_active_capture->capturing=false;
+}
+static int gameplay_capture_message(unsigned message,unsigned key) {
+    if(message==WM_KILLFOCUS){
+        gameplay_capture_cancel();
+        memset(gt_capture_swallowed,0,sizeof gt_capture_swallowed);
+        return 0;
+    }
+    bool down=message==WM_KEYDOWN||message==WM_SYSKEYDOWN;
+    bool up=message==WM_KEYUP||message==WM_SYSKEYUP;
+    if((!down&&!up)||key>=256)return 0;
+    if(gt_capture_swallowed[key]){
+        if(up)gt_capture_swallowed[key]=false;
+        return 1;
+    }
+    if(!gameplay_capture_active())return 0;
+    GT_Hotkey *h=gt_active_capture;
+    if(!h->ui_api||!h->ui_api->IsGameFocused()||!h->ui_api->IsGameMenuOpen()){
+        gameplay_capture_cancel();return 0;
+    }
+    if(up)return 1;
+    gt_capture_swallowed[key]=true;
+    int mods=((GetKeyState(VK_CONTROL)&0x8000)?GT_CTRL:0)|
+             ((GetKeyState(VK_SHIFT)&0x8000)?GT_SHIFT:0)|
+             ((GetKeyState(VK_MENU)&0x8000)?GT_ALT:0);
+    gt_capture_key(h,(int)key,mods,gt_win_down());
+    return 1;
+}
+static const R5K_HotkeyCapture gameplay_capture_interface={
+    sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
+};
+
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.4.76-dev","Rake5000","",114);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -85,6 +126,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         loader->Log("Gameplay Tweaks initialization failed at the waypoint movement boundary.");
         return 1;
     }
+    if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
+        loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
     loader->Log("Gameplay Tweaks ready (%u): NPC Control, Friendly Fire Prevention, Solid Characters, Reload While Moving, Moving Suppression, Pause On Contact, Pie Targeting, Moving Throws.",game_version);
     return 0;
 }

@@ -230,9 +230,7 @@ static void reload_toggle_frame(const DK2ML_Event *event,void *user) {
 static void draw_module_settings(void) {
     r5k_settings_heading(api,imgui_text,RWM_SETTINGS_TITLE,false);
 #ifdef RWM_GAMEPLAY_HOTKEY
-    char reload_label[144];
-    gt_hotkey_label(reload_label,sizeof reload_label,RWM_RELOAD_LABEL,"reload_moving_enabled",&reload_hotkey);
-    if(imgui_checkbox(reload_label,&enabled))changed(NULL,NULL);
+    if(imgui_checkbox(RWM_RELOAD_LABEL "###reload_moving_enabled",&enabled))changed(NULL,NULL);
     gt_draw_binding(&reload_hotkey,"Toggle Reload While Moving","gt_reload_binding");
 #else
     if(imgui_checkbox(RWM_RELOAD_LABEL,&enabled))changed(NULL,NULL);
