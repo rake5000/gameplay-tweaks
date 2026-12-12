@@ -292,28 +292,63 @@ static void stepped_settings(void) {
     setup();
     reset_module_settings();assert(suppression_fire_rate==5.0f && fire_rate_option==5);
 }
+/* Independent hash calculation from the verified XML strings. */
+static uint32_t equipment_hash(const char *text) {
+    uint32_t hash=2166136261u;
+    for(;*text;++text)hash=(hash^(unsigned char)*text)*16777619u;
+    return hash;
+}
+static void check_fire_rate(uint32_t category,uint32_t name,bool exempt) {
+    U32(template,0x68)=category;U32(template,0x30)=name;
+    U32(weapon,0x2c)=9;U32(weapon,0x38)=70;
+    DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
+    assert(fire_rate_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
+    assert((regs.scratch[0]==0)==exempt);
+    fire_rate_post(&regs,NULL);
+    assert(U32(weapon,0x38)==(exempt?70u:200u));
+}
 static void machine_gun_rate_exemption(void) {
     setup();globals=&globals_112;
     mg_exemption_available=true;suppression_fire_rate=5.0f;
     firing_human=(uintptr_t)human;U32(action,0x188)=ACTIVE;
-    const uint32_t categories[]={0x4F577AAFu,0x583134D3u,0x25DD5DD3u,
-        0x0BB9A971u,0x12019E56u,0,0x923191CFu,0xF144C6C2u};
-    for(unsigned i=0;i<sizeof categories/sizeof *categories;i++){
-        U32(template,0x68)=categories[i];
-        U32(weapon,0x2c)=9;U32(weapon,0x38)=70;
-        DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
-        assert(fire_rate_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
-        assert((regs.scratch[0]==0)==(i<3));
-        fire_rate_post(&regs,NULL);
-        assert(U32(weapon,0x38)==(i<3?70u:200u));
+    const char *const categories[]={"lmg","uslmg","opforlmg","gpmg","AfrLMG"};
+    const char *const ordinary[]={"rifle","pistol","hmg","LMG","afrlmg","customlmg"};
+    const char *const rifle_mgs[]={
+        "M240L",
+        "M249SPW",
+        "M249Sup",
+        "M249SPW CIA BOps",
+        "M249SPW Sup CIA BOps",
+        "MG338",
+        "MG338Sup",
+        "MK48",
+        "MK48Sup",
+        "MK48 CIA BOps",
+        "MK48 Sup CIA BOps",
+        "PKP CIA BOps",
+        "RP46_MG",
+    };
+    for(unsigned i=0;i<sizeof categories/sizeof *categories;i++)
+        check_fire_rate(equipment_hash(categories[i]),0,true);
+    for(unsigned i=0;i<sizeof ordinary/sizeof *ordinary;i++)
+        check_fire_rate(equipment_hash(ordinary[i]),0,false);
+    check_fire_rate(0,0,false);
+    for(unsigned i=0;i<sizeof rifle_mgs/sizeof *rifle_mgs;i++){
+        uint32_t name=equipment_hash(rifle_mgs[i]);
+        check_fire_rate(equipment_hash("rifle"),name,true);
+        check_fire_rate(equipment_hash("pistol"),name,false);
+        check_fire_rate(equipment_hash("hmg"),name,false);
+        check_fire_rate(0,name,false);
     }
-    U32(template,0x68)=0x4F577AAFu;
+    check_fire_rate(equipment_hash("rifle"),equipment_hash("M4"),false);
+    check_fire_rate(equipment_hash("rifle"),equipment_hash("MG338_custom"),false);
+    check_fire_rate(equipment_hash("rifle"),equipment_hash("mg338"),false);
     mg_exemption_available=false;
-    U32(weapon,0x38)=70;
+    check_fire_rate(equipment_hash("lmg"),0,false);
+    check_fire_rate(equipment_hash("rifle"),equipment_hash("MG338"),false);
+    mg_exemption_available=true;U32(template,0x68)=equipment_hash("rifle");
+    U32(template,0x30)=equipment_hash("M4");
     DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
-    fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
-    assert(U32(weapon,0x38)==200);
-    mg_exemption_available=true;U32(template,0x68)=0x0BB9A971u;
     U32(weapon,0x38)=300;fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
     assert(U32(weapon,0x38)==300); /* Do not accelerate slower guns. */
     U32(weapon,0x38)=70;regs.rax=0;
@@ -326,7 +361,7 @@ static void machine_gun_rate_exemption(void) {
     fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
     assert(U32(weapon,0x38)==70);
     firing_human=0;mg_exemption_available=false;suppression_fire_rate=5.0f;
-    puts("PASS: native MG categories exempt, unmatched categories capped, unsupported layout fallback and normal fire unchanged");
+    puts("PASS: handheld MG categories, exact rifle IDs, mounted/unknown category exclusion, unsupported layout fallback and normal fire unchanged");
 }
 static void area_shot_radius(void) {
     for(unsigned version=112;version<=114;version++) {
