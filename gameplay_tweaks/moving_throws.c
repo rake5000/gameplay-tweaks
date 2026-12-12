@@ -480,11 +480,7 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
 static bool bind_fire_pose(void) {
     uintptr_t fn=(uintptr_t)api->ResolveSymbol("CModelLibrary::LoadModel");
     if(fn!=image+0x23c790 ||
-       api->GetFieldOffset("Entity_Client","m_pAnimSet")!=0x180 ||
        api->GetFieldOffset("Human_Client","m_moveSpeed")!=0x35c ||
-       api->GetFieldOffset("sBodyAnims","secondary")!=0x44 ||
-       api->GetFieldOffset("sAnimationSet","name")!=0 ||
-       api->GetFieldOffset("HashedString","m_pString")!=0 ||
        api->GetFieldOffset("KHM::CAnimationManager","m_skeleton")!=0 ||
        api->GetFieldOffset("KHM::sSkeleton","nodes")!=8 ||
        api->GetFieldOffset("KHM::sSkeletonNode","sNodeName")!=0x60 ||
@@ -520,24 +516,27 @@ typedef struct FireSample {
 /* The other three scratch words belong exclusively to Moving Throws.
    Each nested blend owns a distinct slot until its matching post. */
 static _Thread_local FireSample fire_samples[8];
+static bool fire_pose_logged;
 static void sample_fire_pose(DK2ML_Regs *r,uintptr_t manager) {
     uintptr_t client=suppression_client;
-    if(!load_fire_model || !client || !manager || manager!=P(client,0x178) ||
-       U(manager,0x6c50)!=2 || !P(manager,0x6c48) ||
-       strcmp((const char *)(client+0x1050),"fire"))return;
+    if(!load_fire_model || !client || !manager || manager!=P(client,0x178))return;
     float speed=*(float *)(client+0x35c);
     if(!isfinite(speed) || speed<=0)return;
-    uintptr_t set=P(client,0x180);
-    const char *name=set?(const char *)P(set,0):NULL;
-    if(!name || (strcmp(name,"longBarrel_rifle") && strcmp(name,"longAK_rifle")))return;
-    uintptr_t clips=P(manager,0x6c48),clip=P(clips,8);
-    if(!P(clips,0) || !clip || strcmp((const char *)clip,"longBarrel_aim") ||
-       *(uint8_t *)(clip+0x78))return;
+    uintptr_t clips=P(manager,0x6c48),clip=0;
+    uint32_t count=U(manager,0x6c50);
+    if(!clips)return;
+    /* The affected clip is the target, independent of set, handle or slot. */
+    for(uint32_t i=0;i<count;i++) {
+        uintptr_t candidate=P(clips,(uintptr_t)i*8);
+        if(candidate && !strcmp((const char *)candidate,"longBarrel_aim")) {
+            clip=candidate;break;
+        }
+    }
+    if(!clip)return;
     uintptr_t original=P(clip,0x38);
     float end=*(float *)(clip+0x5c),time=*(float *)(clip+0x58);
-    if(!original || !P(original,0) || U(original,8)!=54 || U(original,12)!=31 ||
-       !U(clip,0x68) || U(clip,0x68)>31 || U(clip,0x64)>31-U(clip,0x68) ||
-       !isfinite(end) || end<=0 || !isfinite(time) || time<0 || time>end)return;
+    if(!original || !isfinite(end) || end<=0 ||
+       !isfinite(time) || time<0 || time>end)return;
     /* Native sampling includes the endpoint. Map it to frame 5, never 6. */
     float step=end/5.0f;
     if(!(step>0) || !(end/step<6.0f))return;
@@ -554,6 +553,10 @@ static void sample_fire_pose(DK2ML_Regs *r,uintptr_t manager) {
         P(clip,0x38)=anim;
         *(float *)(clip+0x60)=step;
         U(clip,0x64)=0;U(clip,0x68)=6;
+        if(!fire_pose_logged && api && api->Log) {
+            fire_pose_logged=true;
+            api->Log("SUPPRESSION-POSE applied longBarrel_aim -> rifle_character_fire human=%u",U(client,0x10));
+        }
         return;
     }
 }
@@ -1137,6 +1140,7 @@ static void reset(const DK2ML_Event *event,void *user) {
         THROW_TRACE("discard action=%u human=%u reason=map reset released=%d checks=%u allowed=%u",
                     throws[i].action_id,throws[i].human_id,throws[i].released,throws[i].trace_checks,throws[i].trace_allowed);
     memset(throws,0,sizeof(throws));
+    fire_pose_logged=false;
 }
 static void save_movement(void) {
     if(!config[0])return;

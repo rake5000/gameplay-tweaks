@@ -33,6 +33,7 @@ static _Thread_local uintptr_t running_transition_action;
 #define U32(p,o) (*(uint32_t *)((uintptr_t)(p)+(o)))
 #define PTR(p,o) (*(uintptr_t *)((uintptr_t)(p)+(o)))
 #define CUSTOM_RELOAD 0x524c
+#define NATIVE_TEMP_CROUCH_RELOAD 2u
 static uintptr_t owner(uintptr_t action) {
     uintptr_t server=*server_slot;
     if (!server) return 0;
@@ -327,7 +328,8 @@ static const R5K_ResettableSettingsModule settings_module={
 static int action_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     r->scratch[0]=0; r->scratch[3]=0;
-    if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
+    if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0 ||
+        (crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD)) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
     if (!crouch_walking && !eligible(h)) return DK2ML_CALL_ORIGINAL;
@@ -357,7 +359,10 @@ static void action_post(DK2ML_Regs *r,void *u) {
 static int reload_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     if(reload_trace) trace_reload(TRACE_WAYPOINT,owner(a),a);
-    if(!enabled || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
+    /* Native state 2 owns the temporary crouch and queues standing on exit.
+       Do not convert it to an intentional crouch-walking reload. */
+    if(!enabled || U32(a,0x174)!=0 ||
+       (crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD)) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
     if((!crouch_walking && !eligible(h)) || U32(h,0x1218)!=U32(h,0x121c)) return DK2ML_CALL_ORIGINAL;

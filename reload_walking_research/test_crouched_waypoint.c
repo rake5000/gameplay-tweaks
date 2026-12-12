@@ -85,6 +85,27 @@ int main(void) {
     U32(item,0x2c)=5;
     assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20);
     puts("114-B crouch reload: planned reload keeps crouch gait and route; stationary, parked and busy cases preserve native behavior.");
+
+    /* Reproduce the 0.4.86-dev trace: native crouch, active reload, drained
+       queue and a remaining route. Native must retain state 2 through end. */
+    U32(a,0x188)=NATIVE_TEMP_CROUCH_RELOAD;
+    U32(h,0x1fc)=0x39;U32(item,0x2c)=10;
+    U32(h,0x121c)=U32(h,0x1218)=3;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && !waypoint.scratch[0]);
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    action_post(&waypoint,NULL);
+    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(reloads==1 && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD &&
+           U32(h,0x1fc)==0x39 && U32(h,0x121c)==3 && U32(h,0x1218)==3);
+    U32(item,0x2c)=5;
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD && reloads==1);
+    /* Native standing and subsequent player orders remain untouched. */
+    U32(h,0x1fc)=0;U32(h,0x1218)=4;U32(h,0x318+3*0x78)=8;
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !move.scratch[0]);
+    assert(U32(h,0x1fc)==0 && U32(h,0x121c)==3 && U32(h,0x1218)==4);
+    puts("PASS: native temporary crouch retains native reload and end ownership");
     // Check action identity and inventory membership before reading weapon state.
     uintptr_t waypoint_vtable[]={0,123};
     PTR(a,0)=(uintptr_t)waypoint_vtable;
