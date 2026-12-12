@@ -72,14 +72,9 @@ static Throw throws[64];
 static _Thread_local uintptr_t entering_from_run;
 static _Thread_local uintptr_t entering_from_movement;
 static _Thread_local uintptr_t moving_throw_client;
-/* Temporary diagnostics for #34. No animation writes or new native hooks. */
 extern uint32_t gameplay_suppression_trace_action(uintptr_t human,uintptr_t action_type);
-static bool suppression_anim_trace;
-static _Thread_local uintptr_t suppression_trace_client;
-static _Thread_local uint32_t suppression_trace_action;
-enum { SUPPRESSION_ANIM_TRACE_LIMIT=160, SUPPRESSION_ANIM_MAX_CLIPS=8 };
-static unsigned suppression_anim_records;
-static struct { uint32_t human,action; char pose[640]; } suppression_anim_seen[64];
+static uintptr_t (*load_fire_model)(const char *);
+static _Thread_local uintptr_t suppression_client;
 
 #define U(p,o) (*(uint32_t *)((p)+(o)))
 #define P(p,o) (*(uintptr_t *)((p)+(o)))
@@ -480,55 +475,94 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     return DK2ML_SKIP_ORIGINAL;
 }
 
-/* Native 114-B inline names; bounded reads avoid treating a corrupt or
-   unterminated clip name as a C string. */
-static void suppression_anim_name(uintptr_t address,char out[64]) {
-    SIZE_T got=0;
-    memset(out,0,64);
-    if(!address || !ReadProcessMemory(GetCurrentProcess(),(void*)address,out,63,&got) || got!=63)
-        strcpy(out,"?");
-    out[63]=0;
+/* 114-B: static LoadModel(const char *) uses the native model cache.
+   Never retain game model pointers across calls or map transitions. */
+static bool bind_fire_pose(void) {
+    uintptr_t fn=(uintptr_t)api->ResolveSymbol("CModelLibrary::LoadModel");
+    if(fn!=image+0x23c790 ||
+       api->GetFieldOffset("Entity_Client","m_pAnimSet")!=0x180 ||
+       api->GetFieldOffset("Human_Client","m_moveSpeed")!=0x35c ||
+       api->GetFieldOffset("sBodyAnims","secondary")!=0x44 ||
+       api->GetFieldOffset("sAnimationSet","name")!=0 ||
+       api->GetFieldOffset("HashedString","m_pString")!=0 ||
+       api->GetFieldOffset("KHM::CAnimationManager","m_skeleton")!=0 ||
+       api->GetFieldOffset("KHM::sSkeleton","nodes")!=8 ||
+       api->GetFieldOffset("KHM::sSkeletonNode","sNodeName")!=0x60 ||
+       api->GetFieldOffset("KHM::sModelDefinition","pAnimation")!=0xa8 ||
+       api->GetFieldOffset("KHM::sModelDefinition","lBones")!=0xa0 ||
+       api->GetFieldOffset("KHM::sAnimation","numNodeFrames")!=12 ||
+       api->GetFieldOffset("KHM::sRunningAnimation","pAnim")!=0x38 ||
+       api->GetFieldOffset("KHM::sRunningAnimation","clipFrameDuration")!=0x60 ||
+       api->GetFieldOffset("KHM::sRunningAnimation","firstClipFrame")!=0x64 ||
+       api->GetFieldOffset("KHM::sRunningAnimation","numClipFrames")!=0x68)return false;
+    load_fire_model=(void *)fn;
+    return true;
 }
-static void suppression_anim_observe(uintptr_t manager) {
-    if(!suppression_anim_trace || !suppression_trace_client ||
-       !suppression_trace_action || !api || !api->Log ||
-       suppression_anim_records>=SUPPRESSION_ANIM_TRACE_LIMIT ||
-       manager!=P(suppression_trace_client,0x178))return;
-    uint32_t count=U(manager,0x6c50);
-    uintptr_t clips=P(manager,0x6c48);
-    if(count && !clips)return;
-    char gait[64],pose[640];
-    suppression_anim_name(suppression_trace_client+0x100c,gait);
-    int used=snprintf(pose,sizeof pose,"handle=%s count=%u clips=",gait,count);
-    if(used<0 || (size_t)used>=sizeof pose)return;
-    for(unsigned i=0;i<count && i<SUPPRESSION_ANIM_MAX_CLIPS;i++){
-        char name[64];
-        uintptr_t clip=P(clips,(uintptr_t)i*8);
-        suppression_anim_name(clip,name);
-        int n=snprintf(pose+used,sizeof pose-(size_t)used,"%s%s",i?",":"",name);
-        if(n<0 || (size_t)n>=sizeof pose-(size_t)used)return;
-        used+=n;
+
+/* InitFromModel puts bones first and helpers second. Extra trailing nodes
+   are filled by UpdateAnimation from the base pose. */
+static bool stock_node_order(uintptr_t manager,uintptr_t model) {
+    uint32_t bones=U(model,0x98),helpers=U(model,0x88);
+    if(U(manager,0)<44 || U(manager,0)>64 || bones>44 || helpers!=44-bones ||
+       (bones && !P(model,0xa0)) || (helpers && !P(model,0x90)))return false;
+    for(unsigned i=0;i<44;i++) {
+        uintptr_t obj=i<bones?P(model,0xa0)+i*0xb8:P(model,0x90)+(i-bones)*0xb8;
+        const char *name=(const char *)(manager+8+i*0xa8+0x60);
+        if(!*name || strncmp(name,(const char *)obj,48))return false;
     }
-    uint32_t id=U(suppression_trace_client,0x10);
-    unsigned slot=id%64u;
-    if(suppression_anim_seen[slot].human==id &&
-       suppression_anim_seen[slot].action==suppression_trace_action &&
-       !strcmp(suppression_anim_seen[slot].pose,pose))return;
-    suppression_anim_seen[slot].human=id;
-    suppression_anim_seen[slot].action=suppression_trace_action;
-    strcpy(suppression_anim_seen[slot].pose,pose);
-    ++suppression_anim_records;
-    api->Log("SUPPRESSION-ANIM human=%u action=%u %s",id,suppression_trace_action,pose);
-    if(suppression_anim_records==SUPPRESSION_ANIM_TRACE_LIMIT)
-        api->Log("SUPPRESSION-ANIM trace cap reached; reload map for a fresh trace");
+    return true;
+}
+
+typedef struct FireSample {
+    uintptr_t clip,anim;
+    uint32_t frames[3];
+} FireSample;
+/* The other three scratch words belong exclusively to Moving Throws.
+   Each nested blend owns a distinct slot until its matching post. */
+static _Thread_local FireSample fire_samples[8];
+static void sample_fire_pose(DK2ML_Regs *r,uintptr_t manager) {
+    uintptr_t client=suppression_client;
+    if(!load_fire_model || !client || !manager || manager!=P(client,0x178) ||
+       U(manager,0x6c50)!=2 || !P(manager,0x6c48) ||
+       strcmp((const char *)(client+0x1050),"fire"))return;
+    float speed=*(float *)(client+0x35c);
+    if(!isfinite(speed) || speed<=0)return;
+    uintptr_t set=P(client,0x180);
+    const char *name=set?(const char *)P(set,0):NULL;
+    if(!name || (strcmp(name,"longBarrel_rifle") && strcmp(name,"longAK_rifle")))return;
+    uintptr_t clips=P(manager,0x6c48),clip=P(clips,8);
+    if(!P(clips,0) || !clip || strcmp((const char *)clip,"longBarrel_aim") ||
+       *(uint8_t *)(clip+0x78))return;
+    uintptr_t original=P(clip,0x38);
+    float end=*(float *)(clip+0x5c),time=*(float *)(clip+0x58);
+    if(!original || !P(original,0) || U(original,8)!=54 || U(original,12)!=31 ||
+       !U(clip,0x68) || U(clip,0x68)>31 || U(clip,0x64)>31-U(clip,0x68) ||
+       !isfinite(end) || end<=0 || !isfinite(time) || time<0 || time>end)return;
+    /* Native sampling includes the endpoint. Map it to frame 5, never 6. */
+    float step=end/5.0f;
+    if(!(step>0) || !(end/step<6.0f))return;
+    uintptr_t model=load_fire_model("data/animations/khm/rifle/fire_aim.khm");
+    uintptr_t anim=model?P(model,0xa8):0;
+    if(!anim || !P(anim,0) || U(anim,8)!=44 || U(anim,12)!=6 ||
+       !stock_node_order(manager,model))return;
+    for(unsigned i=0;i<8;i++) {
+        FireSample *s=&fire_samples[i];
+        if(s->clip)continue;
+        s->clip=clip;s->anim=original;
+        memcpy(s->frames,(void *)(clip+0x60),sizeof s->frames);
+        r->scratch[3]=(uintptr_t)s;
+        P(clip,0x38)=anim;
+        *(float *)(clip+0x60)=step;
+        U(clip,0x64)=0;U(clip,0x68)=6;
+        return;
+    }
 }
 static int client_update_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=moving_throw_client;
-    r->scratch[1]=suppression_trace_client;
-    r->scratch[2]=suppression_trace_action;
+    r->scratch[1]=suppression_client;
     moving_throw_client=0;
-    suppression_trace_client=0;suppression_trace_action=0;
+    suppression_client=0;
     uintptr_t client=r->rcx;
     if(!client) return DK2ML_CALL_ORIGINAL;
     uint32_t owner=U(client,0x10);
@@ -541,11 +575,8 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
     }
     uintptr_t human=find_human(owner);
     if(!human) return DK2ML_CALL_ORIGINAL;
-    if(suppression_anim_trace && run_client_slot &&
-       suppression_anim_records<SUPPRESSION_ANIM_TRACE_LIMIT) {
-        suppression_trace_action=gameplay_suppression_trace_action(human,action_server_type);
-        if(suppression_trace_action)suppression_trace_client=client;
-    }
+    if(load_fire_model && run_client_slot && gameplay_suppression_trace_action(human,action_server_type))
+        suppression_client=client;
     if(verbose_trace && api && api->Log) for(unsigned i=0;i<64;i++)
         if(throws[i].human && throws[i].human_id==owner) trace_observe(&throws[i],"client");
     if(refresh_waypoint_visuals && gameplay_hvt_local_session()) {
@@ -570,15 +601,15 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
 static void client_update_post(DK2ML_Regs *r,void *user) {
     (void)user;
     moving_throw_client=r->scratch[0];
-    suppression_trace_client=r->scratch[1];
-    suppression_trace_action=(uint32_t)r->scratch[2];
+    suppression_client=r->scratch[1];
 }
 
 static int blend_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=0;
     uintptr_t manager=r->rcx;
-    if(manager)suppression_anim_observe(manager);
+    r->scratch[3]=0;
+    sample_fire_pose(r,manager);
     if(!moving_throw_client || manager!=P(moving_throw_client,0x178))
         return DK2ML_CALL_ORIGINAL;
     const char *gait=(const char *)(moving_throw_client+0x100c);
@@ -614,6 +645,13 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
 
 static void blend_post(DK2ML_Regs *r,void *user) {
     (void)user;
+    FireSample *s=(FireSample *)r->scratch[3];
+    if(s) {
+        P(s->clip,0x38)=s->anim;
+        memcpy((void *)(s->clip+0x60),s->frames,sizeof s->frames);
+        s->clip=0;
+        r->scratch[3]=0;
+    }
     uintptr_t clips=r->scratch[0];
     if(!clips) return;
     P(clips,0)=r->scratch[1];
@@ -1099,8 +1137,6 @@ static void reset(const DK2ML_Event *event,void *user) {
         THROW_TRACE("discard action=%u human=%u reason=map reset released=%d checks=%u allowed=%u",
                     throws[i].action_id,throws[i].human_id,throws[i].released,throws[i].trace_checks,throws[i].trace_allowed);
     memset(throws,0,sizeof(throws));
-    suppression_anim_records=0;
-    memset(suppression_anim_seen,0,sizeof suppression_anim_seen);
 }
 static void save_movement(void) {
     if(!config[0])return;
@@ -1372,8 +1408,11 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     if(api->Log)api->Log("Smart Throws: native trajectory=%s shared budget=%s",
         smart_native_available?"ready":"unavailable",gameplay_smart_budget_available?"ready":"unavailable");
     inline_clip_names=modern;
-    suppression_anim_trace=v114b;
-    if(suppression_anim_trace && api->Log)api->Log("Moving Suppression: temporary #34 animation trace enabled");
+    load_fire_model=NULL;
+    if(v114b) {
+        bool ready=bind_fire_pose();
+        if(api->Log)api->Log("Moving Suppression: ARES fire pose %s",ready?"ready":"unavailable");
+    }
     clip_mask_offset=modern?0x40:0x18;
     clip_additive_offset=modern?0x78:0x50;
     if(modern &&

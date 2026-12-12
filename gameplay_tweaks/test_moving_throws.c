@@ -31,35 +31,54 @@ static void init_entity_types(uintptr_t human,uintptr_t action) {
 static void test_log(const char *format,...) { (void)format; }
 static void test_refresh(void *waypoint) { (void)waypoint; assert(false); }
 
-static unsigned suppression_log_count;
-static void test_suppression_log(const char *format,...) {
-    if(!strncmp(format,"SUPPRESSION-ANIM human=",22))++suppression_log_count;
+static uintptr_t stock_model;
+static uintptr_t test_load_model(const char *path) {
+    assert(!strcmp(path,"data/animations/khm/rifle/fire_aim.khm"));
+    return stock_model;
 }
-static void test_suppression_animation_trace(void) {
-    uintptr_t client=(uintptr_t)calloc(1,0x1100),manager=(uintptr_t)calloc(1,0x6c58);
-    uintptr_t clip1=(uintptr_t)calloc(1,0x80),clip2=(uintptr_t)calloc(1,0x80);
-    assert(client && manager && clip1 && clip2);
-    uintptr_t clips[]={clip1,clip2};
-    P(client,0x178)=manager;U(client,0x10)=17;
-    P(manager,0x6c48)=(uintptr_t)clips;U(manager,0x6c50)=2;
-    strcpy((char*)(client+0x100c),"strafe_l");
-    strcpy((char*)clip1,"rifle_character_walk_aim_l");strcpy((char*)clip2,"longBarrel_aim");
-    DK2ML_API loader={.Log=test_suppression_log};api=&loader;
-    suppression_anim_trace=true;suppression_trace_client=client;suppression_trace_action=5;
-    suppression_anim_records=0;suppression_log_count=0;memset(suppression_anim_seen,0,sizeof suppression_anim_seen);
-    suppression_anim_observe(manager);assert(suppression_log_count==1);
-    suppression_anim_observe(manager);assert(suppression_log_count==1);
-    assert(strstr(suppression_anim_seen[17].pose,"strafe_l") && strstr(suppression_anim_seen[17].pose,"longBarrel_aim"));
-    strcpy((char*)(client+0x100c),"walk_b");strcpy((char*)clip1,"longBarrel_walk");
-    suppression_anim_observe(manager);assert(suppression_log_count==2);
-    suppression_trace_action=0;suppression_anim_observe(manager);assert(suppression_log_count==2);
-    suppression_trace_action=5;suppression_anim_records=SUPPRESSION_ANIM_TRACE_LIMIT;
-    suppression_anim_observe(manager);assert(suppression_log_count==2);
-    assert(clips[0]==clip1 && clips[1]==clip2 && !strcmp((char*)clip1,"longBarrel_walk"));
-    suppression_anim_trace=false;suppression_trace_client=0;suppression_trace_action=0;api=NULL;
-    suppression_anim_records=0;memset(suppression_anim_seen,0,sizeof suppression_anim_seen);
-    free((void*)client);free((void*)manager);free((void*)clip1);free((void*)clip2);
-    puts("PASS: bounded read-only suppression animation trace; deduplication and cap");
+static void test_fire_pose(void) {
+    uintptr_t c=(uintptr_t)calloc(1,0x1100),m=(uintptr_t)calloc(1,0x6c60);
+    uintptr_t bones=(uintptr_t)calloc(44,0xb8);
+    assert(c && m && bones);
+    uintptr_t model[24]={0},set[2]={0},src[3]={1},dst[3]={1},running[16]={0},other[16]={0};
+    uintptr_t a=(uintptr_t)running,b=(uintptr_t)other,clips[2]={b,a};
+    stock_model=(uintptr_t)model;load_fire_model=test_load_model;suppression_client=c;
+    P(c,0x178)=m;P(c,0x180)=(uintptr_t)set;set[0]=(uintptr_t)"longBarrel_rifle";
+    strcpy((char *)(c+0x1050),"fire");*(float *)(c+0x35c)=1;
+    U(m,0)=54;P(m,0x6c48)=(uintptr_t)clips;U(m,0x6c50)=2;
+    U(stock_model,0x98)=44;P(stock_model,0xa0)=bones;P(stock_model,0xa8)=(uintptr_t)dst;
+    for(unsigned i=0;i<44;i++) {
+        sprintf((char *)(bones+i*0xb8),"node%u",i);
+        strcpy((char *)(m+8+i*0xa8+0x60),(char *)(bones+i*0xb8));
+    }
+    U((uintptr_t)src,8)=54;U((uintptr_t)src,12)=31;
+    U((uintptr_t)dst,8)=44;U((uintptr_t)dst,12)=6;
+    strcpy((char *)a,"longBarrel_aim");P(a,0x38)=(uintptr_t)src;
+    *(float *)(a+0x5c)=900;*(float *)(a+0x60)=30;U(a,0x68)=31;
+    DK2ML_Regs outer={.rcx=m},inner={.rcx=m};
+    for(int i=0;i<7;i++) {
+        U(m,0)=i==0?43:54;U((uintptr_t)dst,12)=i==1?5:6;
+        set[0]=(uintptr_t)(i==2?"rifle":"longAK_rifle");
+        *(float *)(c+0x35c)=i==3?0:1;
+        *(char *)bones=i==4?'x':'n';U(a,0x64)=i==5?1:0;
+        strcpy((char *)(c+0x1050),i==6?"idle":"fire");
+        blend_pre(&outer,NULL);assert(!outer.scratch[3] && P(a,0x38)==(uintptr_t)src);
+        blend_post(&outer,NULL);
+    }
+    strcpy((char *)(c+0x1050),"fire");
+    memcpy(other,running,sizeof running);
+    blend_pre(&outer,NULL);
+    assert(!outer.scratch[0] && outer.scratch[3] && P(a,0x38)==(uintptr_t)dst &&
+           U(a,0x68)==6 && *(float *)(a+0x60)==180);
+    *(float *)(a+0x58)=42;
+    clips[0]=a;clips[1]=b;set[0]=(uintptr_t)"longBarrel_rifle";
+    blend_pre(&inner,NULL);assert(inner.scratch[3] && inner.scratch[3]!=outer.scratch[3]);
+    blend_post(&inner,NULL);assert(P(b,0x38)==(uintptr_t)src && P(a,0x38)==(uintptr_t)dst);
+    blend_post(&outer,NULL);assert(P(a,0x38)==(uintptr_t)src && U(a,0x68)==31 &&
+        *(float *)(a+0x60)==30 && *(float *)(a+0x58)==42);
+    load_fire_model=NULL;suppression_client=0;stock_model=0;
+    free((void *)bones);free((void *)m);free((void *)c);
+    puts("PASS: ARES fire pose gates, nested scratch and native clock preservation");
 }
 static void test_client_transition(void) {
     uintptr_t client=(uintptr_t)calloc(1,0x60a08), server=(uintptr_t)calloc(1,0x60a08);
@@ -431,7 +450,7 @@ static void test_smart_policy(void) {
 }
 int main(void) {
     test_client_transition();
-    test_suppression_animation_trace();
+    test_fire_pose();
     test_smart_policy();
     test_throw_mode_migration();
     test_throw_dropdown();
