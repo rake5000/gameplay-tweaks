@@ -8,10 +8,11 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 #include "hotkeys.h"
+#include "smart_throws.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, CROUCH=0x20, SPRINT=0x40 };
-enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4, START_NO_MOVEMENT=8, START_WAIT=16 };
-typedef struct Vec3 { float x,y,z; } Vec3;
+enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4, START_NO_MOVEMENT=8, START_WAIT=16, START_SMART=32 };
+typedef SmartVec Vec3;
 typedef enum ThrowGeometry { THROW_INVALID, THROW_REGULAR, THROW_ANGLED } ThrowGeometry;
 typedef struct Throw {
     uintptr_t human, action, item;
@@ -20,6 +21,9 @@ typedef struct Throw {
     Vec3 initial_position, windup_position;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
     bool angled, movement_allowed, wait_for_detonation;
+    bool smart, smart_held;
+    unsigned smart_trials, smart_steps, smart_caps, smart_reason;
+    uint64_t smart_ticks;
     unsigned trace_gate, trace_checks, trace_allowed;
     bool trace_command_seen;
     unsigned trace_liveness, trace_finish, trace_observations;
@@ -49,6 +53,11 @@ static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
 static const float zero=0.0f, range_limit=20.0f, miss_limit=5.0f;
 static bool enabled=true, regular_enabled=true, angled_enabled=false;
+static bool regular_smart, angled_smart;
+static int regular_mode=1,angled_mode=0;
+static const char *const throw_modes[]={"Stationary","Moving","Smart"};
+bool gameplay_smart_budget_available;
+static bool smart_native_available;
 static bool wait_for_detonation=false;
 static GT_Hotkey throw_hotkey={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
 extern void gameplay_contact_toggle_notice(const char *message);
@@ -178,6 +187,9 @@ static bool moving_geometry_enabled(ThrowGeometry geometry) {
     return enabled && ((geometry==THROW_REGULAR && regular_enabled) ||
                        (geometry==THROW_ANGLED && angled_enabled));
 }
+static bool smart_geometry(ThrowGeometry geometry) {
+    return geometry==THROW_REGULAR?regular_smart:geometry==THROW_ANGLED&&angled_smart;
+}
 
 static const char *throw_exclusion(uintptr_t h,uintptr_t a) {
     if(!h || U(a,0x13c)!=ACTION_THROW || U(h,0x138)!=0) return "not a friendly hand throw";
@@ -249,7 +261,9 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
         return DK2ML_CALL_ORIGINAL;
     }
     ThrowGeometry geometry=throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150));
-    bool allow_movement=moving_geometry_enabled(geometry);
+    bool smart=smart_geometry(geometry);
+    bool allow_movement=moving_geometry_enabled(geometry) &&
+                        (!smart || (smart_native_available && gameplay_smart_budget_available));
     bool stationary_start=false;
     if(allow_movement) {
         bool standing=(U(h,0x1fc)&STAND)!=0;
@@ -277,7 +291,8 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
                   ((stationary_start || !allow_movement)?START_STATIONARY:0) |
                   (geometry==THROW_ANGLED?START_ANGLED:0) |
                   (!allow_movement?START_NO_MOVEMENT:0) |
-                  (wait_for_detonation?START_WAIT:0);
+                  (wait_for_detonation?START_WAIT:0) |
+                  (smart && allow_movement?START_SMART:0);
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -331,7 +346,8 @@ static void action_post(DK2ML_Regs *r,void *user) {
             .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
             .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled,
             .movement_allowed=(r->scratch[3]&START_NO_MOVEMENT)==0,
-            .wait_for_detonation=(r->scratch[3]&START_WAIT)!=0};
+            .wait_for_detonation=(r->scratch[3]&START_WAIT)!=0,
+            .smart=(r->scratch[3]&START_SMART)!=0};
         THROW_TRACE("track action=%u human=%u first=%u end=%u slot=%u",
                     U(a,0x10),U(h,0x10),first,tail,slot);
         trace_observe(&throws[i],"track");
@@ -382,7 +398,7 @@ static ThrowWalkGate throw_walk_gate(const Throw *t) {
 }
 
 static bool can_walk_during_throw(const Throw *t) {
-    return throw_walk_gate(t)==WALK_ALLOWED;
+    return throw_walk_gate(t)==WALK_ALLOWED && (!t->smart || t->released || !t->smart_held);
 }
 
 static void trace_walk_gate(Throw *t,ThrowWalkGate gate) {
@@ -522,7 +538,7 @@ static int enable_throw_walk(DK2ML_Regs *r,bool update_movement) {
     Throw *t=find_throw(r->rcx);
     ThrowWalkGate gate=throw_walk_gate(t);
     if(t && update_movement) trace_walk_gate(t,gate);
-    if(gate!=WALK_ALLOWED) return DK2ML_CALL_ORIGINAL;
+    if(gate!=WALK_ALLOWED || (!update_movement && t->smart && !t->released && t->smart_held)) return DK2ML_CALL_ORIGINAL;
     if(update_movement && t->stationary_start && !t->late_walk_started && !t->released) {
         /* Native windup already chose its launch origin. Measure movement
            from the transition and move that origin only at release. */
@@ -555,6 +571,16 @@ static int snapshot_pre(DK2ML_Regs *r,void *user) {
     return enable_throw_walk(r,false);
 }
 
+/* Smart preserves the planned origin offset even for regular throws.
+   Both prospective validation and actual windup use this exact transform. */
+static Vec3 smart_translate(Vec3 origin,Vec3 position,Vec3 reference) {
+    return (Vec3){origin.x+position.x-reference.x,origin.y+position.y-reference.y,
+                  origin.z+position.z-reference.z};
+}
+static Vec3 smart_windup_origin(const Throw *t,Vec3 origin,Vec3 pos) {
+    if(t->stationary_start && !t->late_walk_started)return origin;
+    return smart_translate(origin,pos,t->stationary_start?t->windup_position:t->initial_position);
+}
 static int throw_command_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     Throw *t=find_throw(r->rcx);
@@ -569,7 +595,9 @@ static int throw_command_pre(DK2ML_Regs *r,void *user) {
     }
     if(adjust) {
         Vec3 origin=V(r->rdx,0x10), pos=V(t->human,0x6c);
-        if(t->stationary_start) {
+        if(t->smart) {
+            origin=smart_windup_origin(t,origin,pos);
+        } else if(t->stationary_start) {
             /* Walking began before native windup. Apply the movement so
                far here, then measure only the remaining motion at release. */
             origin.x+=pos.x-t->windup_position.x;
@@ -593,6 +621,159 @@ static int throw_command_pre(DK2ML_Regs *r,void *user) {
         t->windup_seen=true;
     }
     return DK2ML_CALL_ORIGINAL;
+}
+
+/* 114-B only. Native contracts verified in the Smart Throws investigation.
+   All queries run synchronously inside the server's movement budget hook. */
+typedef void (*SmartVelocityFn)(const Vec3*,const Vec3*,float,float,Vec3*,int*);
+typedef float (*SmartStepFn)(int,uint32_t,uint32_t,bool,Vec3,Vec3,float,
+                             Vec3*,Vec3*,Vec3*,uintptr_t*,int,int*);
+static SmartVelocityFn smart_velocity;
+static SmartStepFn smart_step;
+static const uintptr_t *smart_common_slot;
+static int smart_mass_offset,smart_velocity_offset,smart_accel_offset,smart_impact_offset;
+static LARGE_INTEGER smart_frequency;
+static bool smart_finite(Vec3 v) {return isfinite(v.x)&&isfinite(v.y)&&isfinite(v.z);}
+static bool smart_near(Vec3 a,Vec3 b) {
+    return hypotf(a.x-b.x,a.z-b.z)<=.30f && fabsf(a.y-b.y)<=.30f;
+}
+/* The report's parameter offsets may be relative to the template or the
+   nested ProjectileParams. Resolve the actual field layout, accept only the
+   reported positions, and decline Smart if PDB names/layout do not match. */
+static bool smart_param(int *out,const char *name,int expected,int width,int size) {
+    int off=api->GetFieldOffset("ProjectileParams",name);
+    if((off!=expected && off!=expected-0x108)||off<0||off>size-width)return false;
+    *out=off;return true;
+}
+static bool smart_bind(void) {
+    smart_velocity=(SmartVelocityFn)api->ResolveSymbol("Ballistics::GetInitialVelocity");
+    smart_step=(SmartStepFn)api->ResolveSymbol("Ballistics::UpdateMovement");
+    smart_common_slot=api->ResolveSymbol("g_pGameCommon");
+    int size=api->GetTypeSize("ProjectileParams");
+    bool ok=(uintptr_t)smart_velocity==image+0x1e98b0 &&
+        (uintptr_t)smart_step==image+0x1e9d10 &&
+        (uintptr_t)smart_common_slot==image+0x103add0 &&
+        api->GetFieldOffset("EqpGrenade_Template","projectileParams")==0x108 &&
+        api->GetFieldOffset("GameCommon","m_pCollisionWorld")==0x10 &&
+        api->GetFieldOffset("Entity_Common","m_collisionEntityIndex")==0x2c &&
+        size>0 && size<4096 &&
+        smart_param(&smart_mass_offset,"mass",0x25c,4,size) &&
+        smart_param(&smart_velocity_offset,"velocity",0x260,4,size) &&
+        smart_param(&smart_accel_offset,"acceleration",0x268,4,size) &&
+        smart_param(&smart_impact_offset,"triggerOnImpact",0x270,1,size);
+    QueryPerformanceFrequency(&smart_frequency);
+    return ok;
+}
+typedef struct {
+    Throw *t;
+    Vec3 origin,target,reference;
+    float angle,mass;
+    uint32_t collider;
+    const char *failure;
+    bool armed;
+    int remaining;
+} SmartQuery;
+/* Read native data only after resolving a live owned server action and
+   inventory item. Before windup the selected grenade need not be equipped. */
+static bool smart_query(SmartQuery *q,Throw *t) {
+    q->t=t;q->failure="native contract";
+    if(!smart_native_available||!smart_common_slot||!*server_slot||
+       *smart_common_slot!=*server_slot||!P(*server_slot,0x10)||
+       !action_live(t)||!own_queue(t)||t->slot>=27)return false;
+    uintptr_t h=t->human,item=t->item;
+    if(!P(h,0)||P(P(h,0),8)!=human_type||P(h,0x12c0+t->slot*8)!=item||
+       !item||U(item,0x28)!=t->human_id)return false;
+    uintptr_t templ=P(item,0x20);
+    if(!templ)return false;
+    uintptr_t params=templ+0x108;
+    float mass=*(float *)(params+smart_mass_offset);
+    float velocity=*(float *)(params+smart_velocity_offset);
+    float accel=*(float *)(params+smart_accel_offset);
+    if(!isfinite(mass)||mass<=0||velocity!=0||accel!=0||
+       *(uint8_t *)(params+smart_impact_offset)) {
+        q->failure="unsupported projectile";return false;
+    }
+    uintptr_t cmd=command(h,t->first_command+2);
+    if(U(cmd,0)!=2||U(cmd,0x58)!=t->slot)return false;
+    q->collider=U(h,0x2c);
+    if(q->collider==UINT32_MAX)return false;
+    q->mass=mass;
+    q->armed=U(item,0x2c)==4 && U(item,0x30)==5;
+    if(q->armed) {
+        if(P(h,0x1398)!=item||U(h,0x121c)!=t->first_command+2)return false;
+        q->origin=V(item,0x40);q->target=V(item,0x50);q->angle=*(float *)(item+0x4c);
+        q->reference=(t->windup_seen||t->late_walk_started)?t->windup_position:V(h,0x6c);
+        uint32_t elapsed=U(item,0x34),duration=U(item,0x38);
+        if(duration>10000||elapsed>duration)return false;
+        q->remaining=(int)(duration-elapsed);
+    } else {
+        if(U(cmd,4)!=0)return false;
+        q->origin=V(cmd,0x10);q->target=V(cmd,0x1c);q->angle=*(float *)(cmd+0x0c);
+        q->reference=t->stationary_start?(t->late_walk_started?t->windup_position:V(h,0x6c)):t->initial_position;
+        q->remaining=-1;
+    }
+    return smart_finite(q->origin)&&smart_finite(q->target)&&smart_finite(q->reference)&&
+           isfinite(q->angle)&&q->angle>0&&q->angle<90;
+}
+/* The solver has no success result. Validate outputs and reject all
+   pre-target blocking contacts except an upward floor normal near target.
+   Do not simulate bounces, alter targets, or include optional inaccuracy. */
+static bool smart_trial(void *ctx,SmartVec position) {
+    SmartQuery *q=ctx;Throw *t=q->t;t->smart_trials++;
+    Vec3 origin=smart_translate(q->origin,position,q->reference),velocity={0};
+    int flight=0;
+    q->failure="invalid solver";
+    if(!smart_finite(origin)||hypotf(origin.x-q->target.x,origin.z-q->target.z)<.001f)return false;
+    smart_velocity(&origin,&q->target,q->angle,q->mass,&velocity,&flight);
+    if(!smart_finite(velocity)||flight<=0||flight>5000)return false;
+    for(int elapsed=0;elapsed<flight;) {
+        int dt=flight-elapsed;if(dt>25)dt=25;
+        Vec3 normal={0},next={0},next_velocity={0};
+        uintptr_t hits[64]={0};int hit_count=0;
+        t->smart_steps++;
+        float distance=smart_step(dt,t->human_id,q->collider,false,origin,velocity,q->mass,
+                                  &normal,&next,&next_velocity,hits,64,&hit_count);
+        if(!isfinite(distance)||distance<0||!smart_finite(normal)||!smart_finite(next)||
+           !smart_finite(next_velocity)||hit_count<0||hit_count>64)return false;
+        if(normal.x!=0||normal.y!=0||normal.z!=0) {
+            q->failure="blocking contact";
+            return normal.y>.7f && smart_near(next,q->target);
+        }
+        origin=next;velocity=next_velocity;elapsed+=dt;
+    }
+    q->failure="landing mismatch";
+    return smart_near(origin,q->target);
+}
+void gameplay_smart_throw_budget(DK2ML_Regs *r,SmartVec start,SmartSample sample,void *route) {
+    Throw *t=find_throw(r->rbx);
+    if(!t||!t->smart||t->released||throw_walk_gate(t)!=WALK_ALLOWED)return;
+    float budget=DK2ML_ArgFloat(r,2);
+    if(!isfinite(budget)||budget<=0)return;
+    LARGE_INTEGER before={0},after={0};
+    QueryPerformanceCounter(&before);
+    SmartQuery q={0};
+    SmartCap result={0,SMART_CAP_BASELINE};
+    if(smart_query(&q,t))result=smart_cap(start,budget,sample,route,smart_trial,&q);
+    QueryPerformanceCounter(&after);
+    if(after.QuadPart>=before.QuadPart)t->smart_ticks+=(uint64_t)(after.QuadPart-before.QuadPart);
+    if(result.distance<budget) {
+        t->smart_caps++;
+        DK2ML_SetArgFloat(r,2,result.distance);
+    }
+    bool held=result.distance<=.00001f;
+    unsigned reason=(unsigned)result.reason+1;
+    if(t->smart_reason!=reason||t->smart_held!=held) {
+        THROW_TRACE("smart action=%u reason=%u detail=%s budget=%.4f cap=%.4f armed=%d remaining=%d trials=%u steps=%u",
+                    t->action_id,reason,result.reason==SMART_CAP_CLEAR?"clear":q.failure,
+                    budget,result.distance,q.armed,q.remaining,t->smart_trials,t->smart_steps);
+        t->smart_reason=reason;t->smart_held=held;
+    }
+}
+static void smart_summary(const Throw *t,const char *site) {
+    if(!t->smart)return;
+    double ms=smart_frequency.QuadPart>0?1000.0*(double)t->smart_ticks/(double)smart_frequency.QuadPart:0;
+    THROW_TRACE("smart summary action=%u site=%s trials=%u physics_steps=%u capped=%u elapsed_ms=%.3f",
+                t->action_id,site,t->smart_trials,t->smart_steps,t->smart_caps,ms);
 }
 
 static float miss_radius(float distance) {
@@ -695,8 +876,10 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
                     (t->windup_seen || t->late_walk_started)?
                         hypotf(actual.x-t->windup_position.x,actual.z-t->windup_position.z):0.0f,
                     t->trace_checks,t->trace_allowed,U(t->human,0x1fc),U(t->human,0x15c),U(t->human,0x180));
+        smart_summary(t,"release");
         t->windup_seen=false;
         t->released=true;
+        t->smart_held=false;
         break;
     }
     if(allow_spread && !angled) apply_spread(r,item,moving);
@@ -825,10 +1008,17 @@ static void save_movement(void) {
     WritePrivateProfileStringW(L"MovingThrows",L"Enabled",enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"RegularEnabled",regular_enabled?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"AngledEnabled",angled_enabled?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"RegularSmart",regular_smart?L"1":L"0",config);
+    WritePrivateProfileStringW(L"MovingThrows",L"AngledSmart",angled_smart?L"1":L"0",config);
     WritePrivateProfileStringW(L"MovingThrows",L"WaitForDetonation",wait_for_detonation?L"1":L"0",config);
+}
+static void apply_modes(void) {
+    regular_enabled=regular_mode!=0;angled_enabled=angled_mode!=0;
+    regular_smart=regular_mode==2;angled_smart=angled_mode==2;
 }
 static void changed(const DK2ML_Option *option,void *user) {
     (void)user;
+    if(option && (option->value==&regular_mode || option->value==&angled_mode))apply_modes();
     save_movement();
     if(!option || option->value==&enabled) {
         const char *message=enabled?"Throw while moving: ON":"Throw while moving: OFF";
@@ -862,11 +1052,22 @@ static float read_distance(const wchar_t *key,const wchar_t *fallback,float limi
 
 void gameplay_moving_throws_reset(void) {
     enabled=regular_enabled=true;angled_enabled=wait_for_detonation=false;
+    regular_mode=1;angled_mode=0;regular_smart=angled_smart=false;
     gt_hotkey_reset(&throw_hotkey);
     precise_distance=3.0f;max_miss=1.2f;
     changed(NULL,NULL);spread_changed(NULL,NULL);
 }
 
+static void draw_throw_mode(const char *label,int *mode,const char *id) {
+    if(!gt_text)return;
+    gt_text("%s",label);
+    if(!gt_same_line||(!gt_button_plain&&!gt_button_ex))return;
+    gt_same_line(0,-1);
+    char button[80];snprintf(button,sizeof button,"%s###%s",throw_modes[*mode],id);
+    const GT_HotkeyVec size={100,0};
+    bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+    if(clicked&&enabled){*mode=(*mode+1)%3;apply_modes();save_movement();}
+}
 void gameplay_moving_throws_draw(void) {
     char label[144];
     gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
@@ -877,12 +1078,12 @@ void gameplay_moving_throws_draw(void) {
     if(indent)throw_indent(0);
     if(disabled_scope)throw_begin_disabled(true);
     if(enabled || disabled_scope) {
-        if(checkbox && checkbox("Regular throws while moving",&regular_enabled) && enabled) save_movement();
-        if(checkbox && checkbox("Angled throws while moving",&angled_enabled) && enabled) save_movement();
+        draw_throw_mode("Regular throws",&regular_mode,"regular_throw_mode");
+        draw_throw_mode("Angled throws",&angled_mode,"angled_throw_mode");
         if(checkbox && checkbox("Wait for detonation",&wait_for_detonation) && enabled) save_movement();
     }else if(gt_text){
-        gt_text("Regular throws while moving: %s (inactive)",regular_enabled?"ON":"OFF");
-        gt_text("Angled throws while moving: %s (inactive)",angled_enabled?"ON":"OFF");
+        gt_text("Regular throws: %s (inactive)",throw_modes[regular_mode]);
+        gt_text("Angled throws: %s (inactive)",throw_modes[angled_mode]);
         gt_text("Wait for detonation: %s (inactive)",wait_for_detonation?"ON":"OFF");
     }
     if(disabled_scope)throw_end_disabled();
@@ -928,6 +1129,9 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     enabled=GetPrivateProfileIntW(L"MovingThrows",L"Enabled",1,config)!=0;
     regular_enabled=GetPrivateProfileIntW(L"MovingThrows",L"RegularEnabled",1,config)!=0;
     angled_enabled=GetPrivateProfileIntW(L"MovingThrows",L"AngledEnabled",0,config)!=0;
+    regular_smart=regular_enabled && GetPrivateProfileIntW(L"MovingThrows",L"RegularSmart",0,config)!=0;
+    angled_smart=angled_enabled && GetPrivateProfileIntW(L"MovingThrows",L"AngledSmart",0,config)!=0;
+    regular_mode=regular_enabled?(regular_smart?2:1):0;angled_mode=angled_enabled?(angled_smart?2:1):0;
     wait_for_detonation=GetPrivateProfileIntW(L"MovingThrows",L"WaitForDetonation",0,config)!=0;
     gt_hotkey_init(&throw_hotkey,config,L"MovingThrows",L"ToggleKey",L"ToggleModifiers");
     DK2ML_Option option={0};
@@ -938,12 +1142,14 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     option.value=&enabled;option.onChange=changed;
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     if(!gt_hotkey_add_options(loader,&throw_hotkey,"Moving Throws toggle key","Moving Throws modifiers"))return 1;
-    option.label="Regular throws while moving (when enabled)";option.value=&regular_enabled;
-    option.tooltip="Allow troopers to throw grenades without stopping their advance.";
+    option.type=DK2ML_OPTION_CHOICE;option.choices=throw_modes;option.choiceCount=3;
+    option.label="Regular throws";option.value=&regular_mode;
+    option.tooltip="Stationary, unrestricted Moving, or Smart (native trajectory checks on 114-B).";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
-    option.label="Angled throws while moving (when enabled)";option.value=&angled_enabled;
-    option.tooltip="Allow angled throws without stopping. Movement may cause the grenade to hit nearby walls or doorways.";
+    option.label="Angled throws";option.value=&angled_mode;
+    option.tooltip="Smart conservatively stops before a blocked trajectory. Unsupported builds or projectiles fall back to stationary.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
+    option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Wait for detonation (when enabled)";option.value=&wait_for_detonation;
     option.tooltip="Make troopers wait for their grenade to detonate before continuing their advance.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
@@ -1031,6 +1237,9 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
            click_event!=81 ||
            !hook("GameGUI::WaypointMenu_OnEvent",0xe4c30,defer_body_run_pre,NULL)) return 1;
     }
+    smart_native_available=v114b && smart_bind();
+    if(api->Log)api->Log("Smart Throws: native trajectory=%s shared budget=%s",
+        smart_native_available?"ready":"unavailable",gameplay_smart_budget_available?"ready":"unavailable");
     inline_clip_names=modern;
     clip_mask_offset=modern?0x40:0x18;
     clip_additive_offset=modern?0x78:0x50;

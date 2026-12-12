@@ -137,6 +137,48 @@ static int phase_budget_pre(DK2ML_Regs *r,void *user) {
     if(scale<1)DK2ML_SetArgFloat(r,2,(float)(budget*scale));
     return DK2ML_CALL_ORIGINAL;
 }
+#ifdef GT_SMART_THROW_BUDGET
+#include "../gameplay_tweaks/smart_throws.h"
+typedef struct {const unsigned char *wp;Position start;int dt;} PhaseSmartRoute;
+static bool phase_smart_sample(void *ctx,float after,float *budget,SmartVec *pos) {
+    PhaseSmartRoute *route=ctx;
+    const unsigned char *wp=route->wp;
+    int index,count,wait,param_count;
+    const unsigned char *points=wp+points_offset,*params=wp+PH_PARAMS;
+    memcpy(&index,wp+index_offset,4);memcpy(&count,points+count_offset,4);
+    memcpy(&wait,wp+PH_WAIT,4);memcpy(&param_count,params+count_offset,4);
+    const Position *locations=pointer_at(points,list_offset);
+    const unsigned char *param_data=pointer_at(params,list_offset);
+    if(!locations||!param_data||index<0||index>=count||count>12000||param_count<count)return false;
+    if(wait<=route->dt) {
+        Position from=route->start;double length=0;
+        for(int i=index;i<count;i++) {
+            Position corner=locations[i];
+            double segment=distance_xz(from,corner);
+            if(!isfinite(segment))return false;
+            length+=segment;from=corner;
+            if(length>*budget)break;
+            if((float)length>after+.000001f) {*budget=(float)length;break;}
+            uint16_t pause;memcpy(&pause,param_data+12*(size_t)i,sizeof pause);
+            if(pause)break;
+        }
+    }
+    Position end;
+    if(!phase_predict_actor(wp,route->start,route->dt,*budget,&end))return false;
+    *pos=(SmartVec){end.x,end.y,end.z};return true;
+}
+static int shared_budget_pre(DK2ML_Regs *r,void *user) {
+    int result=phase_budget_pre(r,user);
+    if(!r->stack||r->stack[0]!=phase_return)return result;
+    const unsigned char *self=(const unsigned char *)(uintptr_t)r->rbx;
+    const unsigned char *wp=(const unsigned char *)(uintptr_t)r->rcx;
+    const Position *from=(const Position *)(uintptr_t)r->rdx;
+    if(!self||!wp||wp!=self+waypoints_offset||!from)return result;
+    PhaseSmartRoute route={wp,*from,(int)DK2ML_Arg(r,3)};
+    gameplay_smart_throw_budget(r,(SmartVec){from->x,from->y,from->z},phase_smart_sample,&route);
+    return result;
+}
+#endif
 static bool phase_native_init(void) {
     if(!gameplay_is_114_b(api))return false;
     uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
@@ -172,5 +214,10 @@ static bool phase_native_init(void) {
     else phase_is_moving=NULL;
     api->Log("Solid Characters: relative soft phasing %s",phase_is_moving?"ready":"unavailable; stationary-peer fallback");
     phase_return=base+0x2a83ee;
+#ifdef GT_SMART_THROW_BUDGET
+    gameplay_smart_budget_available=api->CreateSafeHook(advance,shared_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
+    return gameplay_smart_budget_available;
+#else
     return api->CreateSafeHook(advance,phase_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
+#endif
 }

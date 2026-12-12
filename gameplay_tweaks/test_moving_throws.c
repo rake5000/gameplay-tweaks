@@ -242,7 +242,31 @@ static void test_detonation_wait(void) {
     puts("PASS: master OFF restores native throws and waiting; master ON regular/angled moving/stationary and wait combinations; latched policy, release and queue guards");
 }
 
+static bool test_smart_sample(void *ctx,float after,float *budget,SmartVec *p) {
+    (void)ctx;(void)after;*p=(SmartVec){*budget,0,0};return true;
+}
+static bool test_smart_trial(void *ctx,SmartVec p) {
+    float *limits=ctx;
+    return p.x<limits[0] || p.x>=limits[1];
+}
+static void test_smart_policy(void) {
+    float limits[]={.12f,.18f};
+    SmartCap c=smart_cap((SmartVec){0},.25f,test_smart_sample,NULL,test_smart_trial,limits);
+    assert(c.reason==SMART_CAP_OBSTRUCTION && c.distance<.12f && c.distance>.11f);
+    limits[0]=0;limits[1]=1;
+    c=smart_cap((SmartVec){0},.1f,test_smart_sample,NULL,test_smart_trial,limits);
+    assert(c.reason==SMART_CAP_BASELINE && c.distance==0);
+    limits[0]=1;limits[1]=2;
+    c=smart_cap((SmartVec){0},.1f,test_smart_sample,NULL,test_smart_trial,limits);
+    assert(c.reason==SMART_CAP_CLEAR && c.distance==.1f);
+    c=smart_cap((SmartVec){0},2,test_smart_sample,NULL,test_smart_trial,limits);
+    assert(c.reason==SMART_CAP_LIMIT && c.distance<=.81f);
+    Throw t={.smart=true,.initial_position={10,0,10}};
+    Vec3 o=smart_windup_origin(&t,(Vec3){10.2f,1,10.3f},(Vec3){11,0,11});
+    assert(fabsf(o.x-11.2f)<.00001f&&fabsf(o.z-11.3f)<.00001f);
+}
 int main(void) {
+    test_smart_policy();
     test_throw_settings();
     test_angled_throws();
     test_detonation_wait();
