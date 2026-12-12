@@ -652,7 +652,7 @@ typedef float (*SmartStepFn)(int,uint32_t,uint32_t,bool,Vec3,Vec3,float,
 static SmartVelocityFn smart_velocity;
 static SmartStepFn smart_step;
 static const uintptr_t *smart_common_slot;
-static int smart_mass_offset,smart_velocity_offset,smart_accel_offset,smart_impact_offset;
+static int smart_mass_offset;
 static LARGE_INTEGER smart_frequency;
 static bool smart_finite(Vec3 v) {return isfinite(v.x)&&isfinite(v.y)&&isfinite(v.z);}
 static bool smart_near(Vec3 a,Vec3 b) {
@@ -678,14 +678,10 @@ static bool smart_bind(void) {
         api->GetFieldOffset("GameCommon","m_pCollisionWorld")==0x10 &&
         api->GetFieldOffset("Entity_Common","m_collisionEntityIndex")==0x2c &&
         size>0 && size<4096 &&
-        smart_param(&smart_mass_offset,"mass",0x25c,4,size) &&
-        smart_param(&smart_velocity_offset,"velocity",0x260,4,size) &&
-        smart_param(&smart_accel_offset,"acceleration",0x268,4,size) &&
-        smart_param(&smart_impact_offset,"triggerOnImpact",0x270,1,size);
+        smart_param(&smart_mass_offset,"mass",0x25c,4,size);
     QueryPerformanceFrequency(&smart_frequency);
     if(api->Log && ok)
-        api->Log("Smart Throws: ProjectileParams size=%d mass=0x%x velocity=0x%x acceleration=0x%x impact=0x%x",
-                 size,smart_mass_offset,smart_velocity_offset,smart_accel_offset,smart_impact_offset);
+        api->Log("Smart Throws: ProjectileParams size=%d mass=0x%x",size,smart_mass_offset);
     return ok;
 }
 typedef struct {
@@ -713,18 +709,13 @@ static bool smart_query(SmartQuery *q,Throw *t) {
     if(!templ){q->failure="missing template";return false;}
     uintptr_t params=templ+0x108;
     float mass=*(float *)(params+smart_mass_offset);
-    float velocity=*(float *)(params+smart_velocity_offset);
-    float accel=*(float *)(params+smart_accel_offset);
-    unsigned impact=*(uint8_t *)(params+smart_impact_offset);
+    /* The existing hand-throw action contract selects the supported
+       trajectory family. Do not infer it from unrelated template defaults. */
     if(!t->smart_params_logged) {
         t->smart_params_logged=true;
-        THROW_TRACE("smart params action=%u slot=%u mass=%.9g velocity=%.9g acceleration=%.9g impact=%u",
-                    t->action_id,t->slot,mass,velocity,accel,impact);
+        THROW_TRACE("smart params action=%u slot=%u mass=%.9g",t->action_id,t->slot,mass);
     }
     if(!isfinite(mass)||mass<=0) {q->failure="invalid mass";return false;}
-    if(velocity!=0) {q->failure="nonzero configured velocity";return false;}
-    if(accel!=0) {q->failure="nonzero configured acceleration";return false;}
-    if(impact) {q->failure="impact triggered";return false;}
     uintptr_t cmd=command(h,t->first_command+2);
     q->failure="command identity";
     if(U(cmd,0)!=2||U(cmd,0x58)!=t->slot)return false;
