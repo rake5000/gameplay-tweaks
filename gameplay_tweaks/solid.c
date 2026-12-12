@@ -3,4 +3,5 @@
 #define DK2ML_PLUGIN_MANIFEST(...)
 #define DK2ML_PluginInit gameplay_solid_init
 #define DESCRIPTION gameplay_solid_description
+#define GT_SMART_THROW_BUDGET 1
 #include "../solid_characters/solid_loader.c"
