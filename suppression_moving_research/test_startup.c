@@ -298,8 +298,10 @@ static uint32_t equipment_hash(const char *text) {
     for(;*text;++text)hash=(hash^(unsigned char)*text)*16777619u;
     return hash;
 }
-static void check_fire_rate(uint32_t category,uint32_t name,bool exempt) {
+static void check_fire_rate(uint32_t category,uint32_t name,uint16_t capacity,bool exempt) {
     U32(template,0x68)=category;U32(template,0x30)=name;
+    *(uint16_t *)(weapon+0x4a)=capacity;
+    *(uint16_t *)(weapon+0x4c)=999; /* Must not be read as magazine capacity. */
     U32(weapon,0x2c)=9;U32(weapon,0x38)=70;
     DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
     assert(fire_rate_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
@@ -327,25 +329,79 @@ static void machine_gun_rate_exemption(void) {
         "MK48 Sup CIA BOps",
         "PKP CIA BOps",
         "RP46_MG",
+        "reg_LAMG",
+        "reg_LAMG_Sup",
+        "reg_M240",
+        "reg_MK17CON556",
+        "reg_MK17CON556_Sup",
+        "reg_MK46_mod0",
+        "reg_MK46_mod0_Sup",
+        "reg_MK46_mod1",
+        "reg_MK46_mod1_Sup",
+        "reg_MK48_mod0",
+        "reg_MK48_mod1",
+        "sfg_LAMG",
+        "sfg_LAMG_Sup",
+        "sfg_MK46_mod0",
+        "sfg_MK46_mod0_Sup",
+        "sfg_MK48_mod0",
+        "sfg_MK48_mod1",
+        "Nowheraki_Army_HK21E_NGF",
+        "Nowheraki_Army_PKM_NGF",
+        "Nowheraki_Army_RP46_NGF",
+        "Nowheraki_Army_RPD_NGF",
+        "Nowheraki_Army_RPK_Drum_NGF",
+        "Nowheraki_Army_RPK_NGF",
+        "Russian_RPD_Assault_NGF",
+        "Ultranationalists_PKP_NGF",
     };
-    for(unsigned i=0;i<sizeof categories/sizeof *categories;i++)
-        check_fire_rate(equipment_hash(categories[i]),0,true);
+    for(unsigned i=0;i<sizeof categories/sizeof *categories;i++){
+        uint32_t category=equipment_hash(categories[i]);
+        check_fire_rate(category,0,0,false);
+        check_fire_rate(category,0,30,false);
+        check_fire_rate(category,0,39,false);
+        check_fire_rate(category,0,40,true);
+        check_fire_rate(category,0,41,true);
+        check_fire_rate(category,0,200,true);
+    }
     for(unsigned i=0;i<sizeof ordinary/sizeof *ordinary;i++)
-        check_fire_rate(equipment_hash(ordinary[i]),0,false);
-    check_fire_rate(0,0,false);
+        check_fire_rate(equipment_hash(ordinary[i]),0,100,false);
+    check_fire_rate(0,0,100,false);
     for(unsigned i=0;i<sizeof rifle_mgs/sizeof *rifle_mgs;i++){
         uint32_t name=equipment_hash(rifle_mgs[i]);
-        check_fire_rate(equipment_hash("rifle"),name,true);
-        check_fire_rate(equipment_hash("pistol"),name,false);
-        check_fire_rate(equipment_hash("hmg"),name,false);
-        check_fire_rate(0,name,false);
+        check_fire_rate(equipment_hash("rifle"),name,39,false);
+        check_fire_rate(equipment_hash("rifle"),name,40,true);
+        check_fire_rate(equipment_hash("rifle"),name,100,true);
+        check_fire_rate(equipment_hash("pistol"),name,100,false);
+        check_fire_rate(equipment_hash("hmg"),name,100,false);
+        check_fire_rate(0,name,100,false);
     }
-    check_fire_rate(equipment_hash("rifle"),equipment_hash("M4"),false);
-    check_fire_rate(equipment_hash("rifle"),equipment_hash("MG338_custom"),false);
-    check_fire_rate(equipment_hash("rifle"),equipment_hash("mg338"),false);
+    const char *const capped_rifles[]={"M4","MG338_custom","mg338","CAG_LVAW_40","STS_LVAW_40","FOG_LVAW_40","P90 SSI","MP7 CIA BOps","G36E Drum EZAPAC"};
+    for(unsigned i=0;i<sizeof capped_rifles/sizeof *capped_rifles;i++){
+        check_fire_rate(equipment_hash("rifle"),equipment_hash(capped_rifles[i]),40,false);
+        check_fire_rate(equipment_hash("rifle"),equipment_hash(capped_rifles[i]),100,false);
+    }
+    const char *const mounted[]={
+        "AAV7A1_M2HB_NGF",
+        "BMP_PKT_NGF",
+        "BTR80_KPVT_NGF",
+        "DSHK_Mount",
+        "humvee_m2hb_esp",
+        "leo2_mg3Coaxial_esp",
+        "leo2e_mg3Coaxial_esp",
+        "lince_m2hb_esp",
+        "M1A1_M240_NGF",
+        "m60_m2hb_esp",
+        "Stryker_M2HB_NGF",
+        "T72_PKT_NGF",
+    };
+    for(unsigned i=0;i<sizeof mounted/sizeof *mounted;i++)
+        check_fire_rate(equipment_hash("rifle"),equipment_hash(mounted[i]),250,false);
+    check_fire_rate(equipment_hash("lmg"),equipment_hash("mg42_kneel_esp_mount"),100,false);
+    check_fire_rate(equipment_hash("lmg"),equipment_hash("mg42_prone_esp_mount"),100,false);
     mg_exemption_available=false;
-    check_fire_rate(equipment_hash("lmg"),0,false);
-    check_fire_rate(equipment_hash("rifle"),equipment_hash("MG338"),false);
+    check_fire_rate(equipment_hash("lmg"),0,100,false);
+    check_fire_rate(equipment_hash("rifle"),equipment_hash("MG338"),100,false);
     mg_exemption_available=true;U32(template,0x68)=equipment_hash("rifle");
     U32(template,0x30)=equipment_hash("M4");
     DK2ML_Regs regs={.rcx=(uintptr_t)weapon,.rax=1};
@@ -361,7 +417,7 @@ static void machine_gun_rate_exemption(void) {
     fire_rate_pre(&regs,NULL);fire_rate_post(&regs,NULL);
     assert(U32(weapon,0x38)==70);
     firing_human=0;mg_exemption_available=false;suppression_fire_rate=5.0f;
-    puts("PASS: handheld MG categories, exact rifle IDs, mounted/unknown category exclusion, unsupported layout fallback and normal fire unchanged");
+    puts("PASS: 40-round capacity threshold, handheld MG categories, 38 exact rifle IDs, mounted/ordinary exclusions and normal fire unchanged");
 }
 static void area_shot_radius(void) {
     for(unsigned version=112;version<=114;version++) {

@@ -10,7 +10,7 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "../gameplay_tweaks/waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.2","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.3","Rake5000","",112);
 __declspec(dllexport) const char *DESCRIPTION="Walking area fire until the next action waypoint. Another suppression waypoint retargets. Toggle under Rake5000 Gameplay Tweaks / Suppression.";
 static const DK2ML_API *api;
 static uintptr_t image,human_type,client_human_type,client_action_type,client_wall_type;
@@ -639,20 +639,21 @@ static void shot_post(DK2ML_Regs *r,void *user) {
    after a successful managed suppression shot; never shorten a slower gun's
    interval or alter shared ammo/weapon/attack parameters. */
 /* Verified 114-B Equipment_Template hashes: category +0x68, internal name +0x30.
-   Case-sensitive FNV-1a. Only handheld MG categories qualify; hmg is excluded.
-   Some Workshop replacements (e.g. Realistic Sounds) classify known MGs as
-   rifle. Recognize only the verified exact equipment IDs in that category. */
+   Case-sensitive FNV-1a. The reviewed exact IDs cover handheld MGs classified
+   as rifle by Workshop mods; retain the rifle-only fallback. Mounted/vehicle
+   weapons are outside scope, including the two known mounted lmg definitions. */
 static bool machine_gun_template(uintptr_t weapon_template) {
     if(!mg_exemption_available)return false;
+    const uint32_t name=U32(weapon_template,0x30);
     switch(U32(weapon_template,0x68)) {
     case 0x4F577AAFu: /* lmg */
     case 0x583134D3u: /* uslmg */
     case 0x25DD5DD3u: /* opforlmg */
     case 0xA54814EEu: /* gpmg */
     case 0x748930D8u: /* AfrLMG */
-        return true;
+        return name!=0x2BD4DCF0u && name!=0x0BA01F7Fu;
     case 0x0BB9A971u: /* rifle */
-        switch(U32(weapon_template,0x30)) {
+        switch(name) {
         case 0xEE48C8D2u: /* M240L */
         case 0x2CAFF253u: /* M249SPW */
         case 0x500B143Fu: /* M249Sup */
@@ -666,6 +667,33 @@ static bool machine_gun_template(uintptr_t weapon_template) {
         case 0x22C7DD74u: /* MK48 Sup CIA BOps */
         case 0x1441AF6Bu: /* PKP CIA BOps */
         case 0x4A4B8FDAu: /* RP46_MG */
+        /* Project ARES: reviewed handheld MGs and MK17 L-Conversion. */
+        case 0xFAFC371Du: /* reg_LAMG */
+        case 0xE2B5753Au: /* reg_LAMG_Sup */
+        case 0x4B1E082Du: /* reg_M240 */
+        case 0x9CDF148Au: /* reg_MK17CON556 */
+        case 0x6C55FFF9u: /* reg_MK17CON556_Sup */
+        case 0x88960931u: /* reg_MK46_mod0 */
+        case 0xA754980Eu: /* reg_MK46_mod0_Sup */
+        case 0x8796079Eu: /* reg_MK46_mod1 */
+        case 0xBC611F0Du: /* reg_MK46_mod1_Sup */
+        case 0xF6947997u: /* reg_MK48_mod0 */
+        case 0xF5947804u: /* reg_MK48_mod1 */
+        case 0xD604A091u: /* sfg_LAMG */
+        case 0x54B10BEEu: /* sfg_LAMG_Sup */
+        case 0x4C79DC2Du: /* sfg_MK46_mod0 */
+        case 0xE00B890Au: /* sfg_MK46_mod0_Sup */
+        case 0x802CEC7Bu: /* sfg_MK48_mod0 */
+        case 0x7F2CEAE8u: /* sfg_MK48_mod1 */
+        /* Nowheraki Ground Forces / NGF Asset Pack. */
+        case 0x5DAB1EC3u: /* Nowheraki_Army_HK21E_NGF */
+        case 0x7C246C68u: /* Nowheraki_Army_PKM_NGF */
+        case 0xA6BAD4F0u: /* Nowheraki_Army_RP46_NGF */
+        case 0x7A30AB16u: /* Nowheraki_Army_RPD_NGF */
+        case 0x450B77D8u: /* Nowheraki_Army_RPK_Drum_NGF */
+        case 0x6869181Fu: /* Nowheraki_Army_RPK_NGF */
+        case 0x16786593u: /* Russian_RPD_Assault_NGF */
+        case 0x2602597Au: /* Ultranationalists_PKP_NGF */
             return true;
         default: return false;
         }
@@ -679,7 +707,11 @@ static int fire_rate_pre(DK2ML_Regs *r,void *user) {
     uintptr_t a=first_action(firing_human),item=r->rcx;
     if(!managed(a) || owner(a)!=firing_human || !item)return DK2ML_CALL_ORIGINAL;
     const uintptr_t weapon_template=PTR(item,0x20);
-    if(!weapon_template || U32(weapon_template,0x20)!=0 || PTR(weapon_template,0x198) ||
+    if(!weapon_template || U32(weapon_template,0x20)!=0 || PTR(weapon_template,0x198))return DK2ML_CALL_ORIGINAL;
+    /* InitBullets initializes m_magSizeBullets (uint16_t). Capacity, not
+       remaining rounds or the separate projectile capacity at +0x4c,
+       must meet the threshold before any MG exemption can apply. */
+    if(mg_exemption_available && *(const uint16_t *)(item+0x4a)>=40u &&
        machine_gun_template(weapon_template))return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=item;r->scratch[1]=(uint32_t)ceilf(1000.0f/suppression_fire_rate);
     return DK2ML_CALL_ORIGINAL;
@@ -824,7 +856,7 @@ static void draw_settings(void) {
     if(imgui_slider("Aiming-area radius (m)",float_type,&aim_radius,&radius_low,&radius_high,"%.1f m",0))changed(NULL,NULL);
     const int rate_low=0,rate_high=25;
     if(imgui_slider("Suppression fire-rate limit (rounds/sec)",int_type,&fire_rate_option,&rate_low,&rate_high,"%d",0))targeting_changed(NULL,NULL);
-    imgui_text(mg_exemption_available?"0 = unlimited. Handheld machine guns are exempt. Normal fire is unchanged.":
+    imgui_text(mg_exemption_available?"0 = unlimited. Recognized handheld MGs with 40+ round magazines are exempt.":
                "0 = unlimited. Machine gun exemption unavailable on this build. Normal fire is unchanged.");
     imgui_text("Suppression ends at the next action waypoint; another suppression retargets.");
     imgui_text("Equip a firearm first. Unsupported guns use repeated single shots.");
@@ -859,7 +891,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        the existing limiter if the field lookup or build guard fails. */
     mg_exemption_available=game_114_b &&
         api->GetFieldOffset("Equipment_Template","category")==0x60 &&
-        api->GetFieldOffset("Equipment","m_pTemplate")==0x20;
+        api->GetFieldOffset("Equipment","m_pTemplate")==0x20 &&
+        api->GetFieldOffset("Firearm","m_magSizeBullets")==0x4a;
     api->Log("Moving Suppression: machine gun exemption=%s",mg_exemption_available?"ready":"unavailable");
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera)return 1;
@@ -948,7 +981,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.value=&aim_radius_option;o.choiceCount=9;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_INT;o.choices=NULL;o.choiceCount=0;
-    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip=mg_exemption_available?"Limit suppressive fire to conserve ammunition. Handheld machine guns are exempt. Set to 0 for unlimited fire rate. Normal fire is unaffected.":"Limit suppressive fire to conserve ammunition. Machine gun exemption is unavailable on this build. Set to 0 for unlimited fire rate. Normal fire is unaffected.";
+    o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip=mg_exemption_available?"Limit suppressive fire to conserve ammunition. Recognized handheld MGs with magazine capacity of at least 40 rounds are exempt. Set to 0 for unlimited fire rate. Normal fire is unaffected.":"Limit suppressive fire to conserve ammunition. Machine gun exemption is unavailable on this build. Set to 0 for unlimited fire rate. Normal fire is unaffected.";
     o.value=&fire_rate_option;o.min=0;o.max=25;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o=(DK2ML_Option){.structSize=sizeof o,.type=DK2ML_OPTION_HEADER,.label="Increased Suppression"};
@@ -986,6 +1019,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
           hook("ActionWP_Server::OnClientChangedAction",game_114_b?0x294790:0x285000,changed_action_pre,changed_action_post)))return 1;
     if(game_114_b ? !suppression_install_native_114_b() : (game_113&&!suppression_install_native_113()))return 1;
     apply_intensity();
-    api->Log("Moving Suppression 0.8.2 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
+    api->Log("Moving Suppression 0.8.3 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
     return 0;
 }
