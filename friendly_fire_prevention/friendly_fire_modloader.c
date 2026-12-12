@@ -66,21 +66,39 @@ static float safe_zone_radius=1.0f,*native_close_radius;
 /* Live tunables: only extra lane margin and idle obstruction behavior. */
 static float additional_lane_clearance=0.40f;
 static float idle_obstruction_scan_range=10.0f;
-static float valid_lane_clearance(float v) {if(!isfinite(v))return 0.40f;if(v<0.0f)return 0.0f;if(v>1.0f)return 1.0f;return v;}
+/* Integer twentieths of a metre, shared by loading, UI and exported setters. */
+static int radius_ticks(float v,int minimum,int fallback) {
+    if(!isfinite(v))return fallback;
+    if(v<=minimum/20.0f)return minimum;
+    if(v>=1.0f)return 20;
+    return (int)floorf(v*20.0f+0.5f);
+}
+static float valid_lane_clearance(float v) {return radius_ticks(v,0,8)/20.0f;}
 static float valid_scan_range(float v) {if(!isfinite(v))return 10.0f;if(v<1.0f)return 1.0f;if(v>30.0f)return 30.0f;return v;}
 
 static wchar_t settings_file[1024];
-static float valid_safe_radius(float value) {if(!isfinite(value))return 1.0f;if(value<0.25f)return 0.25f;if(value>3.0f)return 3.0f;return value;}
+static float valid_safe_radius(float value) {return radius_ticks(value,5,20)/20.0f;}
+static void write_meters_decimal(wchar_t out[32],float value);
 static void load_settings(const wchar_t *path) {
     wchar_t text[32];
     module_enabled=GetPrivateProfileIntW(L"FriendlyFiringLanes",L"Enabled",1,path)!=0;
     if(wcslen(path)<1024)wcscpy(settings_file,path);
     GetPrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneRadiusMeters",L"1.0",text,32,path);
     wchar_t *radius_end;float radius=(float)wcstod(text,&radius_end);
-    safe_zone_radius=valid_safe_radius(radius_end==text||*radius_end?1.0f:radius);
+    bool radius_invalid=radius_end==text||*radius_end||!isfinite(radius);
+    safe_zone_radius=valid_safe_radius(radius_invalid?1.0f:radius);
+    if(radius_invalid||radius!=safe_zone_radius){
+        write_meters_decimal(text,safe_zone_radius);
+        WritePrivateProfileStringW(L"FriendlyFiringLanes",L"SafeZoneRadiusMeters",text,path);
+    }
     GetPrivateProfileStringW(L"FriendlyFiringLanes",L"AdditionalLaneClearanceMeters",L"0.400",text,32,path);
     wchar_t *end_clearance;float clearance=(float)wcstod(text,&end_clearance);
-    additional_lane_clearance=valid_lane_clearance(end_clearance==text||*end_clearance?0.4f:clearance);
+    bool clearance_invalid=end_clearance==text||*end_clearance||!isfinite(clearance);
+    additional_lane_clearance=valid_lane_clearance(clearance_invalid?0.4f:clearance);
+    if(clearance_invalid||clearance!=additional_lane_clearance){
+        write_meters_decimal(text,additional_lane_clearance);
+        WritePrivateProfileStringW(L"FriendlyFiringLanes",L"AdditionalLaneClearanceMeters",text,path);
+    }
     GetPrivateProfileStringW(L"FriendlyFiringLanes",L"IdleObstructionScanRangeMeters",L"10.000",text,32,path);
     wchar_t *end_scan;float scan=(float)wcstod(text,&end_scan);
     idle_obstruction_scan_range=valid_scan_range(end_scan==text||*end_scan?10.0f:scan);
@@ -342,6 +360,9 @@ typedef struct RadiusSite {
 static RadiusSite radius_sites[3];
 static bool ui_enabled;
 static float ui_radius,ui_lane_clearance,ui_scan_range;
+static int ui_radius_choice,ui_clearance_choice;
+static const char *const radius_choices[]={"0.25 m","0.30 m","0.35 m","0.40 m","0.45 m","0.50 m","0.55 m","0.60 m","0.65 m","0.70 m","0.75 m","0.80 m","0.85 m","0.90 m","0.95 m","1.00 m"};
+static const char *const clearance_choices[]={"0.00 m","0.05 m","0.10 m","0.15 m","0.20 m","0.25 m","0.30 m","0.35 m","0.40 m","0.45 m","0.50 m","0.55 m","0.60 m","0.65 m","0.70 m","0.75 m","0.80 m","0.85 m","0.90 m","0.95 m","1.00 m"};
 
 static bool write_radius_instruction(unsigned char *address,const unsigned char bytes[8]) {
     DWORD old,ignored;
@@ -549,11 +570,19 @@ static void radius_changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
     if(!Rake5000FFP_SetSafeZoneRadius(ui_radius))api->Log("FFP: failed to save SafeZoneRadiusMeters");
     ui_radius=Rake5000FFP_GetSafeZoneRadius();
+    ui_radius_choice=radius_ticks(ui_radius,5,20)-5;
 }
 static void clearance_changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
     if(!Rake5000FFP_SetAdditionalLaneClearance(ui_lane_clearance))api->Log("FFP: failed to save AdditionalLaneClearanceMeters");
     ui_lane_clearance=Rake5000FFP_GetAdditionalLaneClearance();
+    ui_clearance_choice=radius_ticks(ui_lane_clearance,0,8);
+}
+static void radius_choice_changed(const DK2ML_Option *o,void *u) {
+    ui_radius=(ui_radius_choice+5)/20.0f;radius_changed(o,u);
+}
+static void clearance_choice_changed(const DK2ML_Option *o,void *u) {
+    ui_lane_clearance=ui_clearance_choice/20.0f;clearance_changed(o,u);
 }
 static void scan_range_changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
@@ -563,20 +592,30 @@ static void scan_range_changed(const DK2ML_Option *o,void *u) {
 static bool (*imgui_checkbox)(const char*,bool*);
 static void (*imgui_text)(const char*,...);
 static bool (*imgui_slider)(const char*,int,void*,const void*,const void*,const char*,int);
-static int imgui_float_type;
+static int imgui_float_type,imgui_int_type=-1,imgui_no_input;
 static void draw_shared_settings(void) {
     if(!imgui_checkbox||!imgui_slider||!imgui_text)return;
     r5k_settings_heading(api,imgui_text,"Friendly Fire Prevention",false);
     ui_enabled=module_enabled;
     if(imgui_checkbox("Enabled##ffp",&ui_enabled))ui_changed(NULL,NULL);
     ui_radius=safe_zone_radius;
-    const float low=0.25f,high=3.0f;
-    if(imgui_slider("Safe-to-shoot radius##ffp",imgui_float_type,&ui_radius,&low,&high,"%.2f m",0))
-        radius_changed(NULL,NULL);
-    const float margin_low=0.0f,margin_high=1.0f;
     ui_lane_clearance=additional_lane_clearance;
-    if(imgui_slider("Clearance around friendlies##ffp",imgui_float_type,&ui_lane_clearance,&margin_low,&margin_high,"%.2f m",0))
-        clearance_changed(NULL,NULL);
+    if(imgui_int_type>=0&&imgui_no_input){
+        const int low=0,radius_high=15,clearance_high=20;
+        ui_radius_choice=radius_ticks(ui_radius,5,20)-5;
+        ui_clearance_choice=radius_ticks(ui_lane_clearance,0,8);
+        if(imgui_slider("Safe-to-shoot radius##ffp",imgui_int_type,&ui_radius_choice,&low,&radius_high,radius_choices[ui_radius_choice],imgui_no_input))
+            radius_choice_changed(NULL,NULL);
+        if(imgui_slider("Clearance around friendlies##ffp",imgui_int_type,&ui_clearance_choice,&low,&clearance_high,clearance_choices[ui_clearance_choice],imgui_no_input))
+            clearance_choice_changed(NULL,NULL);
+    }else{
+        /* Older ImGui: setters still enforce the identical discrete values. */
+        const float low=0.25f,high=1.0f,margin_low=0.0f;
+        if(imgui_slider("Safe-to-shoot radius##ffp",imgui_float_type,&ui_radius,&low,&high,"%.2f m",0))
+            radius_changed(NULL,NULL);
+        if(imgui_slider("Clearance around friendlies##ffp",imgui_float_type,&ui_lane_clearance,&margin_low,&high,"%.2f m",0))
+            clearance_changed(NULL,NULL);
+    }
     const float scan_low=1.0f,scan_high=30.0f;
     ui_scan_range=idle_obstruction_scan_range;
     if(imgui_slider("Weapon-lowering range##ffp",imgui_float_type,&ui_scan_range,&scan_low,&scan_high,"%.1f m",0))
@@ -602,6 +641,9 @@ static void register_shared_settings(void) {
         api->Log("FFP: shared-menu provider unavailable; ModLoader options remain available");return;
     }
     imgui_float_type=(int)f;
+    int64_t integer=0,no_input=0;
+    if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_S32",&integer)==DK2ML_OK)imgui_int_type=(int)integer;
+    if(api->GetEnumValue("ImGuiSliderFlags_","ImGuiSliderFlags_NoInput",&no_input)==DK2ML_OK)imgui_no_input=(int)no_input;
     if(api->PublishInterface("Rake5000.Settings.FriendlyFiringLanes",1,&settings_provider)!=DK2ML_OK)
         api->Log("FFP: shared-menu provider could not register (old settings DLL still installed?)");
 }
@@ -795,6 +837,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     ui_enabled=module_enabled;
     ui_radius=safe_zone_radius;
     ui_lane_clearance=additional_lane_clearance;
+    ui_radius_choice=radius_ticks(ui_radius,5,20)-5;
+    ui_clearance_choice=radius_ticks(ui_lane_clearance,0,8);
     ui_scan_range=idle_obstruction_scan_range;
     if(!install_radius_instruction()){
         api->Log("FFP: native radius operand changed; refusing to patch");return 4;
@@ -815,14 +859,15 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     opt.type=DK2ML_OPTION_BOOL;opt.label="Enabled";opt.tooltip="Prevent troopers from firing through teammates and HVTs.";
     opt.value=&ui_enabled;opt.onChange=ui_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
-    opt.type=DK2ML_OPTION_FLOAT;opt.label="Safe-to-shoot radius (m)";
+    opt.type=DK2ML_OPTION_CHOICE;opt.label="Safe-to-shoot radius (m)";
     opt.tooltip="Teammates within this distance of the shooter do not block firing, allowing troopers to shoot while standing close together.";
-    opt.value=&ui_radius;opt.min=0.25f;opt.max=3.0f;opt.format="%.2f m";opt.onChange=radius_changed;
+    opt.value=&ui_radius_choice;opt.choices=radius_choices;opt.choiceCount=16;opt.onChange=radius_choice_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
     opt.label="Clearance around friendlies (m)";
     opt.tooltip="Additional safety margin around teammates to prevent shots from passing too close to them.";
-    opt.value=&ui_lane_clearance;opt.min=0.0f;opt.max=1.0f;opt.format="%.2f m";opt.onChange=clearance_changed;
+    opt.value=&ui_clearance_choice;opt.choices=clearance_choices;opt.choiceCount=21;opt.onChange=clearance_choice_changed;
     if(api->AddOption(&opt)!=DK2ML_OK)goto options_fail;
+    opt.type=DK2ML_OPTION_FLOAT;opt.choices=NULL;opt.choiceCount=0;
     opt.label="Weapon-lowering range (m)";
     opt.tooltip="How far ahead idle troopers check for friendlies before lowering their weapons. The firing safety check uses its own range.";
     opt.value=&ui_scan_range;opt.min=1.0f;opt.max=30.0f;opt.format="%.1f m";opt.onChange=scan_range_changed;

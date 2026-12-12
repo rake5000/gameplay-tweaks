@@ -39,8 +39,12 @@ void *VirtualAlloc(void *p,SIZE_T n,DWORD a,DWORD prot) {(void)p;(void)n;(void)a
 BOOL VirtualFree(void *p,SIZE_T n,DWORD mode) {(void)p;(void)n;(void)mode;return 1;}
 BOOL VirtualProtect(void *p,SIZE_T n,DWORD prot,DWORD *old) {(void)p;(void)n;(void)prot;if(old)*old=0;return 0;}
 BOOL FlushInstructionCache(HANDLE p,const void *a,SIZE_T n) {(void)p;(void)a;(void)n;return 1;}
+static const wchar_t *old_radius,*old_clearance;
 DWORD GetPrivateProfileStringW(const wchar_t *sec,const wchar_t *key,const wchar_t *def,wchar_t *dst,DWORD max,const wchar_t *path) {
- (void)sec;(void)key;(void)path;if(!max)return 0;wcsncpy(dst,def,max-1);dst[max-1]=0;return (DWORD)wcslen(dst);
+ (void)sec;(void)path;if(!max)return 0;
+ if(old_radius&&!wcscmp(key,L"SafeZoneRadiusMeters"))def=old_radius;
+ if(old_clearance&&!wcscmp(key,L"AdditionalLaneClearanceMeters"))def=old_clearance;
+ wcsncpy(dst,def,max-1);dst[max-1]=0;return (DWORD)wcslen(dst);
 }
 uint32_t GetPrivateProfileIntW(const wchar_t *sec,const wchar_t *key,int32_t d,const wchar_t *path) {(void)sec;(void)key;(void)path;return (uint32_t)d;}
 static wchar_t saved_key[64],saved_value[64],saved_path[1024];
@@ -76,6 +80,11 @@ static void test_settings_location(void){
     target_exists=false;legacy_exists=true;move_fails=false;move_calls=0;
     assert(load_configuration()&&move_calls==1&&target_exists&&!legacy_exists);
     assert(!wcscmp(settings_file,target_ini));
+    old_radius=L"2.750";load_settings(target_ini);
+    assert(safe_zone_radius==1.0f&&!wcscmp(saved_key,L"SafeZoneRadiusMeters")&&!wcscmp(saved_value,L"1.000"));
+    old_radius=NULL;old_clearance=L"0.437";load_settings(target_ini);
+    assert(additional_lane_clearance==0.45f&&!wcscmp(saved_key,L"AdditionalLaneClearanceMeters")&&!wcscmp(saved_value,L"0.450"));
+    old_clearance=NULL;load_settings(target_ini);
     assert(Rake5000FFP_SetAdditionalLaneClearance(0.75f)&&!wcscmp(saved_path,target_ini));
     assert(load_configuration()&&move_calls==1);
     legacy_exists=true;
@@ -326,12 +335,20 @@ int main(void) {
  write_radius_decimal(buffer,2.995f);assert(wcscmp(buffer,L"2.995")==0);
  write_radius_decimal(buffer,3.0f);assert(wcscmp(buffer,L"3.000")==0);
  assert(valid_safe_radius(0.1f)==0.25f);
- assert(valid_safe_radius(5.0f)==3.0f);
- assert(valid_safe_radius(1.2f)==1.2f);
+ assert(valid_safe_radius(5.0f)==1.0f);
+ assert(valid_safe_radius(1.2f)==1.0f);
+ assert(valid_safe_radius(0.27f)==0.25f);
+ assert(valid_safe_radius(0.28f)==0.30f);
+ assert(valid_safe_radius(NAN)==1.0f);
+ for(int i=5;i<=20;i++)assert(valid_safe_radius(i/20.0f)==i/20.0f);
  write_meters_decimal(buffer,10.0f);assert(wcscmp(buffer,L"10.000")==0);
  write_meters_decimal(buffer,30.0f);assert(wcscmp(buffer,L"30.000")==0);
  assert(valid_lane_clearance(-1.0f)==0.0f);
  assert(valid_lane_clearance(9.0f)==1.0f);
+ assert(valid_lane_clearance(0.42f)==0.40f);
+ assert(valid_lane_clearance(0.43f)==0.45f);
+ assert(valid_lane_clearance(NAN)==0.40f);
+ for(int i=0;i<=20;i++)assert(valid_lane_clearance(i/20.0f)==i/20.0f);
  assert(valid_scan_range(0.0f)==1.0f);
  assert(valid_scan_range(100.0f)==30.0f);
  assert(additional_lane_clearance==0.40f);
@@ -341,6 +358,12 @@ int main(void) {
  assert(additional_lane_clearance==0.75f);
  assert(wcscmp(saved_key,L"AdditionalLaneClearanceMeters")==0);
  assert(wcscmp(saved_value,L"0.750")==0);
+ assert(Rake5000FFP_SetSafeZoneRadius(1.8f)&&safe_zone_radius==1.0f);
+ assert(wcscmp(saved_value,L"1.000")==0);
+ assert(Rake5000FFP_SetSafeZoneRadius(0.28f)&&safe_zone_radius==0.30f);
+ assert(wcscmp(saved_value,L"0.300")==0);
+ assert(Rake5000FFP_SetAdditionalLaneClearance(0.43f)&&additional_lane_clearance==0.45f);
+ assert(wcscmp(saved_value,L"0.450")==0);
  assert(Rake5000FFP_SetAdditionalLaneClearance(3.0f));
  assert(additional_lane_clearance==1.0f);
  assert(Rake5000FFP_SetIdleObstructionScanRange(18.5f));
