@@ -788,8 +788,8 @@ static void draw_settings(void) {
     const int rate_low=0,rate_high=25;
     if(imgui_slider("Suppression fire-rate limit (rounds/sec)",int_type,&fire_rate_option,&rate_low,&rate_high,"%d",0))targeting_changed(NULL,NULL);
     imgui_text("0 = unlimited. Slower guns keep their natural rate; normal fire is unchanged.");
-    imgui_text("Suppression fires until the next action waypoint. Another suppression retargets.");
-    imgui_text("Equip the primary or sidearm first. Unsupported guns use repeated single shots.");
+    imgui_text("Suppression ends at the next action waypoint; another suppression retargets.");
+    imgui_text("Equip a firearm first. Unsupported guns use repeated single shots.");
     r5k_settings_heading(api,imgui_text,"Increased Suppression",false);
     imgui_text("Global suppression intensity (both sides; independent of Moving Suppression).");
     const int near_min=1,near_max=10,buildup_min=0,buildup_max=15;

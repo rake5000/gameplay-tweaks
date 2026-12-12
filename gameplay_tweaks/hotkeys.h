@@ -168,11 +168,14 @@ static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char 
     if(h->capturing)caption="Press key...";
     const size_t n=strlen(caption);
     snprintf(button,sizeof button,"%s%s###%s",caption,n&&caption[n-1]=='#'?" ":"",id);
-    float em=gt_text_line_height?gt_text_line_height():18.0f;
-    const GT_HotkeyVec size={17.0f*em,0};
-    if(gt_align_text)gt_align_text();
-    gt_text("%s",label);gt_same_line(offset_em*em,-1);
+    /* Match the shared menu's fixed-width slider column. Native sliders
+       render controls on the left and captions on the right. */
+    (void)offset_em;
+    const GT_HotkeyVec size={250.0f,0};
     bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+    gt_same_line(0,-1);
+    if(gt_align_text)gt_align_text();
+    gt_text("%s",label);
     if(clicked){
         if(h->capturing)h->capturing=false;
         else if(h->ui_api->IsGameFocused()&&h->ui_api->IsGameMenuOpen())gt_capture_begin(h);

@@ -847,7 +847,7 @@ static void draw_module_settings(void){
  if(imgui_checkbox("Unlimited control distance",&unlimited_distance))range_changed(NULL,NULL);
  const float low=1.0f,high=30.0f;
  if(imgui_slider&&imgui_slider("Control distance",imgui_float_type,&control_distance,&low,&high,"%.1f m",0))range_changed(NULL,NULL);
- if(imgui_checkbox("Apply distance limit while retaining uncuffed control",&limit_retention))range_changed(NULL,NULL);
+ if(imgui_checkbox("Require uncuffed NPCs to remain within control distance",&limit_retention))range_changed(NULL,NULL);
  imgui_text("Sight and range must come from the same operator. Cuffed control is permanent.");
  // The suite's independent pie-target option shares the existing mission-settings entry point.
  if(api->GetInterface){
@@ -966,7 +966,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.tooltip="Control visible HVTs and civilians regardless of their distance from your troopers.";
  option.value=&unlimited_distance;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
- option.label="Apply distance limit while retaining uncuffed control";
+ option.label="Require uncuffed NPCs to remain within control distance";
  option.tooltip="Require uncuffed characters to stay within control distance after gaining control. When disabled, maintaining visual contact is sufficient.";
  option.value=&limit_retention;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;

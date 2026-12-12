@@ -8,6 +8,7 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
 #include "hotkeys.h"
+#include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "smart_throws.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, CROUCH=0x20, SPRINT=0x40 };
@@ -1100,22 +1101,22 @@ void gameplay_moving_throws_reset(void) {
 
 static void draw_throw_mode(const char *label,int *mode,const char *id) {
     if(!gt_text)return;
-    gt_text("%s",label);
     if(!gt_same_line||(!gt_button_plain&&!gt_button_ex))return;
-    gt_same_line(0,-1);
     char button[80];snprintf(button,sizeof button,"%s###%s",throw_modes[*mode],id);
-    const GT_HotkeyVec size={100,0};
+    const GT_HotkeyVec size={250.0f,0};
     bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+    gt_same_line(0,-1);
+    if(gt_align_text)gt_align_text();
+    gt_text("%s",label);
     if(clicked&&enabled){*mode=(*mode+1)%3;save_movement();}
 }
 void gameplay_moving_throws_draw(void) {
+    if(gt_text&&api)r5k_settings_heading(api,gt_text,"Grenade throws",false);
     char label[144];
     gt_hotkey_label(label,sizeof label,"Throw while moving","moving_throws_enabled",&throw_hotkey);
     if(checkbox && checkbox(label,&enabled)) changed(NULL,NULL);
     gt_draw_binding(&throw_hotkey,"Toggle Moving Throws","gt_throw_binding");
-    bool indent=throw_indent && throw_unindent;
     bool disabled_scope=!enabled && throw_begin_disabled && throw_end_disabled;
-    if(indent)throw_indent(0);
     if(disabled_scope)throw_begin_disabled(true);
     if(enabled || disabled_scope) {
         draw_throw_mode("Throw mode",&throw_mode,"throw_mode");
@@ -1127,8 +1128,7 @@ void gameplay_moving_throws_draw(void) {
     if(disabled_scope)throw_end_disabled();
     if(throw_mode==THROW_MODE_SMART&&gt_text&&(!smart_native_available||!gameplay_smart_budget_available))
         gt_text("Smart unavailable on this build; stationary fallback.");
-    if(indent)throw_unindent(0);
-    if(gt_text)gt_text("Grenade Throw Inaccuracy");
+    if(gt_text&&api)r5k_settings_heading(api,gt_text,"Grenade Throw Inaccuracy",false);
     if(slider && slider("Precise throw distance",float_type,&precise_distance,&zero,&range_limit,"%.1f m",0))
         spread_changed(NULL,NULL);
     if(slider && slider("Maximum miss radius at 20 m",float_type,&max_miss,&zero,&miss_limit,"%.2f m",0))

@@ -240,10 +240,8 @@ static void draw_module_settings(void) {
 #ifdef RWM_DRAW_RELATED_SETTINGS
     RWM_DRAW_RELATED_SETTINGS();
 #endif
-    const RwmVec2 size={0,0};
-    const char *label="Fix stuck aim (selected trooper)";
-    if(imgui_button ? imgui_button(label,&size) : imgui_button_ex(label,&size,0)) recover_selected();
-    if(recovery_message[0]) imgui_text("%s",recovery_message);
+    /* Retain the recovery routine for diagnostics, without a menu button. */
+    (void)recover_selected;
 }
 static void reset_module_settings(void){
  enabled=true;changed(NULL,NULL);

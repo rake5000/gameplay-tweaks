@@ -3,7 +3,7 @@
 #define DK2ML_PLUGIN_MANIFEST(...)
 #define DK2ML_PluginInit gameplay_reload_init
 #define DESCRIPTION gameplay_reload_description
-#define RWM_SETTINGS_TITLE "Reload and Throw While Moving"
+#define RWM_SETTINGS_TITLE "Reloading"
 #define RWM_RELOAD_LABEL "Reload while moving"
 #define RWM_GAMEPLAY_HOTKEY 1
 #include "waypoint_movement.h"

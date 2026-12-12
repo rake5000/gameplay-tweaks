@@ -12,6 +12,7 @@
 #include "resume_guard.h"
 #include "../gameplay_tweaks/hotkeys.h"
 #include "sdk/include/rake_settings_api.h"
+#include "sdk/include/rake_settings_heading.h"
 
 DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
 static ResumeGuard resume_guard;
@@ -160,6 +161,7 @@ static void draw_distance(const char *label,int *ticks,int min,int max,float *me
         distance_ticks_changed(NULL,NULL);
 }
 static void draw_module_settings(void) {
+    r5k_settings_heading(api,imgui_text,"Contact response",false);
     char label[144];
     gt_hotkey_label(label,sizeof label,"Auto-pause on enemy contact","contact_enabled",&pause_hotkey);
     if(imgui_checkbox(label,&enabled))changed(NULL,NULL);
@@ -175,6 +177,7 @@ static void draw_module_settings(void) {
         if(mode_changed)save();
         if(framing_mode!=FRAME_ENEMY_ONLY && imgui_checkbox("Allow automatic zoom out",&auto_zoom_out))save();
     }
+    r5k_settings_heading(api,imgui_text,"Automatic holds",false);
     gt_hotkey_label(label,sizeof label,"Place Wait for clear","contact_wait",&wait_hotkey);
     if(imgui_checkbox(label,&wait_enabled))wait_changed();
     gt_draw_binding_at(&wait_hotkey,"Toggle automatic Wait for clear","gt_wait_binding",20.0f);
@@ -182,6 +185,7 @@ static void draw_module_settings(void) {
         gt_draw_binding_at(&clear_hotkey,"Clear automatic Wait for Clear and go-codes","gt_clear_holds_binding",20.0f);
         gt_draw_binding_at(&clear_gocodes_hotkey,"Clear automatic go-codes only","gt_clear_gocodes_binding",20.0f);
     }
+    r5k_settings_heading(api,imgui_text,"Teammate coordination",false);
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
