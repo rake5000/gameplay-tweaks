@@ -7,10 +7,8 @@ extern unsigned pie_exercise_bridge(void*,void*);
 extern void pie_test_accept(void),pie_test_reject(void);
 extern unsigned pie_exercise_bridge_113(void*,void*);
 extern void pie_test_accept_113(void),pie_test_reject_113(void);
-extern float pie_test_fade_113(int action);
 extern unsigned pie_exercise_bridge_114_b(void*,void*);
 extern void pie_test_accept_114_b(void),pie_test_reject_114_b(void);
-extern float pie_test_fade_114_b(int action);
 static void put64(uintptr_t p,uint64_t v){memcpy((void*)p,&v,8);}
 static void put32(uintptr_t p,uint32_t v){memcpy((void*)p,&v,4);}
 static void putfloat(uintptr_t p,float v){memcpy((void*)p,&v,4);}
@@ -29,7 +27,6 @@ static int replaying;
 static int fake_replaying(void){return replaying;}
 static void *fake_resolve(const char *s){
  if(!strcmp(s,"GameInput::Captured_RClickDrag"))return (void*)(pie_image+0x1349e0);
- if(!strcmp(s,"GameRenderer::RenderPaths_HoverFOVPreview"))return (void*)(pie_image+0x171160);
  if(!strcmp(s,"Human_Client::GetType"))return (void*)(pie_image+0xab830);
  if(!strcmp(s,"Entity_Client::IsHiddenInFog"))return (void*)fake_hidden;
  if(!strcmp(s,"ImGui::Checkbox"))return (void*)fake_checkbox;
@@ -38,12 +35,12 @@ static void *fake_resolve(const char *s){
 }
 static DK2ML_Status fake_option(const DK2ML_Option *o){
  assert(o->structSize==sizeof *o);
- if(o->type==DK2ML_OPTION_BOOL)assert((o->value==&pie_enabled&&o->onChange==pie_changed)||(o->value==&pie_full_brightness&&o->onChange==pie_brightness_changed));
+ if(o->type==DK2ML_OPTION_BOOL)assert(o->value==&pie_enabled&&o->onChange==pie_changed);
  else assert(o->type==DK2ML_OPTION_HEADER);
  options++;return DK2ML_OK;
 }
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *value){
- assert(!strcmp(name,"Rake5000.Settings.PieTargets")&&version==1&&value==&pie_settings);published++;return DK2ML_OK;
+ assert(!strcmp(name,"Rake5000.Settings.PieTargets")&&version==2&&value==&pie_settings);published++;return DK2ML_OK;
 }
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u){
  assert(type==DK2ML_EVENT_FRAME&&fn==pie_frame&&!u);subscribed++;return DK2ML_OK;
@@ -114,20 +111,18 @@ int main(void){
  // Toggle only changes new selection. Existing native tracking is left intact.
  wchar_t temp_dir[MAX_PATH];assert(GetTempPathW(MAX_PATH,temp_dir));assert(GetTempFileNameW(temp_dir,L"pie",0,pie_config));
  pie_enabled=false;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",1,pie_config)==0);
- pie_enabled=true;pie_changed(NULL,NULL);assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",0,pie_config)==1);assert(DeleteFileW(pie_config));pie_config[0]=0;
+ assert(WritePrivateProfileStringW(L"PieTargets",L"FullPreviewBrightness",L"0",pie_config));
+ reset_module_settings();
+ assert(GetPrivateProfileIntW(L"PieTargets",L"Enabled",0,pie_config)==1);
+ assert(GetPrivateProfileIntW(L"PieTargets",L"FullPreviewBrightness",1,pie_config)==0);
+ assert(DeleteFileW(pie_config));pie_config[0]=0;
  DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;api.GetGameVersion=fake_game_version;
  pie_site=pie_image+0x134c25;memcpy((void*)pie_site,pie_original,sizeof pie_original);
- assert(gameplay_pie_init(&api,NULL)==0&&options==3&&published==1&&subscribed==1);
+ assert(gameplay_pie_init(&api,NULL)==0&&options==2&&published==1&&subscribed==1);
  *(unsigned char*)pie_site=0xcc;assert(!pie_install()&&pie_byte(pie_site)==0xcc);
  memcpy((void*)pie_site,pie_original,sizeof pie_original);assert(pie_install());
  assert(pie_byte(pie_site)==0xff&&pie_byte(pie_site+1)==0x25&&pie_ptr(pie_site+6)==(uintptr_t)pie_target_bridge);
  assert((uintptr_t)pie_accept==pie_site+31&&(uintptr_t)pie_reject==pie_site+41);assert(!pie_install());
- assert(pie_brightness_site==pie_image+0x171b3c);
- assert(!pie_install_brightness());
- memcpy((void*)pie_brightness_site,pie_brightness_original,sizeof pie_brightness_original);
- assert(pie_install_brightness());
- assert(pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge);
- assert(pie_brightness_resume==(void*)(pie_brightness_site+sizeof pie_brightness_original));
  pie_modern=true;api.IsReplaying=fake_replaying;
  put64(pie_image+0x105d3f0,c);put64(pie_image+0x105f398,s);
  put64(vt+8,pie_image+0xaa980);
@@ -139,11 +134,6 @@ int main(void){
  replaying=1;assert(pie_exercise_bridge_113((void*)h,(void*)a)==0);replaying=0;
  put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_113((void*)h,(void*)a)==2);
  put64(c+0xfe300+0x18,0);
- pie_brightness_site=pie_image+0x17bb2d;
- memcpy((void*)pie_brightness_site,pie_brightness_original_113,sizeof pie_brightness_original_113);
- assert(pie_install_brightness()&&pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge_113);
- pie_full_brightness=true;assert(pie_test_fade_113(4)==1.0f&&pie_test_fade_113(17)==0.5f);
- pie_full_brightness=false;assert(pie_test_fade_113(4)==0.5f);
  // 114-B exact register and branch contracts, with previous fixtures retained.
  pie_114_b=true;pie_114=true;
  put64(pie_image+0x1039c60,c);put64(pie_image+0x103bc18,s);
@@ -162,15 +152,7 @@ int main(void){
  }
  put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==0);replaying=0;
  put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_114_b((void*)h,(void*)a)==2);put64(c+0xfe300+0x18,0);
- pie_brightness_site=pie_image+0x17186f;
- memcpy((void*)pie_brightness_site,pie_brightness_original_114_b,sizeof pie_brightness_original_114_b);
- putfloat(pie_image+0x76b6b8,2.0f);
- assert(pie_install_brightness()&&pie_ptr(pie_brightness_site+6)==(uintptr_t)pie_brightness_bridge_114_b);
- assert(pie_brightness_divisor_114_b==(const float*)(pie_image+0x76b6b8));
- assert(pie_brightness_resume==(void*)(pie_brightness_site+sizeof pie_brightness_original_114_b));
- pie_full_brightness=true;assert(pie_test_fade_114_b(4)==1.0f&&pie_test_fade_114_b(17)==0.5f);
- pie_full_brightness=false;assert(pie_test_fade_114_b(4)==0.5f);
- puts("Pie 114-B: native target parity, guarded continuations, RSI/EDI bridge and RIP-relative brightness divisor passed.");
+ puts("Pie 114-B: native target parity, guarded continuations and RSI/EDI bridge passed.");
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/foreign-owner exclusions and multiplayer admission; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;

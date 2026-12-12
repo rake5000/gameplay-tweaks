@@ -23,7 +23,7 @@ Rake5000's native Door Kickers 2 gameplay improvements, version 0.4.65-dev.
 | Increased Suppression | Adjustable global near-miss suppression and suppressive-fire buildup, affecting both sides independently of Moving Suppression. |
 | Pause On Contact | Automatically pause on newly detected enemy contacts, with configurable feedback, adaptive base-game camera framing and zoom, and automatic Wait for clear coordination. |
 | Clear Automatic Holds | Configurable Alt+V shortcut to clear Gameplay Tweaks’ automatic Wait for Clear and go-code holds in 114-B missions; Shift+Alt+V clears automatic go-codes only. |
-| Pie Targeting | Extend native pie tracking to visible civilians, VIPs and HVTs. |
+| Pie Targeting | Extend native pie tracking to visible civilians, VIPs and HVTs. Full-brightness preview is provided independently by QOL Tweaks 0.3.35 or newer. |
 | NPC Control | Control eligible HVTs, civilians and freed hostages; configurable ownership range and troops-list visibility. Cuffed control is permanent; uncuffed control requires qualifying operator sight. |
 
 ## Moving Suppression defaults

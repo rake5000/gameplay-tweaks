@@ -13,31 +13,6 @@
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
 static bool pie_enabled=true,pie_installed,pie_modern,pie_114,pie_114_b;
-static uintptr_t pie_brightness_site;
-static const unsigned char pie_brightness_original[]={
- 0xf3,0x44,0x0f,0x5f,0xd9,                    // maxss xmm11, xmm1
- 0xf3,0x44,0x0f,0x11,0x9d,0x18,0x02,0,0      // movss [rbp+0x218], xmm11
-};
-static const unsigned char pie_brightness_original_113[]={
- 0x45,0x0f,0x57,0xe4,        // xorps xmm12, xmm12
- 0xf3,0x0f,0x5e,0xc1,        // divss xmm0, xmm1
- 0xf3,0x0f,0x5d,0xd0,        // minss xmm2, xmm0
- 0xf3,0x44,0x0f,0x5f,0xe2   // maxss xmm12, xmm2
-};
-/* 114-B uses XMM10 as the full-brightness value, XMM11 as output
-   and a RIP-relative divisor. The bridge preserves the native divisor. */
-static const unsigned char pie_brightness_original_114_b[]={
- 0x45,0x0f,0x57,0xdb,
- 0xf3,0x0f,0x5e,0x05,0x3d,0x9e,0x5f,0x00,
- 0xf3,0x0f,0x5d,0xd0,
- 0xf3,0x44,0x0f,0x5f,0xda
-};
-const float *pie_brightness_divisor_114_b;
-bool pie_full_brightness=true;
-void *pie_brightness_resume;
-extern void pie_brightness_bridge(void);
-extern void pie_brightness_bridge_113(void);
-extern void pie_brightness_bridge_114_b(void);
 static wchar_t pie_config[MAX_PATH];
 static bool (*pie_hidden)(void*);
 static bool (*pie_checkbox)(const char*,bool*);
@@ -203,18 +178,13 @@ static bool pie_install_evacuation(void){
 static void pie_changed(const DK2ML_Option *o,void *u){
  (void)o;(void)u;if(pie_config[0])WritePrivateProfileStringW(L"PieTargets",L"Enabled",pie_enabled?L"1":L"0",pie_config);
 }
-static void pie_brightness_changed(const DK2ML_Option *o,void *u){
- (void)o;(void)u;
- if(pie_config[0])WritePrivateProfileStringW(L"PieTargets",L"FullPreviewBrightness",pie_full_brightness?L"1":L"0",pie_config);
-}
 static void pie_draw(void){
  r5k_settings_heading(pie_api,pie_text,"Pie Targeting",true);
  if(pie_checkbox("Pin pie points on civilians, VIPs and HVTs",&pie_enabled))pie_changed(NULL,NULL);
- if(pie_brightness_site&&pie_checkbox("Full brightness while drawing pie",&pie_full_brightness))pie_brightness_changed(NULL,NULL);
 }
 static void reset_module_settings(void){
- pie_enabled=pie_full_brightness=true;
- pie_changed(NULL,NULL);pie_brightness_changed(NULL,NULL);
+ pie_enabled=true;
+ pie_changed(NULL,NULL);
 }
 static const R5K_ResettableSettingsModule pie_settings={
  {sizeof(R5K_ResettableSettingsModule),"Pie Targeting",pie_draw},reset_module_settings
@@ -236,28 +206,8 @@ static bool pie_install(void){
  VirtualProtect((void*)pie_site,size,protection,&ignored);
  FlushInstructionCache(GetCurrentProcess(),(void*)pie_site,size);return true;
 }
-static bool pie_install_brightness(void){
- unsigned char original[sizeof pie_brightness_original_114_b];
- const unsigned char *expected=pie_114_b?pie_brightness_original_114_b:pie_modern?pie_brightness_original_113:pie_brightness_original;
- size_t size=pie_114_b?sizeof pie_brightness_original_114_b:pie_modern?sizeof pie_brightness_original_113:sizeof pie_brightness_original;
- if(!pie_read(pie_brightness_site,original,size)||memcmp(original,expected,size))return false;
- if(pie_114_b)pie_brightness_divisor_114_b=(const float*)(pie_brightness_site+12+0x5f9e3d);
- unsigned char jump[sizeof pie_brightness_original_114_b]={0xff,0x25,0,0,0,0};
- void *bridge=pie_114_b?(void*)pie_brightness_bridge_114_b:pie_modern?(void*)pie_brightness_bridge_113:(void*)pie_brightness_bridge;
- memcpy(jump+6,&bridge,8);
- memset(jump+14,0x90,size-14);
- DWORD protection,ignored;
- if(!VirtualProtect((void*)pie_brightness_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
- pie_brightness_resume=(void*)(pie_brightness_site+size);
- memcpy((void*)pie_brightness_site,jump,size);
- VirtualProtect((void*)pie_brightness_site,size,protection,&ignored);
- FlushInstructionCache(GetCurrentProcess(),(void*)pie_brightness_site,size);
- return true;
-}
 static void pie_frame(const DK2ML_Event *e,void *u){
  (void)e;(void)u;static bool attempted;if(attempted)return;attempted=true;
- if(pie_brightness_site)
-  pie_api->Log("Pie preview brightness: %s",pie_install_brightness()?"ready":"unavailable: native fade block changed");
  pie_installed=pie_install();pie_api->Log("Pie Targeting: %s",pie_installed?"installed; native tracking extended to visible civilians/VIPs/HVTs":"disabled: target block changed or conflicts with another mod");
 }
 int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
@@ -281,21 +231,16 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
      loader->GetFieldOffset("Human_Client","m_isSurrendered")!=0x332 ||
      loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
  pie_site=capture+(pie_114_b?0x1c3:pie_modern?0x1c0:0x245);
- uintptr_t preview=(uintptr_t)pie_api->ResolveSymbol("GameRenderer::RenderPaths_HoverFOVPreview");
- pie_brightness_site=preview==pie_image+(pie_modern?(pie_114_b?0x1710d0:pie_114?0x17b530:0x17b400):0x171160)?preview+(pie_114_b?0x79f:pie_modern?0x72d:0x9dc):0;
  unsigned char original[sizeof pie_original_114_b];
  size_t size=pie_114_b?sizeof pie_original_114_b:sizeof pie_original;
  if(!pie_read(pie_site,original,size)||
     memcmp(original,pie_114_b?pie_original_114_b:pie_modern?pie_original_113:pie_original,size))return 1;
  if(pie_114_b){
   // The target ID is initialized from EBP and the accepted path overwrites
-  // EDI; verify both continuations and the divisor-bearing brightness block.
+  // EDI; verify both target continuations independently of preview brightness.
   static const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x02,0x8b,0xfd,0x44,0x8b,0x15,0xfe,0x80,0xf0,0x00};
-  static const unsigned char brightness_tail[]={0xeb,0x4b};
-  unsigned char tail[sizeof tails],fade[sizeof pie_brightness_original_114_b],branch[sizeof brightness_tail];
-  if(!pie_read(pie_site+size,tail,sizeof tail)||memcmp(tail,tails,sizeof tail)||
-     !pie_brightness_site||!pie_read(pie_brightness_site,fade,sizeof fade)||memcmp(fade,pie_brightness_original_114_b,sizeof fade)||
-     !pie_read(pie_brightness_site+sizeof fade,branch,sizeof branch)||memcmp(branch,brightness_tail,sizeof branch))return 1;
+  unsigned char tail[sizeof tails];
+  if(!pie_read(pie_site+size,tail,sizeof tail)||memcmp(tail,tails,sizeof tail))return 1;
  }
  pie_hidden=(void*)pie_api->ResolveSymbol("Entity_Client::IsHiddenInFog");
  pie_checkbox=(void*)pie_api->ResolveSymbol("ImGui::Checkbox");pie_text=(void*)pie_api->ResolveSymbol("ImGui::Text");
@@ -304,7 +249,6 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  if(dir&&dir[0]&&wcslen(dir)+wcslen(L"pie-targets.ini")<MAX_PATH){
   swprintf(pie_config,MAX_PATH,L"%lspie-targets.ini",dir);
   pie_enabled=GetPrivateProfileIntW(L"PieTargets",L"Enabled",1,pie_config)!=0;
-  pie_full_brightness=GetPrivateProfileIntW(L"PieTargets",L"FullPreviewBrightness",1,pie_config)!=0;
  }
  DK2ML_Option o={0};o.structSize=sizeof o;o.type=DK2ML_OPTION_HEADER;o.label="Pie Targeting";
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
@@ -312,13 +256,8 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  o.tooltip="Allow troopers to keep their attention on civilians, VIPs, surrendered enemies and HVTs as they move, without changing firing permissions.";
  o.value=&pie_enabled;o.onChange=pie_changed;
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
- if(pie_brightness_site){
-  o.label="Full brightness while drawing pie";
-  o.tooltip="Keep the blue aiming preview fully visible regardless of cursor distance.";
-  o.value=&pie_full_brightness;o.onChange=pie_brightness_changed;
-  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
- }
- if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,&pie_settings)!=DK2ML_OK)return 1;
+ /* Version 2 has the same settings ABI but no longer owns preview brightness. */
+ if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",2,&pie_settings)!=DK2ML_OK)return 1;
  if(pie_114_b){
   pie_bind_deletion();
   pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
