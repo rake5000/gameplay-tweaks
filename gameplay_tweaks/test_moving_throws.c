@@ -395,6 +395,80 @@ static void test_smart_policy(void) {
     Vec3 o=smart_windup_origin(&t,(Vec3){10.2f,1,10.3f},(Vec3){11,0,11});
     assert(fabsf(o.x-11.2f)<.00001f&&fabsf(o.z-11.3f)<.00001f);
 }
+/* Runtime capture: action 79, human 75, old path 37/37, queue 2/5.
+   Native path replacement retires the action, appends one command and
+   preserves the active grenade and restore commands (queue 2/6). */
+static void test_detached_throw(void) {
+    uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
+    uintptr_t server=(uintptr_t)calloc(1,0x800),item=(uintptr_t)calloc(1,0x60);
+    assert(h && a && server && item);
+    uintptr_t actions[]={a};
+    server_slot=&server;
+    P(server,0x2e8+75*8)=h; P(server,0x2e8+79*8)=a;
+    init_entity_types(h,a);
+    U(h,0x10)=75;U(a,0x10)=79;U(a,0x16c)=75;
+    U(a,0x13c)=ACTION_THROW;U(a,0x170)=2;
+    P(h,0x1530)=(uintptr_t)actions;U(h,0x1538)=1;
+    U(h,0x15c)=U(h,0x180)=37;U(h,0x1fc)=STAND;
+    P(h,0x12c0+12*8)=P(h,0x1398)=item;
+    U(item,0x28)=75;U(item,0x3c)=2;
+    V(h,0x6c)=V(a,0x178)=(Vec3){10,0,10};
+    V(a,0x144)=(Vec3){10,1,10};V(a,0x150)=(Vec3){20,0,10};
+    U(command(h,0),0)=17;U(command(h,2),0)=2;
+    U(command(h,2),0x58)=12;U(command(h,4),0)=17;
+    V(command(h,2),0x1c)=V(a,0x150);
+    DK2ML_Regs start={.rcx=a},move={.rcx=h},cmd={.rcx=h,.rdx=command(h,2)},release={.rcx=item};
+    enabled=true;throw_mode=THROW_MODE_MOVING;wait_for_detonation=false;
+    path_replacement_supported=true;
+    grenade_action_pre(&start,NULL);
+    U(a,0x188)=1;U(h,0x1218)=5;
+    action_post(&start,NULL);
+    Throw *tracked=find_throw(h);
+    assert(tracked && tracked->stationary_start && tracked->movement_allowed);
+    U(h,0x121c)=2;
+    throw_command_pre(&cmd,NULL);
+    assert(!tracked->windup_seen);
+    movement_pre(&move,NULL);
+    assert(U(h,0x1fc)&STAND);
+    U(a,0x170)=3;assert(!find_throw(h));
+    P(server,0x2e8+79*8)=0; U(h,0x1538)=0;
+    U(h,0x15c)=0;U(h,0x180)=34;U(h,0x1218)=6;
+    assert(throw_life(tracked)==LIFE_DETACHED && find_throw(h)==tracked);
+    /* Do not accept cancellation, conflicting waypoints, stale items,
+       modified grenade commands, additional commands or older builds. */
+    path_replacement_supported=false;assert(!find_throw(h));path_replacement_supported=true;
+    U(h,0x1218)=5;assert(!find_throw(h));U(h,0x1218)=7;assert(!find_throw(h));U(h,0x1218)=6;
+    U(h,0x1538)=1;assert(!find_throw(h));U(h,0x1538)=0;
+    U(h,0x180)=0;assert(!find_throw(h));U(h,0x180)=34;
+    P(h,0x1398)=0;assert(!find_throw(h));P(h,0x1398)=item;
+    U(command(h,2),0x58)=13;assert(!find_throw(h));U(command(h,2),0x58)=12;
+    V(command(h,2),0x1c).x=21;assert(!find_throw(h));V(command(h,2),0x1c).x=20;
+    U(command(h,4),0)=10;assert(!find_throw(h));U(command(h,4),0)=17;
+    U(h,0x121c)=3;assert(!find_throw(h));U(h,0x121c)=2;
+    /* Shared walking gate and Smart hold policy remain independent. */
+    tracked->smart=true;tracked->smart_held=true;
+    assert(!can_walk_during_throw(tracked));
+    tracked->smart_held=false;assert(can_walk_during_throw(tracked));
+    tracked->smart=false;
+    movement_pre(&move,NULL);
+    assert(!(U(h,0x1fc)&STAND) && tracked->late_walk_started);
+    movement_post(&move,NULL);assert(U(h,0x1fc)&STAND);
+    V(item,0x40)=V(a,0x144);V(item,0x50)=V(a,0x150);
+    V(h,0x6c).x=11;
+    release_for_item(&release,item,false);
+    assert(tracked->released && V(item,0x40).x==11 && V(item,0x50).x==20);
+    release_for_item(&release,item,false);assert(V(item,0x40).x==11);
+    U(h,0x121c)=3;assert(find_throw(h)==tracked);
+    U(h,0x121c)=4;P(h,0x1398)=0;assert(find_throw(h)==tracked);
+    movement_pre(&move,NULL);assert(!(U(h,0x1fc)&STAND));
+    movement_post(&move,NULL);
+    U(h,0x121c)=5;assert(!find_throw(h));
+    assert(U(h,0x1218)==6 && U(a,0x170)==3 && U(a,0x13c)==ACTION_THROW);
+    memset(throws,0,sizeof throws);server_slot=NULL;path_replacement_supported=false;
+    free((void *)h);free((void *)a);free((void *)server);free((void *)item);
+    puts("PASS: detached native throw after path replacement, release, restore, queue and cancellation guards");
+}
+
 int main(void) {
     test_client_transition();
     test_smart_policy();
@@ -402,6 +476,7 @@ int main(void) {
     test_throw_dropdown();
     test_throw_settings();
     test_angled_throws();
+    test_detached_throw();
     test_detonation_wait();
     uintptr_t h=(uintptr_t)calloc(1,0x1600),a=(uintptr_t)calloc(1,0x200);
     uintptr_t server=(uintptr_t)calloc(1,0x400), item=(uintptr_t)calloc(1,0x60);

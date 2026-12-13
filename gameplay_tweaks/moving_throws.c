@@ -22,7 +22,7 @@ typedef struct Throw {
     uintptr_t human, action, item;
     uint32_t human_id, action_id, first_command, end_command;
     uint32_t slot, initial_count;
-    Vec3 initial_position, windup_position;
+    Vec3 initial_position, windup_position, command_target;
     bool resume_running, windup_seen, released, stationary_start, late_walk_started, deferred_run;
     bool angled, movement_allowed, wait_for_detonation;
     bool smart, smart_held, smart_params_logged;
@@ -63,6 +63,7 @@ static int throw_mode=THROW_MODE_SMART;
 static const char *const throw_modes[]={"Stationary","Moving","Smart"};
 bool gameplay_smart_budget_available;
 static bool smart_native_available;
+static bool path_replacement_supported;
 static bool wait_for_detonation=false;
 static GT_Hotkey throw_hotkey={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
 extern void gameplay_contact_toggle_notice(const char *message);
@@ -98,14 +99,38 @@ static uintptr_t find_human(uint32_t id) {
 /* Keep the exact existing liveness policy and short-circuit order.
    Never read a saved entity pointer after its pool identity fails. */
 typedef enum ThrowLife {
-    LIFE_EMPTY, LIFE_LIVE, LIFE_HUMAN, LIFE_ACTION, LIFE_OWNER, LIFE_TYPE, LIFE_FLAGS
+    LIFE_EMPTY, LIFE_LIVE, LIFE_HUMAN, LIFE_ACTION, LIFE_OWNER, LIFE_TYPE, LIFE_FLAGS, LIFE_DETACHED
 } ThrowLife;
+
+/* 114-B path replacement can retire the active waypoint while its native
+   grenade command and restore suffix still execute. Admit only the observed
+   stationary-start, plain-route handoff, with one appended command. Never
+   read the retired action or take ownership of the appended command. */
+static bool detached_throw(const Throw *t) {
+    if(!path_replacement_supported || !t->stationary_start || !t->movement_allowed ||
+       t->slot>=27) return false;
+    uintptr_t h=t->human;
+    uint32_t head=U(h,0x121c), tail=U(h,0x1218), phase=head-t->first_command;
+    if(U(h,0x138)!=0 || U(h,0x1230)!=0 || U(h,0x1538)!=0 ||
+       U(h,0x15c)>=U(h,0x180) || tail-t->end_command!=1 ||
+       phase<2 || phase>=5) return false;
+    /* Check every remaining original queue entry. After verified release the
+       native restore may equip another item; no grenade memory is needed. */
+    if((phase<=3 && U(command(h,t->first_command+3),0)!=0) ||
+       U(command(h,t->first_command+4),0)!=17) return false;
+    if(phase>2) return t->released;
+    uintptr_t cmd=command(h,head);
+    return U(cmd,0)==2 && U(cmd,0x58)==t->slot &&
+           !memcmp((const void *)(cmd+0x1c),&t->command_target,sizeof(Vec3)) &&
+           t->item && P(h,0x12c0+t->slot*8)==t->item &&
+           P(h,0x1398)==t->item && U(t->item,0x28)==t->human_id;
+}
 
 static ThrowLife throw_life(const Throw *t) {
     if(!t->human) return LIFE_EMPTY;
     if(find_human(t->human_id)!=t->human) return LIFE_HUMAN;
     if(find_entity(t->action_id)!=t->action || !entity_type_is(t->action,action_server_type) ||
-       U(t->action,0x10)!=t->action_id) return LIFE_ACTION;
+       U(t->action,0x10)!=t->action_id) return detached_throw(t)?LIFE_DETACHED:LIFE_ACTION;
     if(U(t->action,0x16c)!=t->human_id) return LIFE_OWNER;
     if(U(t->action,0x13c)!=ACTION_THROW) return LIFE_TYPE;
     if((U(t->action,0x170)&3)!=2) return LIFE_FLAGS;
@@ -113,12 +138,16 @@ static ThrowLife throw_life(const Throw *t) {
 }
 
 static bool action_live(const Throw *t) { return throw_life(t)==LIFE_LIVE; }
+static bool tracking_live(const Throw *t) {
+    ThrowLife life=throw_life(t);
+    return life==LIFE_LIVE || life==LIFE_DETACHED;
+}
 
 #define THROW_TRACE(...) do { if(verbose_trace && api && api->Log) api->Log("Moving Throws trace: " __VA_ARGS__); } while(0)
 
 static const char *life_name(ThrowLife life) {
     static const char *const names[]={"empty","live","human identity changed","action identity changed",
-                                     "owner changed","action type changed","action flags changed"};
+                                     "owner changed","action type changed","action flags changed","detached native throw"};
     return names[life];
 }
 
@@ -144,7 +173,7 @@ static void trace_observe(Throw *t,const char *site) {
     uint32_t index=U(h,0x15c), length=U(h,0x180);
     uint32_t head=U(h,0x121c), tail=U(h,0x1218);
     bool available=index<length, item_match=P(h,0x1398)==t->item;
-    uint32_t state=life==LIFE_ACTION?UINT32_MAX:U(t->action,0x188);
+    uint32_t state=(life==LIFE_ACTION || life==LIFE_DETACHED)?UINT32_MAX:U(t->action,0x188);
     if(t->trace_observations++ && t->trace_path_length==length &&
        t->trace_path_available==available && t->trace_head==head &&
        t->trace_tail==tail && t->trace_action_state==state && t->trace_item_match==item_match) return;
@@ -165,7 +194,7 @@ static Throw *find_throw(uintptr_t human) {
     for(unsigned i=0;i<64;i++) if(throws[i].human==human && human) {
         ThrowLife life=throw_life(&throws[i]);
         trace_life(&throws[i],life,"lookup");
-        if(life==LIFE_LIVE) return &throws[i];
+        if(life==LIFE_LIVE || life==LIFE_DETACHED) return &throws[i];
     }
     return NULL;
 }
@@ -347,7 +376,7 @@ static void action_post(DK2ML_Regs *r,void *user) {
         THROW_TRACE("track action=%u rejected: missing or empty item slot=%u",U(a,0x10),slot);
         return;
     }
-    for(unsigned i=0;i<64;i++) if(!action_live(&throws[i])) {
+    for(unsigned i=0;i<64;i++) if(!tracking_live(&throws[i])) {
         if(throws[i].human) {
             trace_observe(&throws[i],"reuse");
             THROW_TRACE("discard action=%u human=%u reason=slot reuse replacement=%u released=%d",
@@ -356,7 +385,7 @@ static void action_post(DK2ML_Regs *r,void *user) {
         throws[i]=(Throw){.human=h,.action=a,.item=item,.human_id=U(h,0x10),
             .action_id=U(a,0x10),.first_command=first,.end_command=tail,
             .slot=slot,.initial_count=U(item,0x3c),
-            .initial_position=V(h,0x6c),
+            .initial_position=V(h,0x6c),.command_target=V(command(h,first+2),0x1c),
             .resume_running=(r->scratch[3]&START_FROM_RUN)!=0,
             .stationary_start=(r->scratch[3]&START_STATIONARY)!=0,.angled=angled,
             .movement_allowed=(r->scratch[3]&START_NO_MOVEMENT)==0,
@@ -372,14 +401,16 @@ static void action_post(DK2ML_Regs *r,void *user) {
 
 static bool own_queue(const Throw *t) {
     uint32_t head=U(t->human,0x121c);
-    return U(t->human,0x1218)==t->end_command &&
-           head-t->first_command < t->end_command-t->first_command;
+    if(U(t->human,0x1218)==t->end_command)
+        return head-t->first_command < t->end_command-t->first_command;
+    return throw_life(t)==LIFE_DETACHED;
 }
 
 static bool room_before_next_action(const Throw *t) {
     uintptr_t h=t->human,list=P(h,0x1530);
     uint32_t count=U(h,0x1538), index=U(h,0x15c);
-    if(!list || !count || count>256 || P(list,0)!=t->action) return false;
+    if(!count) return throw_life(t)==LIFE_DETACHED;
+    if(!list || count>256 || P(list,0)!=t->action) return false;
     bool first_pending=true;
     for(uint32_t i=1;i<count;i++) {
         uintptr_t next=P(list,i*8);
@@ -406,7 +437,9 @@ static ThrowWalkGate throw_walk_gate(const Throw *t) {
     /* Same short-circuit order as the movement eligibility policy. */
     if(!t) return WALK_NO_TRACK;
     if(!t->movement_allowed) return WALK_DISABLED;
-    if(U(t->action,0x174)!=0) return WALK_SYNC;
+    ThrowLife life=throw_life(t);
+    if(life!=LIFE_LIVE && life!=LIFE_DETACHED) return WALK_NO_TRACK;
+    if(life==LIFE_LIVE && U(t->action,0x174)!=0) return WALK_SYNC;
     if(!own_queue(t)) return WALK_QUEUE;
     if(U(t->human,0x15c)>=U(t->human,0x180)) return WALK_NO_PATH;
     if(!room_before_next_action(t)) return WALK_NEXT_ACTION;
@@ -462,7 +495,7 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     /* Do not let Run retype the exact live throw. Its identity is already
        checked by find_throw. Require an available route and owned commands
        for the less precise match against a potential waypoint on the body. */
-    bool defer=t && t->movement_allowed && !t->wait_for_detonation &&
+    bool defer=t && action_live(t) && t->movement_allowed && !t->wait_for_detonation &&
                t->human_id==owner && U(t->action,0x174)==0 &&
                (active_throw || (body_potential && t->stationary_start &&
                                  own_queue(t) && U(h,0x15c)<U(h,0x180)));
@@ -705,7 +738,7 @@ static bool smart_query(SmartQuery *q,Throw *t) {
     if(!smart_native_available||!smart_common_slot||!server_slot||!*server_slot||
        *(const uint8_t *)(*server_slot+0x60a00)||
        *smart_common_slot!=*server_slot||!P(*server_slot,0x10)||
-       !action_live(t)||!own_queue(t)||t->slot>=27)return false;
+       !tracking_live(t)||!own_queue(t)||t->slot>=27)return false;
     uintptr_t h=t->human,item=t->item;
     q->failure="inventory identity";
     if(!P(h,0)||P(P(h,0),8)!=human_type||P(h,0x12c0+t->slot*8)!=item||
@@ -878,7 +911,7 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
             continue;
         }
         trace_observe(t,"release");
-        if(!action_live(t)) {
+        if(!tracking_live(t)) {
             THROW_TRACE("release bypass action=%u human=%u reason=%s",t->action_id,t->human_id,life_name(throw_life(t)));
             continue;
         }
@@ -963,7 +996,7 @@ static int finish_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     uintptr_t a=r->rcx,h=find_human(U(a,0x16c));
     Throw *t=h?find_throw(h):NULL;
-    if(!t || t->action!=a) {
+    if(!t || !action_live(t) || t->action!=a) {
         if(api && api->Log) for(unsigned i=0;i<64;i++) {
             Throw *old=&throws[i];
             if(old->human && old->action_id==U(a,0x10) && old->human_id==U(a,0x16c))
@@ -1230,6 +1263,7 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     if(version!=112 && version!=113 && version!=114) return 1;
     bool modern=version>=113;
     bool v114b=gameplay_is_114_b(api);
+    path_replacement_supported=v114b;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
     image=camera-(modern?(v114b?0x187f60:version==114?0x1924d0:0x1920e0):0x187f70);
