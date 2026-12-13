@@ -153,26 +153,30 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  }
  return *count>initial_count;
 }
-// The native player wheel exposes these existing controls separately from the
-// action-button array. The NPC branch skips that part of the player builder.
-static void show_npc_path_controls(void){
- if(!api||!api->GuiFind||!api->GuiShow||!gui_slot)return;
+// Mirror the native player builder's deletion selection (114-B 0xfc3fe,
+// 0xfc6f6..0xfc74d, 0xfce02). Register the native static button in the
+// existing radial-layout array; the game's layout pass positions/shows it.
+static void append_npc_path_control(uintptr_t human,uintptr_t waypoint,void **buttons,int *count){
+ if(!api||!api->GuiFind||!gui_slot||!buttons||!count||*count<0||*count>=16)return;
  uintptr_t gui=ptr(gui_slot),wheel=gui?ptr(gui+8):0;
  if(!wheel)return;
- const char *names[]={"delete_path","delete_waypoint"};
- for(unsigned i=0;i<sizeof names/sizeof *names;i++){
-  void *item=api->GuiFind((void*)wheel,names[i]);
-  if(item)api->GuiShow(item,1);
- }
+ int action=integer(waypoint+0x1f0);
+ int path_count=integer(human+0xdc8);
+ bool has_remaining=path_count>0&&integer(human+0xda4)<path_count;
+ const char *name=action==0xd||action==0xe?"delete_path":
+                  action!=0?"delete_waypoint":
+                  has_remaining?"delete_path":"delete_path_disabled";
+ void *item=api->GuiFind((void*)wheel,name);
+ if(item)buttons[(*count)++]=item;
 }
 /* B's main button array has 16 slots; resolve the owner by native ID. */
 bool hvt_subject_wheel_114_b(uintptr_t waypoint,void *context,void **buttons,int *count){
- if(!waypoint||!count||*count<0||*count>12)return false;
+ if(!waypoint||!count||*count<0||*count>11)return false;
  unsigned id=(unsigned)integer(waypoint+0x220);
  uintptr_t client=ptr(client_slot),human=client&&id>0&&id<12000?ptr(client+0x2e8+8*(uintptr_t)id):0;
  if(!human||(unsigned)integer(human+0x10)!=id)return false;
  bool accepted=hvt_subject_wheel(human,context,buttons,count);
- if(accepted)show_npc_path_controls();
+ if(accepted)append_npc_path_control(human,waypoint,buttons,count);
  return accepted;
 }
 static int default_action_pre(DK2ML_Regs *regs,void *user){

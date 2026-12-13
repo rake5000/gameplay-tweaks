@@ -95,16 +95,19 @@ static void *fake_create_waypoint_button(void *context,const void *row,int varia
  assert(variant==0);
  return (void*)(uintptr_t)action;
 }
-static unsigned delete_shows,delete_calls;
+enum { path_button=0x101, waypoint_button=0x102, disabled_path_button=0x103 };
+static unsigned delete_lookups,delete_calls;
 static void *fake_delete_find(void *wheel,const char *name){
  assert(wheel==(void*)0x1234);
- if(!strcmp(name,"delete_path"))return (void*)1;
- if(!strcmp(name,"delete_waypoint"))return (void*)2;
+ delete_lookups++;
+ if(!strcmp(name,"delete_path"))return (void*)path_button;
+ if(!strcmp(name,"delete_waypoint"))return (void*)waypoint_button;
+ if(!strcmp(name,"delete_path_disabled"))return (void*)disabled_path_button;
  assert(0);return NULL;
 }
 static void fake_delete_show(void *item,int show){
- assert((item==(void*)1||item==(void*)2)&&show==1);
- delete_shows|=(unsigned)(uintptr_t)item;
+ (void)item;(void)show;
+ assert(0); // Visibility belongs to the native radial layout pass.
 }
 static void fake_delete_path(void *human,int index,float x,float z){
  assert(index==0&&x==3.0f&&z==7.0f);delete_calls++;
@@ -427,24 +430,42 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  DK2ML_API gui_api={0};gui_api.GuiFind=fake_delete_find;gui_api.GuiShow=fake_delete_show;
  const DK2ML_API *old_api=api;uintptr_t old_gui_slot=gui_slot,gui_data[2]={0,0x1234},gui=(uintptr_t)gui_data;
  api=&gui_api;gui_slot=(uintptr_t)&gui;
- int count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
- assert(delete_shows==3);delete_shows=0;
- assert(exercise_wheel_114_b(menu_wp,1)==3);
- setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)0x31);
- assert(exercise_wheel_114_b(menu_wp,1)==4&&delete_shows==3);delete_shows=0;
+ int old_path_count=integer(ch+0xdc8),old_path_cursor=integer(ch+0xda4);
+ setint(ch+0xdc8,0);setint(ch+0xda4,0);
+ int count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4);
+ assert(buttons[3]==(void*)disabled_path_button&&delete_lookups==1);
+ assert(exercise_wheel_114_b(menu_wp,1)==4);
+ // Ordinary path context selects enabled/disabled deletion by native remaining-path rule.
+ setint(ch+0xdc8,20);count=1;
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)path_button);
+ setint(ch+0xda4,20);count=1;
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)disabled_path_button);
+ setint(ch+0xda4,0);
+ // A nonempty waypoint selects individual deletion, except native path-action contexts.
+ const int actions[]={8,9,0xd,0xe};
+ for(unsigned i=0;i<sizeof actions/sizeof *actions;i++){
+  setint((uintptr_t)menu_wp+0x1f0,actions[i]);count=1;
+  assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&
+         buttons[3]==(void*)(uintptr_t)(i<2?waypoint_button:path_button));
+ }
+ setint((uintptr_t)menu_wp+0x1f0,0);
+ setint(t+0x100,2);count=1;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==5&&buttons[3]==(void*)0x31&&buttons[4]==(void*)path_button);
+ assert(exercise_wheel_114_b(menu_wp,1)==5);
  // Both native rows are available; the hostage self wheel must never use 0x2d.
  setint(image+layout->waypoint_count,4);count=1;
- assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==3);
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==4&&buttons[3]==(void*)path_button);
  setint(image+layout->waypoint_count,5);
  setptr((uintptr_t)leader,ptr(ch));setptr((uintptr_t)leader+0x20,(uintptr_t)leader_template);healthy((uintptr_t)leader);
  setptr(c+0x2e8+43*8,(uintptr_t)leader);setint(ch+0xf18,43);count=1;
- assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==5&&buttons[3]==(void*)0x30&&buttons[4]==(void*)0x31);
- assert(exercise_wheel_114_b(menu_wp,1)==5);
+ assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==6&&buttons[3]==(void*)0x30&&buttons[4]==(void*)0x31&&buttons[5]==(void*)path_button);
+ assert(exercise_wheel_114_b(menu_wp,1)==6);
+ count=11;assert(hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==16&&buttons[15]==(void*)path_button);
  setint(ch+0xf18,old_leader);setptr(c+0x2e8+43*8,old_leader_entry);
- count=13;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==13);
+ count=12;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==12);
  assert(exercise_wheel_114_b(menu_wp,13)==0x1234);
- delete_shows=0;
- setint((uintptr_t)menu_wp+0x220,43);count=1;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==1&&!delete_shows);
+ delete_lookups=0;
+ setint((uintptr_t)menu_wp+0x220,43);count=1;assert(!hvt_subject_wheel_114_b((uintptr_t)menu_wp,(void*)1,buttons,&count)&&count==1&&!delete_lookups);
+ setint(ch+0xdc8,old_path_count);setint(ch+0xda4,old_path_cursor);
  api=old_api;gui_slot=old_gui_slot;
  // A first manual drag replaces an AI path; later edits preserve player geometry.
  setint(t+0x100,3);setint(sh+0x138,3);setbyte(sh+0x1520,1);
