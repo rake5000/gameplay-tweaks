@@ -13,7 +13,6 @@
 GT_Hotkey *gt_active_capture;
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "smart_throws.h"
-#include "ares_fire_pose.h"
 
 enum { ACTION_THROW=23, ACTION_SPRINT=8, STAND=1, CROUCH=0x20, SPRINT=0x40 };
 enum { START_FROM_RUN=1, START_STATIONARY=2, START_ANGLED=4, START_NO_MOVEMENT=8, START_WAIT=16, START_SMART=32 };
@@ -73,9 +72,6 @@ static Throw throws[64];
 static _Thread_local uintptr_t entering_from_run;
 static _Thread_local uintptr_t entering_from_movement;
 static _Thread_local uintptr_t moving_throw_client;
-extern uint32_t gameplay_suppression_trace_action(uintptr_t human,uintptr_t action_type);
-static uintptr_t (*load_fire_model)(const char *);
-static _Thread_local uintptr_t suppression_client;
 
 #define U(p,o) (*(uint32_t *)((p)+(o)))
 #define P(p,o) (*(uintptr_t *)((p)+(o)))
@@ -476,100 +472,10 @@ static int defer_body_run_pre(DK2ML_Regs *r,void *user) {
     return DK2ML_SKIP_ORIGINAL;
 }
 
-/* 114-B: static LoadModel(const char *) uses the native model cache. */
-static bool bind_fire_pose(void) {
-    uintptr_t fn=(uintptr_t)api->ResolveSymbol("CModelLibrary::LoadModel");
-    if(fn!=image+0x23c790 ||
-       api->GetFieldOffset("Human_Client","m_moveSpeed")!=0x35c ||
-       api->GetFieldOffset("KHM::CAnimationManager","m_skeleton")!=0 ||
-       api->GetFieldOffset("KHM::sSkeleton","nodes")!=8 ||
-       api->GetFieldOffset("KHM::sSkeletonNode","sNodeName")!=0x60 ||
-       api->GetFieldOffset("KHM::sModelDefinition","pAnimation")!=0xa8 ||
-       api->GetFieldOffset("KHM::sAnimation","numNodeFrames")!=12 ||
-       api->GetFieldOffset("KHM::sRunningAnimation","pAnim")!=0x38)return false;
-    load_fire_model=(void *)fn;
-    return true;
-}
-
-/* Map-lifetime cache: data is plugin-owned, not a modified native asset.
-   No eviction while a nested blend might still be reading an entry. */
-typedef struct FirePose {
-    const KhmAnimation *original,*stock;
-    int8_t map[ARES_MAX_NODES];
-    KhmAnimation anim;
-    KhmTransform transforms[ARES_MAX_NODES*ARES_FRAMES];
-} FirePose;
-static _Thread_local FirePose fire_poses[16];
-static unsigned fire_pose_generation;
-static _Thread_local unsigned fire_pose_cache_generation;
-static const KhmAnimation *remapped_fire_pose(uintptr_t manager,const KhmAnimation *original) {
-    int8_t map[ARES_MAX_NODES];unsigned nodes;
-    if(!ares_fire_layout(manager,map,&nodes))return NULL;
-    if(fire_pose_cache_generation!=fire_pose_generation) {
-        memset(fire_poses,0,sizeof fire_poses);
-        fire_pose_cache_generation=fire_pose_generation;
-    }
-    /* The native model library owns its cached assets for this map. */
-    FirePose *free_pose=NULL;
-    for(unsigned i=0;i<sizeof(fire_poses)/sizeof(*fire_poses);i++) {
-        FirePose *p=&fire_poses[i];
-        if(!p->original) {if(!free_pose)free_pose=p;continue;}
-        if(p->original==original && p->anim.numNodes==(int32_t)nodes &&
-           !memcmp(p->map,map,sizeof map))return &p->anim;
-    }
-    if(!free_pose)return NULL;
-    uintptr_t model=load_fire_model("data/animations/khm/rifle/fire_aim.khm");
-    const KhmAnimation *stock=model?(const KhmAnimation *)P(model,0xa8):NULL;
-    FirePose *p=free_pose;
-    if(!ares_fire_build(&p->anim,p->transforms,original,stock,map,nodes))return NULL;
-    p->original=original;p->stock=stock;memcpy(p->map,map,sizeof map);
-    return &p->anim;
-}
-
-typedef struct FireSample {uintptr_t clip,anim;} FireSample;
-/* The other three scratch words belong exclusively to Moving Throws. */
-static _Thread_local FireSample fire_samples[8];
-static bool fire_pose_logged;
-static void sample_fire_pose(DK2ML_Regs *r,uintptr_t manager) {
-    uintptr_t client=suppression_client;
-    if(!load_fire_model || !client || !manager || manager!=P(client,0x178))return;
-    if(!(*(const float *)(client+0x35c)>0))return;
-    uintptr_t clips=P(manager,0x6c48),clip=0;
-    uint32_t count=U(manager,0x6c50);
-    if(!clips)return;
-    for(uint32_t i=0;i<count;i++) {
-        uintptr_t candidate=P(clips,(uintptr_t)i*8);
-        if(candidate && !strcmp((const char *)candidate,"longBarrel_aim")) {
-            clip=candidate;break;
-        }
-    }
-    if(!clip)return;
-    FireSample *s=NULL;
-    for(unsigned i=0;i<sizeof(fire_samples)/sizeof(*fire_samples);i++) {
-        if(fire_samples[i].clip==clip)return; /* Already substituted by outer call. */
-        if(!s && !fire_samples[i].clip)s=&fire_samples[i];
-    }
-    if(!s)return;
-    const KhmAnimation *original=(const KhmAnimation *)P(clip,0x38);
-    if(!original || original->numNodes!=ARES_SOURCE_NODES ||
-       original->numNodeFrames!=ARES_FRAMES)return;
-    const KhmAnimation *pose=remapped_fire_pose(manager,original);
-    if(!pose)return;
-    if(!fire_pose_logged && api && api->Log) {
-        fire_pose_logged=true;
-        api->Log("SUPPRESSION-POSE applied remapped longBarrel_aim human=%u nodes=%d propR=%u",
-                 U(client,0x10),pose->numNodes,U(manager,0x4220));
-    }
-    s->clip=clip;s->anim=(uintptr_t)original;
-    r->scratch[3]=(uintptr_t)s;
-    P(clip,0x38)=(uintptr_t)pose;
-}
 static int client_update_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=moving_throw_client;
-    r->scratch[1]=suppression_client;
     moving_throw_client=0;
-    suppression_client=0;
     uintptr_t client=r->rcx;
     if(!client) return DK2ML_CALL_ORIGINAL;
     uint32_t owner=U(client,0x10);
@@ -582,8 +488,6 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
     }
     uintptr_t human=find_human(owner);
     if(!human) return DK2ML_CALL_ORIGINAL;
-    if(load_fire_model && run_client_slot && gameplay_suppression_trace_action(human,action_server_type))
-        suppression_client=client;
     if(verbose_trace && api && api->Log) for(unsigned i=0;i<64;i++)
         if(throws[i].human && throws[i].human_id==owner) trace_observe(&throws[i],"client");
     if(refresh_waypoint_visuals && gameplay_hvt_local_session()) {
@@ -608,15 +512,12 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
 static void client_update_post(DK2ML_Regs *r,void *user) {
     (void)user;
     moving_throw_client=r->scratch[0];
-    suppression_client=r->scratch[1];
 }
 
 static int blend_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     r->scratch[0]=0;
     uintptr_t manager=r->rcx;
-    r->scratch[3]=0;
-    sample_fire_pose(r,manager);
     if(!moving_throw_client || manager!=P(moving_throw_client,0x178))
         return DK2ML_CALL_ORIGINAL;
     const char *gait=(const char *)(moving_throw_client+0x100c);
@@ -652,12 +553,6 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
 
 static void blend_post(DK2ML_Regs *r,void *user) {
     (void)user;
-    FireSample *s=(FireSample *)r->scratch[3];
-    if(s) {
-        P(s->clip,0x38)=s->anim;
-        s->clip=0;
-        r->scratch[3]=0;
-    }
     uintptr_t clips=r->scratch[0];
     if(!clips) return;
     P(clips,0)=r->scratch[1];
@@ -1143,8 +1038,6 @@ static void reset(const DK2ML_Event *event,void *user) {
         THROW_TRACE("discard action=%u human=%u reason=map reset released=%d checks=%u allowed=%u",
                     throws[i].action_id,throws[i].human_id,throws[i].released,throws[i].trace_checks,throws[i].trace_allowed);
     memset(throws,0,sizeof(throws));
-    fire_pose_logged=false;
-    ++fire_pose_generation;
 }
 static void save_movement(void) {
     if(!config[0])return;
@@ -1416,11 +1309,6 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     if(api->Log)api->Log("Smart Throws: native trajectory=%s shared budget=%s",
         smart_native_available?"ready":"unavailable",gameplay_smart_budget_available?"ready":"unavailable");
     inline_clip_names=modern;
-    load_fire_model=NULL;
-    if(v114b) {
-        bool ready=bind_fire_pose();
-        if(api->Log)api->Log("Moving Suppression: ARES fire pose %s",ready?"ready":"unavailable");
-    }
     clip_mask_offset=modern?0x40:0x18;
     clip_additive_offset=modern?0x78:0x50;
     if(modern &&

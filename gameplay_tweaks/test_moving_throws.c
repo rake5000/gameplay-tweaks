@@ -11,10 +11,6 @@ uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type) 
     return 0;
 }
 void gameplay_contact_toggle_notice(const char *message) { (void)message; }
-static uint32_t test_suppression_action;
-uint32_t gameplay_suppression_trace_action(uintptr_t human,uintptr_t action_type){
-    assert(human && action_type);return test_suppression_action;
-}
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>
@@ -31,98 +27,6 @@ static void init_entity_types(uintptr_t human,uintptr_t action) {
 static void test_log(const char *format,...) { (void)format; }
 static void test_refresh(void *waypoint) { (void)waypoint; assert(false); }
 
-static uintptr_t stock_model;
-static unsigned fire_loads;
-static uintptr_t test_load_model(const char *path) {
-    assert(!strcmp(path,"data/animations/khm/rifle/fire_aim.khm"));
-    ++fire_loads;return stock_model;
-}
-static void test_fire_pose(void) {
-    uintptr_t c=(uintptr_t)calloc(1,0x1100),m=(uintptr_t)calloc(1,0x6c60);
-    assert(c && m);
-    uintptr_t model[24]={0},running[16]={0},other[16]={0};
-    static KhmTransform source[54*31],stock[44*6];
-    KhmAnimation src={source,54,31,33.333f},dst={stock,44,6,33.333f};
-    uintptr_t a=(uintptr_t)running,b=(uintptr_t)other,clips[3]={b,0,a};
-    stock_model=(uintptr_t)model;load_fire_model=test_load_model;suppression_client=c;
-    P(c,0x178)=m;*(float *)(c+0x35c)=1;
-    U(m,0)=54;P(m,0x6c48)=(uintptr_t)clips;U(m,0x6c50)=3;
-    /* Real animation-only model: bone and helper arrays are absent. */
-    P(stock_model,0xa8)=(uintptr_t)&dst;
-    for(unsigned i=0;i<54*31;i++) {
-        source[i].qRot[3]=1;source[i].vTrans[0]=(float)i;
-    }
-    for(unsigned i=0;i<44*6;i++) {
-        stock[i].qRot[3]=1;stock[i].vTrans[0]=(float)i;
-        stock[i].vScale[0]=1;
-    }
-    /* Test shortest-arc interpolation and exact endpoint retention. */
-    stock[1].qRot[3]=-1;stock[1].vScale[0]=2;
-    strcpy((char *)a,"longBarrel_aim");P(a,0x38)=(uintptr_t)&src;
-    *(float *)(a+0x5c)=1000;*(float *)(a+0x60)=33.333f;U(a,0x68)=31;
-    for(unsigned i=43;i<54;i++)
-        strcpy((char *)(m+8+i*0xa8+0x60),ares_helpers[i-43]);
-    U(m,0x4220)=45;
-    DK2ML_Regs outer={.rcx=m},inner={.rcx=m};
-    for(unsigned i=0;i<5;i++) {
-        U(m,0)=i==0?43:54;dst.numNodeFrames=i==1?5:6;
-        suppression_client=i==2?0:c;*(float *)(c+0x35c)=i==3?0:1;
-        strcpy((char *)a,i==4?"rifle_character_fire":"longBarrel_aim");
-        blend_pre(&outer,NULL);assert(!outer.scratch[3] && P(a,0x38)==(uintptr_t)&src);
-        blend_post(&outer,NULL);
-    }
-    strcpy((char *)a,"longBarrel_aim");memcpy(other,running,sizeof running);
-    strcpy((char *)b,"rifle_character_walk_aim_r");
-    fire_loads=0;
-    blend_pre(&outer,NULL);
-    assert(!outer.scratch[0] && outer.scratch[3]);
-    KhmAnimation *pose=(KhmAnimation *)P(a,0x38);
-    assert(pose!=&src && pose->numNodes==54 && pose->numNodeFrames==31);
-    assert(pose->frameDurationMs==src.frameDurationMs);
-    assert(U(a,0x68)==31 && *(float *)(a+0x60)==33.333f);
-    assert(pose->pNodeTransforms[3].qRot[3]>0.999f);
-    assert(pose->pNodeTransforms[3].vScale[0]==1.5f);
-    assert(pose->pNodeTransforms[45*31+30].vTrans[0]==stock[43*6+5].vTrans[0]);
-    assert(!memcmp(pose->pNodeTransforms+43*31,source+43*31,31*sizeof(*source)));
-    assert(!memcmp(pose->pNodeTransforms+44*31,source+44*31,31*sizeof(*source)));
-    *(float *)(a+0x58)=42;
-    /* Same layout/cache, different nested clip and independent restoration. */
-    strcpy((char *)b,"longBarrel_aim");clips[0]=b;clips[1]=0;clips[2]=0;
-    U(m,0x6c50)=1;
-    blend_pre(&inner,NULL);
-    assert(inner.scratch[3] && inner.scratch[3]!=outer.scratch[3]);
-    assert(P(b,0x38)==(uintptr_t)pose && fire_loads==1);
-    blend_post(&inner,NULL);assert(P(b,0x38)==(uintptr_t)&src && P(a,0x38)==(uintptr_t)pose);
-    blend_post(&outer,NULL);assert(P(a,0x38)==(uintptr_t)&src && U(a,0x68)==31 &&
-        *(float *)(a+0x60)==33.333f && *(float *)(a+0x58)==42);
-    /* Layouts omitting shield and/or Prop_L move Prop_R to 44 or 43. */
-    for(unsigned prop=43;prop<=44;prop++) {
-        unsigned n=52+prop-43;
-        U(m,0)=n;U(m,0x4220)=prop;
-        for(unsigned i=43;i<n;i++)
-            strcpy((char *)(m+8+i*0xa8+0x60),ares_helpers[i-43+54-n]);
-        blend_pre(&outer,NULL);assert(outer.scratch[3]);
-        KhmAnimation *p=(KhmAnimation *)P(b,0x38);
-        assert(p->numNodes==(int32_t)n && p!=pose);
-        assert(p->pNodeTransforms[prop*31+30].vTrans[0]==stock[43*6+5].vTrans[0]);
-        assert(!memcmp(p->pNodeTransforms+(n-1)*31,source+53*31,31*sizeof(*source)));
-        blend_post(&outer,NULL);assert(P(b,0x38)==(uintptr_t)&src);
-    }
-    /* Native base-pose fill can handle a missing trailing helper only. */
-    U(m,0)=55;U(m,0x4220)=45;
-    for(unsigned i=43;i<54;i++)
-        strcpy((char *)(m+8+i*0xa8+0x60),ares_helpers[i-43]);
-    strcpy((char *)(m+8+54*0xa8+0x60),"vest_back_m320");
-    blend_pre(&outer,NULL);assert(outer.scratch[3] && P(b,0x38)==(uintptr_t)pose);
-    blend_post(&outer,NULL);
-    strcpy((char *)(m+8+48*0xa8+0x60),"vest_back_m320");
-    blend_pre(&outer,NULL);assert(!outer.scratch[3] && P(b,0x38)==(uintptr_t)&src);
-    blend_post(&outer,NULL);
-    ++fire_pose_generation;
-    load_fire_model=NULL;suppression_client=0;stock_model=0;
-    free((void *)m);free((void *)c);
-    puts("PASS: ARES 31-frame remap, helper tracks, prop indices, cache and nested pAnim restoration");
-}
 static void test_client_transition(void) {
     uintptr_t client=(uintptr_t)calloc(1,0x60a08), server=(uintptr_t)calloc(1,0x60a08);
     uintptr_t client_human[3]={0}, human[3]={0}, action[3]={0};
@@ -493,7 +397,6 @@ static void test_smart_policy(void) {
 }
 int main(void) {
     test_client_transition();
-    test_fire_pose();
     test_smart_policy();
     test_throw_mode_migration();
     test_throw_dropdown();
