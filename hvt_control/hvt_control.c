@@ -31,7 +31,8 @@ static const HvtLayout layout_114={114,0x13cf650,0x807a84,0x10658a8,0x10658b0,0x
 static const HvtLayout layout_114_b={114,0x13acc68,0x7e4a74,0x1042b18,0x1042b20,0x10583c,0xfe300,0xfb020};
 static const HvtLayout *layout=&layout_112;
 static uintptr_t image;
-static uintptr_t client_slot,server_slot,input_slot;
+static uintptr_t client_slot,server_slot,input_slot,gui_slot;
+static void (*native_delete_path)(void*,int,float,float);
 static uintptr_t client_type,server_type;
 void *hvt_wheel_done;
 typedef void *(*create_button_fn)(void *,const void *,int,const void *);
@@ -87,6 +88,7 @@ typedef struct {uintptr_t human;unsigned id;bool active;} DirectOrder;
 static DirectOrder direct_orders[512];
 static uintptr_t direct_map,direct_server;
 static unsigned char direct_load;
+static SRWLOCK direct_lock=SRWLOCK_INIT;
 static bool rd(uintptr_t p,void*out,size_t n){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
 static uintptr_t ptr(uintptr_t p){uintptr_t v=0;rd(p,&v,8);return v;}
 static int integer(uintptr_t p){int v=0;rd(p,&v,4);return v;}
@@ -151,13 +153,27 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  }
  return *count>initial_count;
 }
+// The native player wheel exposes these existing controls separately from the
+// action-button array. The NPC branch skips that part of the player builder.
+static void show_npc_path_controls(void){
+ if(!api||!api->GuiFind||!api->GuiShow||!gui_slot)return;
+ uintptr_t gui=ptr(gui_slot),wheel=gui?ptr(gui+8):0;
+ if(!wheel)return;
+ const char *names[]={"delete_path","delete_waypoint"};
+ for(unsigned i=0;i<sizeof names/sizeof *names;i++){
+  void *item=api->GuiFind((void*)wheel,names[i]);
+  if(item)api->GuiShow(item,1);
+ }
+}
 /* B's main button array has 16 slots; resolve the owner by native ID. */
 bool hvt_subject_wheel_114_b(uintptr_t waypoint,void *context,void **buttons,int *count){
  if(!waypoint||!count||*count<0||*count>12)return false;
  unsigned id=(unsigned)integer(waypoint+0x220);
  uintptr_t client=ptr(client_slot),human=client&&id>0&&id<12000?ptr(client+0x2e8+8*(uintptr_t)id):0;
  if(!human||(unsigned)integer(human+0x10)!=id)return false;
- return hvt_subject_wheel(human,context,buttons,count);
+ bool accepted=hvt_subject_wheel(human,context,buttons,count);
+ if(accepted)show_npc_path_controls();
+ return accepted;
 }
 static int default_action_pre(DK2ML_Regs *regs,void *user){
  (void)user;
@@ -193,7 +209,11 @@ int hvt_arrest_duplicate_type(uintptr_t existing,uintptr_t request){
 }
 static void refresh_direct_context(void){
  uintptr_t server=ptr(server_slot),map=ptr(server+0x28);unsigned char load=byte(server+0x7e218);
- if(server!=direct_server||map!=direct_map||load!=direct_load){memset(direct_orders,0,sizeof direct_orders);memset(control_records,0,sizeof control_records);direct_server=server;direct_map=map;direct_load=load;}
+ if(server!=direct_server||map!=direct_map||load!=direct_load){
+  AcquireSRWLockExclusive(&direct_lock);
+  memset(direct_orders,0,sizeof direct_orders);memset(control_records,0,sizeof control_records);direct_server=server;direct_map=map;direct_load=load;
+  ReleaseSRWLockExclusive(&direct_lock);
+ }
 }
 static ControlRecord* control_record(uintptr_t h,bool create){
  refresh_direct_context();uintptr_t brain=ptr(h+0x14c0);unsigned id=(unsigned)integer(h+0x10);ControlRecord *free_slot=NULL;
@@ -288,12 +308,14 @@ static bool has_direct_order(uintptr_t human){
 }
 static void set_direct_order(uintptr_t human,bool active){
  refresh_direct_context();unsigned id=(unsigned)integer(human+0x10);DirectOrder *free_slot=NULL;
+ AcquireSRWLockExclusive(&direct_lock);
  for(unsigned i=0;i<512;i++){
   DirectOrder *p=direct_orders+i;
-  if(p->active&&p->human==human&&p->id==id){if(!active)p->active=false;return;}
+  if(p->active&&p->human==human&&p->id==id){if(!active)p->active=false;ReleaseSRWLockExclusive(&direct_lock);return;}
   if(!p->active&&!free_slot)free_slot=p;
  }
  if(active&&free_slot)*free_slot=(DirectOrder){human,id,true};
+ ReleaseSRWLockExclusive(&direct_lock);
 }
 // MarkAsRescued sets runtime type 4 before calling CleanupForInactive. Let
 // native rescue finish all mission accounting and path cleanup; only release control.
@@ -320,6 +342,44 @@ static void deselect_rescued_hvt(void){
  if(client_hvt_rescued(h))native_change_selection((void*)input,NULL);
 }
 static bool direct_eligible(uintptr_t h){return installed&&server_subject(h)&&integer(h+0x138)==subject_type(h)&&health(h)>0&&(hostage_template(h)||civilian_template(h)||byte(h+0x151e))&&byte(h+0x1520)&&local_game();}
+// Read the server's published direct-order state without resetting its context
+// from the client input thread. Unknown contexts are deliberately ineligible.
+static bool client_ai_route(uintptr_t human){
+ if(!installed||layout!=&layout_114_b||!client_command_subject(human)||integer(human+0xd84)||integer(human+0xdc8)<=1)return false;
+ uintptr_t client=ptr(client_slot),server=ptr(server_slot);
+ if(ptr(client+0xfe318))return false;
+ unsigned id=(unsigned)integer(human+0x10);int index=integer(client+layout->client_index);
+ if(!id||id>=12000||index<0||index>=4||!((unsigned)integer(human+0x32c)&(1u<<(unsigned)index)))return false;
+ uintptr_t actor=arrest_entity(id);
+ if(!direct_eligible(actor)||subject_type(actor)!=subject_type(human))return false;
+ uintptr_t brain=ptr(actor+0x14c0);
+ if(!brain||ptr(brain+8)!=actor||integer(brain+0x10)!=1)return false;
+ bool ai=false;
+ AcquireSRWLockShared(&direct_lock);
+ if(server==direct_server&&ptr(server+0x28)==direct_map&&byte(server+0x7e218)==direct_load){
+  ai=true;
+  for(unsigned i=0;i<512;i++){
+   DirectOrder *o=direct_orders+i;
+   if(o->active&&o->human==actor&&o->id==id){ai=false;break;}
+  }
+ }
+ ReleaseSRWLockShared(&direct_lock);
+ return ai;
+}
+// Before StartPathEdit chooses main vs temporary branch, clear the obsolete
+// AI path through the native client command, not a server-side post-decode
+// mutation. The subsequent drag begins at the NPC's live position.
+static int path_edit_pre_114_b(DK2ML_Regs *regs,void *user){
+ (void)user;uintptr_t human=(uintptr_t)regs->rcx;
+ SightVec3 pos;
+ if(native_delete_path&&client_ai_route(human)&&rd(human+0x6c,&pos,sizeof pos)&&isfinite(pos.x)&&isfinite(pos.z)){
+  native_delete_path((void*)human,0,pos.x,pos.z);
+  regs->rdx=0;
+  DK2ML_SetArgFloat(regs,2,pos.x);
+  DK2ML_SetArgFloat(regs,3,pos.z);
+ }
+ return DK2ML_CALL_ORIGINAL;
+}
 static void prepare_direct_order(void*human){
  uintptr_t h=(uintptr_t)human;
  if(!direct_eligible(h))return;
@@ -341,7 +401,7 @@ void hvt_finish_follow_handoff(uintptr_t h,int first,int count,int mode){
  if((mode!=0&&mode!=2)||first<0||count<=0||!direct_eligible(h)||!has_direct_order(h))return;
  ControlRecord *r=control_record(h,false);
  if(!r||!r->follow_handoff||first>=integer(h+0x180))return;
- if(integer(h+0x15c)<first)*(int*)(h+0x15c)=first;
+ if((layout==&layout_114_b&&first==0)||integer(h+0x15c)<first)*(int*)(h+0x15c)=first;
  r->follow_handoff=false;
 }
 /* Only a tracked direct order's main path can complete a Follow handoff.
@@ -574,11 +634,16 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
   {"ActionWP_Client::GetDefaultAction",0x997c0},{"Human_Server::MakeControllable",0x2b7350},{"Trigger_VipRescued",0x2c97e0},
   {"sEye::Fill",0x2d0a40},{"CouldHumanSeeHuman",0x2d0c70},{"GameCommon::HasLineOfSight",0x2196a0},{"GameInput::ChangeSelection",0x12c820},
   {"CreateWaypointUIButton",0xfb020},{"Human_Client::IsPlayableHuman",0xba720},{"s_actionWPResources",0x1042b10},
-  {"GameGUI::OpenWaypointMenu",0xfde60},{"OpenWaypointMenu_Human",0xfd3b0},{"Human_Server::OnPlayerModifedPath",0x2bf550}
+  {"GameGUI::OpenWaypointMenu",0xfde60},{"OpenWaypointMenu_Human",0xfd3b0},{"Human_Server::OnPlayerModifedPath",0x2bf550},
+   {"g_pGameGUI",0x100de38},{"Human_Client::StartPathEdit",0xb7870},{"Human_Client::DeletePathFromIndexOnward",0xb7ba0}
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
   if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=base+symbols[i].rva)return false;
  static const unsigned char wheel_done[]={0x48,0x8b,0x85,0x60,2,0,0};
+  static const unsigned char edit_head[]={0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x50,0x8b,0x81,0xc8,0x0d,0,0};
+  static const unsigned char edit_call[]={0xe8,0xb6,0x5f,0xf8,0xff},delete_call[]={0xe8,0xc8,2,0,0};
+  if((before_hooks&&!matches(base+0xb7870,edit_head,sizeof edit_head))||
+     !matches(base+0x1318b5,edit_call,sizeof edit_call)||!matches(base+0xb78d3,delete_call,sizeof delete_call))return false;
  static const unsigned char wheel_begin[]={0x4c,0x89,0xb5,0x80,0,0,0,0xc7,0x44,0x24,0x60,1,0,0,0};
  static const unsigned char path_main[]={0x48,0x8d,0xb3,0x48,1,0,0},path_temp[]={0x48,0x8d,0xb3,0xa0,1,0,0};
  static const unsigned char path_tail[]={0x48,0x8b,0xbc,0x24,0x58,0x60,0,0};
@@ -603,6 +668,8 @@ static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
     !matches(base+0x2ac05d,rescue_type,sizeof rescue_type)||!matches(base+0x2ac06c,rescue_call,sizeof rescue_call)||
     !matches(base+0x2b70da,vip_tail,sizeof vip_tail)||!matches(base+0xfe908,menu_call,sizeof menu_call))return false;
  native_make=(make_fn)(base+0x2b7350);
+  gui_slot=base+0x100de38;
+  native_delete_path=(void(*)(void*,int,float,float))(base+0xb7ba0);
  hvt_native_vip_114_b=(void*)(base+0x2c97e0);
  hvt_wheel_done_114_b=(void*)(base+0xfea56);
  return true;
@@ -971,14 +1038,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.value=&limit_retention;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  if(api->PublishInterface("Rake5000.Settings.ControlHVTs",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 2;
- const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction","Human_Server::CmdEvacuate"};
- DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre,evacuate_pre};
- DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL,NULL};
+ const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction","Human_Server::CmdEvacuate","Human_Client::StartPathEdit"};
+ DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre,evacuate_pre,path_edit_pre_114_b};
+ DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL,NULL,NULL};
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
   // CleanupForInactive is inlined on 1.13; release is performed at the
   // validated rescue type assignment and the existing Update callback.
   if(layout->version>=113&&layout!=&layout_114_b&&i==6)continue;
-  if(i==8&&layout!=&layout_114_b)continue;
+  if(i>=8&&layout!=&layout_114_b)continue;
   void *target=api->ResolveSymbol(names[i]);
   if(!target){
    api->Log("NPC Control: could not resolve %s.",names[i]);
@@ -999,7 +1066,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
- if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and nine safe hooks ready.");
+ if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and ten safe hooks ready.");
  else if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
  return 0;
 }
