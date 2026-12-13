@@ -15,7 +15,19 @@ void gameplay_contact_toggle_notice(const char *message) {
     reload_notices++;
 }
 
-static unsigned reloads;
+static unsigned reloads,rejected;
+static bool reject_reload(void *human,void *command) {
+    assert(U32(command,0)==10 && U32(command,8)==0);
+    assert(U32(PTR(human,0x1398),0x2c)!=10);
+    ++rejected;
+    return true; /* Native command completed, but did not start a reload. */
+}
+static bool begin_guarded_reload(void *human,void *command) {
+    assert(U32(command,0)==10 && U32(command,8)==0);
+    assert(U32(PTR(human,0x1398),0x2c)==3);
+    U32(PTR(human,0x1398),0x2c)=10;
+    return true;
+}
 static bool begin_reload(void *human,void *command) {
     assert(U32(command,0)==10 && U32(command,8)==0);
     assert((U32(human,0x1fc)&0x21)==0x20);
@@ -62,9 +74,13 @@ int main(void) {
     U32(h,0x180)=31;
     assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
     U32(h,0x180)=105;
+    /* An active reload waypoint can have zero instantaneous movement
+       speed even though the trooper has a remaining crouch-walking route. */
     *(float *)(h+0x290)=0;
+    assert(crouch_walking_at_reload(h,a));
+    actions[0]=0;
     assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
-    *(float *)(h+0x290)=0.0014f;
+    actions[0]=a;
     U32(h,0x1218)=1;
     U32(h,0x318)=3;
     assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==0);
@@ -84,7 +100,7 @@ int main(void) {
     assert(end_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL);
     U32(item,0x2c)=5;
     assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20);
-    puts("114-B crouch reload: planned reload keeps crouch gait and route; stationary, parked and busy cases preserve native behavior.");
+    puts("PASS: planned crouch reload with zero instantaneous speed; exhausted route, wrong action and busy queue preserve native behavior.");
 
     /* Reproduce the 0.4.86-dev trace: native crouch, active reload, drained
        queue and a remaining route. Native must retain state 2 through end. */
@@ -106,6 +122,52 @@ int main(void) {
     assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !move.scratch[0]);
     assert(U32(h,0x1fc)==0 && U32(h,0x121c)==3 && U32(h,0x1218)==4);
     puts("PASS: native temporary crouch retains native reload and end ownership");
+    /* Native state 3 has already begun reloading. Release its own stop
+       and aim locks without issuing a duplicate reload. */
+    U32(a,0x188)=3;U32(h,0x1fc)=0x39;U32(item,0x2c)=10;
+    U32(h,0x121c)=U32(h,0x1218)=4;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
+    assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==1);
+    action_post(&waypoint,NULL);
+    assert(reloads==1 && U32(a,0x188)==CUSTOM_RELOAD && !(U32(h,0x1fc)&1));
+    assert(end_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL);
+    U32(item,0x2c)=5;U32(a,0x170)=0;
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20);
+    U32(a,0x170)=2;
+
+    /* A rejected synthetic crouch reload restores only the provisional
+       stop bit and lets native ActionReload and ActionReloadEnd run. */
+    U32(a,0x188)=0;U32(h,0x1fc)=0x21;process_reload=reject_reload;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    action_post(&waypoint,NULL);
+    assert(rejected==1 && U32(a,0x188)==0 && U32(h,0x1fc)==0x21);
+    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+
+    /* A guarded sprint reload that fails must not consume the waypoint
+       or replace it with a sprint. A successful one retains run intent. */
+    U32(h,0x1fc)=0x41;U32(h,0x204)=70;U32(item,0x2c)=3;
+    U32(h,0x1218)=5;U32(h,0x318+4*0x78)=23;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x121c)==5);
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    action_post(&waypoint,NULL);
+    assert(rejected==2 && U32(a,0x188)==0 && U32(a,0x13c)==1 &&
+           U32(h,0x1fc)==0x41 && U32(h,0x121c)==4 && U32(h,0x1218)==5);
+    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    process_reload=begin_guarded_reload;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x121c)==5);
+    assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==0);
+    action_post(&waypoint,NULL);
+    assert(U32(a,0x188)==CUSTOM_RELOAD && U32(a,0x13c)==8 &&
+           (U32(h,0x1fc)&0x40) && U32(item,0x2c)==10);
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !(U32(h,0x1fc)&0x40));
+    move_post(&move,NULL);
+    assert(U32(h,0x1fc)&0x40);
+    U32(item,0x2c)=5;
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !move.scratch[0] &&
+           (U32(h,0x1fc)&0x40));
+    puts("PASS: native state 3 adoption, rejected reload fallback and accepted guarded sprint reload");
+
     // Check action identity and inventory membership before reading weapon state.
     uintptr_t waypoint_vtable[]={0,123};
     PTR(a,0)=(uintptr_t)waypoint_vtable;

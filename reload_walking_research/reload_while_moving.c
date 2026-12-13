@@ -163,6 +163,8 @@ enum { TRACE_WAYPOINT, TRACE_TAKEOVER_PRE, TRACE_TAKEOVER_POST, TRACE_END,
 typedef struct ReloadTrace {
     uintptr_t human,item;
     uint32_t id,flags,weapon,head,tail,cmd[3],action,state,synthetic,active;
+    uint32_t route_index,route_count,first_action;
+    float speed,target_speed;
 } ReloadTrace;
 static ReloadTrace reload_trace_seen[64][TRACE_SITE_COUNT];
 static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
@@ -193,6 +195,16 @@ static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
     if(a && U32(a,0x16c)==id) {
         v.action=U32(a,0x10);v.state=U32(a,0x188);
     }
+    /* Speed and route are useful at decisions, but changing every movement
+       tick must not exhaust the existing bounded trace. */
+    if(site!=TRACE_MOVEMENT) {
+        v.route_index=U32(h,0x15c);v.route_count=U32(h,0x180);
+        v.speed=*(const float *)(h+0x290);v.target_speed=*(const float *)(h+0x298);
+        uintptr_t actions=PTR(h,0x1530);
+        uint32_t count=U32(h,0x1538);
+        if(actions && count && count<=256 && PTR(actions,0))
+            v.first_action=U32(PTR(actions,0),0x10);
+    }
     v.synthetic=(unsigned)reload_trace_synthetic;
     v.active=1;
     if(site==TRACE_MOVEMENT && v.weapon!=10 && !(v.flags&0x20)) v.active=0;
@@ -206,9 +218,10 @@ static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
     if(!memcmp(&seen[site],&v,sizeof v)) return;
     seen[site]=v;
     ++reload_trace_records;
-    api->Log("RELOAD-POSTURE %s enabled=%u synthetic=%u human=%u action=%u state=0x%x flags=0x%x weapon=%u queue=%u/%u cmds=%u,%u,%u",
+    api->Log("RELOAD-POSTURE %s enabled=%u synthetic=%u human=%u action=%u state=0x%x flags=0x%x weapon=%u queue=%u/%u cmds=%u,%u,%u route=%u/%u first=%u speed=%.6f target=%.6f",
              names[site],(unsigned)enabled,v.synthetic,id,v.action,v.state,
-             v.flags,v.weapon,v.head,v.tail,v.cmd[0],v.cmd[1],v.cmd[2]);
+             v.flags,v.weapon,v.head,v.tail,v.cmd[0],v.cmd[1],v.cmd[2],
+             v.route_index,v.route_count,v.first_action,(double)v.speed,(double)v.target_speed);
     if(reload_trace_records==RELOAD_TRACE_LIMIT)
         api->Log("RELOAD-POSTURE trace cap reached; restart mission for fresh trace");
 }
@@ -232,7 +245,7 @@ static bool has_route_to_walk(uintptr_t h) {
 static bool crouch_walking_at_reload(uintptr_t h,uintptr_t a) {
     if(!crouched_waypoint_reloads || !eligible_magazine(h) ||
        (U32(h,0x1fc)&0x60)!=0x20 || (U32(a,0x170)&3)!=2 ||
-       !has_route_to_walk(h) || !(*(const float *)(h+0x290)>0)) return false;
+       !has_route_to_walk(h)) return false;
     uintptr_t actions=PTR(h,0x1530);
     uint32_t count=U32(h,0x1538);
     return count>0 && count<=256 && actions && PTR(actions,0)==a;
@@ -376,20 +389,31 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
     uint32_t inherited_locks=state>=1 && state<=3 && U32(h,0x200)==0?(U32(h,0x1fc)&0x18):0;
     /* DoAction may already have set the stop flag for this waypoint.
        Start the magazine reload with the crouch gait still active. */
+    uint32_t stop=U32(h,0x1fc)&1u;
     if(crouch_walking) U32(h,0x1fc)&=~1u;
     uint32_t previous_flags=U32(h,0x1fc);
+    uintptr_t item=PTR(h,0x1398);
     trace_reload(TRACE_TAKEOVER_PRE,h,a);
-    bool previous_synthetic=reload_trace_synthetic;
-    reload_trace_synthetic=true;
-    process_reload((void *)h,command);
-    reload_trace_synthetic=previous_synthetic;
+    /* Native state 3 may already own a running magazine reload. Do not
+       submit a second command in that case. */
+    if(!magazine_reloading(h)) {
+        bool previous_synthetic=reload_trace_synthetic;
+        reload_trace_synthetic=true;
+        process_reload((void *)h,command);
+        reload_trace_synthetic=previous_synthetic;
+    }
+    /* Command completion is not reload acceptance (e.g. full magazine).
+       Leave the waypoint native unless the same magazine is reloading. */
+    if(PTR(h,0x1398)!=item || !magazine_reloading(h)) {
+        if(crouch_walking) U32(h,0x1fc)=(U32(h,0x1fc)&~1u)|stop;
+        trace_reload(TRACE_TAKEOVER_POST,h,a);
+        return DK2ML_CALL_ORIGINAL;
+    }
     if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
     trace_reload(TRACE_TAKEOVER_POST,h,a);
-    if(magazine_reloading(h)) {
-        release_retired_pie_view(h);watch_facing(h);
-        for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) facing_watch[i].reload_locks|=inherited_locks;
-    } else cleanup_native_reload_locks(h,inherited_locks);
+    release_retired_pie_view(h);watch_facing(h);
+    for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) facing_watch[i].reload_locks|=inherited_locks;
     if(resume_running) {
         /* Replace the completed reload action with a native running action.
            It keeps the engine's sprint-toggle/cancellation lifecycle alive.
