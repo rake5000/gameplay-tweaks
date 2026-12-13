@@ -15,7 +15,16 @@ void gameplay_contact_toggle_notice(const char *message) {
     reload_notices++;
 }
 
-static unsigned reloads,rejected;
+static unsigned reloads,rejected,stands;
+static void test_queue_crouch(void *human,bool crouch) {
+    assert(!crouch && (U32(human,0x1fc)&0x20));
+    assert(U32(PTR(human,0x1398),0x2c)!=10);
+    uint32_t tail=U32(human,0x1218);
+    assert(tail-U32(human,0x121c)<32);
+    U32(human,0x318+(tail&31)*0x78)=8;
+    U32(human,0x1218)=tail+1;
+    ++stands;
+}
 static bool reject_reload(void *human,void *command) {
     assert(U32(command,0)==10 && U32(command,8)==0);
     assert(U32(PTR(human,0x1398),0x2c)!=10);
@@ -102,26 +111,54 @@ int main(void) {
     assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20);
     puts("PASS: planned crouch reload with zero instantaneous speed; exhausted route, wrong action and busy queue preserve native behavior.");
 
-    /* Reproduce the 0.4.86-dev trace: native crouch, active reload, drained
-       queue and a remaining route. Native must retain state 2 through end. */
+    /* Native auto crouch: take over an already active reload, retain
+       crouch and movement, and issue one native stand only when it ends. */
     U32(a,0x188)=NATIVE_TEMP_CROUCH_RELOAD;
     U32(h,0x1fc)=0x39;U32(item,0x2c)=10;
     U32(h,0x121c)=U32(h,0x1218)=3;
-    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && !waypoint.scratch[0]);
-    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL); /* No restore binding. */
+    queue_crouch=test_queue_crouch;
+    assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
+    assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==1);
     action_post(&waypoint,NULL);
-    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
-    assert(reloads==1 && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD &&
-           U32(h,0x1fc)==0x39 && U32(h,0x121c)==3 && U32(h,0x1218)==3);
-    U32(item,0x2c)=5;
-    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
-    assert(end_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
-    assert(U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD && reloads==1);
-    /* Native standing and subsequent player orders remain untouched. */
-    U32(h,0x1fc)=0;U32(h,0x1218)=4;U32(h,0x318+3*0x78)=8;
-    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !move.scratch[0]);
-    assert(U32(h,0x1fc)==0 && U32(h,0x121c)==3 && U32(h,0x1218)==4);
-    puts("PASS: native temporary crouch retains native reload and end ownership");
+    assert(reloads==1 && U32(a,0x188)==CUSTOM_RELOAD &&
+           U32(h,0x121c)==3 && U32(h,0x1218)==3);
+    assert(end_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL);
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && U32(h,0x1fc)==0x20 && !stands);
+    /* A later non-stance order and an exhausted route must not lose
+       the temporary crouch restoration. Toggle-off must finish it too. */
+    U32(a,0x170)=0;
+    U32(h,0x318+3*0x78)=17;U32(h,0x121c)=U32(h,0x1218)=4;
+    U32(h,0x15c)=105;enabled=false;
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !stands);
+    /* Native restoration uses exit from state 10, not just state 5. */
+    U32(item,0x2c)=11;
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && stands==1);
+    assert(U32(h,0x1218)==5 && U32(h,0x318+4*0x78)==8);
+    assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && stands==1);
+    U32(h,0x1fc)=0;U32(h,0x121c)=5;
+    enabled=true;U32(h,0x15c)=31;U32(a,0x170)=2;
+
+    /* Subsequent intentional posture commands own the stance, even
+       when the command has already been consumed before movement. */
+    for(unsigned type=7;type<=8;type++) {
+        U32(a,0x188)=NATIVE_TEMP_CROUCH_RELOAD;U32(a,0x13c)=1;
+        U32(h,0x1fc)=0x39;U32(item,0x2c)=10;
+        assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
+        assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL);
+        action_post(&waypoint,NULL);
+        assert(end_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL);
+        uint32_t tail=U32(h,0x1218);
+        U32(h,0x318+(tail&31)*0x78)=type;
+        U32(h,0x1218)=U32(h,0x121c)=tail+1;
+        U32(h,0x1fc)=type==7?0x20:0;
+        assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && stands==1);
+        U32(item,0x2c)=5;U32(a,0x170)=0;
+        assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && stands==1);
+        assert(U32(h,0x1fc)==(type==7?0x20u:0u));
+        U32(a,0x170)=2;
+    }
+    puts("PASS: native temporary crouch moves, restores once and yields to newer stance orders");
     /* Native state 3 has already begun reloading. Release its own stop
        and aim locks without issuing a duplicate reload. */
     U32(a,0x188)=3;U32(h,0x1fc)=0x39;U32(item,0x2c)=10;

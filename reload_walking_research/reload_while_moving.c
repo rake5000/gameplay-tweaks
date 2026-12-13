@@ -27,6 +27,8 @@ static bool (*imgui_button_ex)(const char *,const RwmVec2 *,int);
 static bool (*imgui_button)(const char *,const RwmVec2 *);
 static char recovery_message[144];
 static bool (*process_reload)(void *, void *);
+/* 114-B ActionReload/ActionReloadEnd call this exact native stance queue. */
+static void (*queue_crouch)(void *,bool);
 /* Scoped to a native waypoint transition, never retained across player orders. */
 static _Thread_local uintptr_t running_transition_human;
 static _Thread_local uintptr_t running_transition_action;
@@ -141,17 +143,42 @@ static void recover_selected(void) {
     bool repaired=h && PTR(PTR(h,0),8)==human_get_type && U32(h,0x10)==id && recover_idle_aim(h);
     strcpy(recovery_message,repaired?"Released stuck aim. Resume to update the pose.":"No matching idle aim lock on the selected trooper.");
 }
-typedef struct FacingWatch {uintptr_t human,item;uint32_t id,reload_locks;} FacingWatch;
+typedef struct FacingWatch {
+    uintptr_t human,item;
+    uint32_t id,reload_locks,stance_tail;
+    bool restore_standing;
+} FacingWatch;
 static FacingWatch facing_watch[64];
-static void watch_facing(uintptr_t h) {
-    if(!magazine_reloading(h)) return;
-    for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) {
-        if(facing_watch[i].item==PTR(h,0x1398) && facing_watch[i].id==U32(h,0x10)) return;
-        facing_watch[i]=(FacingWatch){h,PTR(h,0x1398),U32(h,0x10),0};return;
+static FacingWatch *watch_facing(uintptr_t h) {
+    if(!magazine_reloading(h)) return NULL;
+    FacingWatch *free_watch=NULL;
+    for(unsigned i=0;i<64;++i) {
+        FacingWatch *w=&facing_watch[i];
+        if(w->human==h) {
+            if(w->item==PTR(h,0x1398) && w->id==U32(h,0x10)) return w;
+            free_watch=w;break;
+        }
+        if(!w->human && !free_watch) free_watch=w;
     }
-    for(unsigned i=0;i<64;++i) if(!facing_watch[i].human) {
-        facing_watch[i]=(FacingWatch){h,PTR(h,0x1398),U32(h,0x10),0};return;
+    if(free_watch) *free_watch=(FacingWatch){.human=h,.item=PTR(h,0x1398),.id=U32(h,0x10)};
+    return free_watch;
+}
+/* Native temporary crouch owns only its own stand restoration. The command
+   queue's monotonic tail also exposes stance commands already consumed
+   before UpdateWaypointsMove. A reset or overwritten history yields to
+   the newer player/native order rather than guessing its intent. */
+static void observe_stance_orders(FacingWatch *w,uintptr_t h) {
+    if(!w->restore_standing)return;
+    uint32_t tail=U32(h,0x1218),n=tail-w->stance_tail;
+    if((U32(h,0x1fc)&0x60)!=0x20 || n>32) {
+        w->restore_standing=false;return;
     }
+    for(uint32_t i=0;i<n;++i) {
+        uint32_t type=U32(h,0x318+((w->stance_tail+i)&31)*0x78);
+        /* CmdQueueCrouch(true/false) creates native commands 7/8. */
+        if(type==7 || type==8) {w->restore_standing=false;break;}
+    }
+    w->stance_tail=tail;
 }
 /* Temporary #33 tracing. No posture, command or waypoint writes. */
 static bool reload_trace;
@@ -262,10 +289,26 @@ static void finish_facing_watch(uintptr_t h) {
     for(unsigned i=0;i<64;++i) {
         FacingWatch *w=&facing_watch[i];
         if(w->human!=h) continue;
-        if(w->id!=U32(h,0x10) || (!enabled && !w->reload_locks)) {w->human=0;return;}
+        if(w->id!=U32(h,0x10) || (!enabled && !w->reload_locks && !w->restore_standing)) {
+            w->human=0;return;
+        }
+        observe_stance_orders(w,h);
         if(w->item!=PTR(h,0x1398) || !magazine_reloading(h)) {
             cleanup_native_reload_locks(h,w->reload_locks);
             if(enabled) release_retired_pie_view(h);
+            /* No waypoint pointer survives takeover. Restore through the
+               same native command as ActionReloadEnd, after reload ends. */
+            if(w->restore_standing && w->item==PTR(h,0x1398) && queue_crouch &&
+               U32(h,0x138)==0 && U32(h,0x1230)==0 && (U32(h,0x1fc)&0x60)==0x20) {
+                uint32_t queued=U32(h,0x1218)-U32(h,0x121c);
+                if(queued==32)return; /* Retry when the native queue has room. */
+                if(queued<32) {
+                    w->restore_standing=false;
+                    queue_crouch((void *)h,false);
+                    if(reload_trace && api && api->Log)
+                        api->Log("RELOAD-POSTURE restore-stand human=%u",w->id);
+                }
+            }
             w->human=0;
         } else if(enabled && !(U32(h,0x1fc)&1) && has_route_to_walk(h) &&
                   U32(h,0x200)==0 && cleanup_native_reload_locks(h,w->reload_locks)) {
@@ -349,8 +392,7 @@ static const R5K_ResettableSettingsModule settings_module={
 static int action_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     r->scratch[0]=0; r->scratch[3]=0;
-    if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0 ||
-        (crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD)) return DK2ML_CALL_ORIGINAL;
+    if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
     if (!crouch_walking && !eligible(h)) return DK2ML_CALL_ORIGINAL;
@@ -380,13 +422,17 @@ static void action_post(DK2ML_Regs *r,void *u) {
 static int reload_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     if(reload_trace) trace_reload(TRACE_WAYPOINT,owner(a),a);
-    /* Native state 2 owns the temporary crouch and queues standing on exit.
-       Do not convert it to an intentional crouch-walking reload. */
-    if(!enabled || U32(a,0x174)!=0 ||
-       (crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD)) return DK2ML_CALL_ORIGINAL;
+    if(!enabled || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
     if((!crouch_walking && !eligible(h)) || U32(h,0x1218)!=U32(h,0x121c)) return DK2ML_CALL_ORIGINAL;
+    /* State 2 has already queued and performed the temporary crouch.
+       Adopt its active reload only if we can preserve native restoration. */
+    bool temporary_crouch=crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD;
+    FacingWatch *w=NULL;
+    if(temporary_crouch &&
+       (!crouch_walking || !queue_crouch || !(w=watch_facing(h))))
+        return DK2ML_CALL_ORIGINAL;
     /* Use the game's normal reload handler, including voice, timing and network event.
        A local non-waiting command avoids injecting stop/resume or crouch commands. */
     uint64_t command[15]={0};
@@ -420,8 +466,15 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
     if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
     trace_reload(TRACE_TAKEOVER_POST,h,a);
-    release_retired_pie_view(h);watch_facing(h);
-    for(unsigned i=0;i<64;++i) if(facing_watch[i].human==h) facing_watch[i].reload_locks|=inherited_locks;
+    release_retired_pie_view(h);
+    if(!w)w=watch_facing(h);
+    if(w) {
+        w->reload_locks|=inherited_locks;
+        if(temporary_crouch) {
+            w->restore_standing=true;
+            w->stance_tail=U32(h,0x1218);
+        }
+    }
     if(resume_running) {
         /* Replace the completed reload action with a native running action.
            It keeps the engine's sprint-toggle/cancellation lifecycle alive.
@@ -546,6 +599,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetFieldOffset("Firearm","m_isCurrentlyCyclicReloading")!=0x44) return 1;
     process_reload=(void *)api->ResolveSymbol("Human_Server::ProcessCmdFirearmReload");
     if((uintptr_t)process_reload!=image+(modern?(v114b?0x2b0760:version==114?0x2c90f0:0x2c8950):0x2a0f90)) return 1;
+    /* Verified in archived exact 114-B: ActionReload+0x99 and
+       ActionReloadEnd+0x7e pass human in RCX, false in EDX to 0x2af710.
+       The existing exact-build gate covers this native entry. */
+    queue_crouch=v114b?(void *)(image+0x2af710):NULL;
     const wchar_t *dir=api->GetConfigDir();
     if(dir && wcslen(dir)+13<MAX_PATH) {
         swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
