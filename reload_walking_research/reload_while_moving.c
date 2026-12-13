@@ -180,99 +180,8 @@ static void observe_stance_orders(FacingWatch *w,uintptr_t h) {
     }
     w->stance_tail=tail;
 }
-/* Temporary #33 tracing. No posture, command or waypoint writes. */
-static bool reload_trace;
-static unsigned reload_trace_records;
-static _Thread_local bool reload_trace_synthetic;
-enum { TRACE_WAYPOINT, TRACE_TAKEOVER_PRE, TRACE_TAKEOVER_POST, TRACE_END,
-       TRACE_COMMAND_PRE, TRACE_COMMAND_POST, TRACE_MOVEMENT, TRACE_SITE_COUNT,
-       RELOAD_TRACE_LIMIT=512 };
-typedef struct ReloadTrace {
-    uintptr_t human,item;
-    uint32_t id,flags,weapon,head,tail,cmd[3],action,state,synthetic,active;
-    uint32_t route_index,route_count,first_action;
-    uint32_t quantity,capacity,closed_bolt;
-    float speed,target_speed;
-} ReloadTrace;
-static ReloadTrace reload_trace_seen[64][TRACE_SITE_COUNT];
-static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
-    static const char *const names[]={"waypoint-pre","takeover-before","takeover-after",
-        "waypoint-end","command-pre","command-post","movement"};
-    if(!reload_trace || !api || !api->Log || !h ||
-       reload_trace_records>=RELOAD_TRACE_LIMIT) return;
-    uint32_t id=U32(h,0x10);
-    uintptr_t server=server_slot?*server_slot:0;
-    if(!server || !id || id>=12000 || PTR(server,0x2e8+(uintptr_t)id*8)!=h ||
-       U32(h,0x138)!=0 || U32(h,0x1230)!=0) return;
-    ReloadTrace *seen=reload_trace_seen[id%64u];
-    if(site==TRACE_MOVEMENT && (seen[TRACE_MOVEMENT].human!=h ||
-       seen[TRACE_MOVEMENT].id!=id || !seen[TRACE_MOVEMENT].active)) return;
-    ReloadTrace v;
-    memset(&v,0,sizeof v);
-    v.human=h;v.id=id;v.item=PTR(h,0x1398);v.weapon=UINT32_MAX;
-    for(unsigned i=0;v.item && i<27;++i) {
-        if(PTR(h,0x12c0+i*8)==v.item) {
-            v.weapon=U32(v.item,0x2c);
-            if(site!=TRACE_MOVEMENT && eligible_magazine(h)) {
-                v.quantity=U32(v.item,0x3c)&0xffffu;
-                v.capacity=*(const uint16_t *)(v.item+0x4a);
-                v.closed_bolt=*(const uint8_t *)(v.item+0x46);
-            }
-            break;
-        }
-    }
-    v.flags=U32(h,0x1fc);v.head=U32(h,0x121c);v.tail=U32(h,0x1218);
-    uint32_t n=v.tail-v.head;
-    for(unsigned i=0;i<3;++i)
-        v.cmd[i]=n<=32 && i<n?U32(h,0x318+((v.head+i)&31)*0x78):UINT32_MAX;
-    v.state=UINT32_MAX;
-    if(a && U32(a,0x16c)==id) {
-        v.action=U32(a,0x10);v.state=U32(a,0x188);
-    }
-    /* Speed and route are useful at decisions, but changing every movement
-       tick must not exhaust the existing bounded trace. */
-    if(site!=TRACE_MOVEMENT) {
-        v.route_index=U32(h,0x15c);v.route_count=U32(h,0x180);
-        v.speed=*(const float *)(h+0x290);v.target_speed=*(const float *)(h+0x298);
-        uintptr_t actions=PTR(h,0x1530);
-        uint32_t count=U32(h,0x1538);
-        if(actions && count && count<=256 && PTR(actions,0))
-            v.first_action=U32(PTR(actions,0),0x10);
-    }
-    v.synthetic=(unsigned)reload_trace_synthetic;
-    v.active=1;
-    if(site==TRACE_MOVEMENT && v.weapon!=10 && !(v.flags&0x20)) v.active=0;
-    if(site!=TRACE_MOVEMENT) {
-        /* Observe subsequent movement/stance changes, even for native auto reload. */
-        ReloadTrace *watch=&seen[TRACE_MOVEMENT];
-        if(watch->human!=h || watch->id!=id || !watch->active) {
-            memset(watch,0,sizeof *watch);watch->human=h;watch->id=id;watch->active=1;
-        }
-    }
-    if(!memcmp(&seen[site],&v,sizeof v)) return;
-    seen[site]=v;
-    ++reload_trace_records;
-    api->Log("RELOAD-POSTURE %s enabled=%u synthetic=%u human=%u action=%u state=0x%x flags=0x%x weapon=%u queue=%u/%u cmds=%u,%u,%u route=%u/%u first=%u speed=%.6f target=%.6f ammo=%u/%u closedBolt=%u",
-             names[site],(unsigned)enabled,v.synthetic,id,v.action,v.state,
-             v.flags,v.weapon,v.head,v.tail,v.cmd[0],v.cmd[1],v.cmd[2],
-             v.route_index,v.route_count,v.first_action,(double)v.speed,(double)v.target_speed,
-             v.quantity,v.capacity,v.closed_bolt);
-    if(reload_trace_records==RELOAD_TRACE_LIMIT)
-        api->Log("RELOAD-POSTURE trace cap reached; restart mission for fresh trace");
-}
-static int trace_process_reload_pre(DK2ML_Regs *r,void *u) {
-    (void)u;r->scratch[0]=r->rcx;
-    trace_reload(TRACE_COMMAND_PRE,r->rcx,0);
-    return DK2ML_CALL_ORIGINAL;
-}
-static void trace_process_reload_post(DK2ML_Regs *r,void *u) {
-    (void)u;
-    trace_reload(TRACE_COMMAND_POST,r->scratch[0],0);
-}
 static void reset_facing_watch(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;memset(facing_watch,0,sizeof(facing_watch));
-    memset(reload_trace_seen,0,sizeof reload_trace_seen);
-    reload_trace_records=0;
 }
 static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
@@ -305,8 +214,6 @@ static void finish_facing_watch(uintptr_t h) {
                 if(queued<32) {
                     w->restore_standing=false;
                     queue_crouch((void *)h,false);
-                    if(reload_trace && api && api->Log)
-                        api->Log("RELOAD-POSTURE restore-stand human=%u",w->id);
                 }
             }
             w->human=0;
@@ -421,7 +328,6 @@ static void action_post(DK2ML_Regs *r,void *u) {
 }
 static int reload_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
-    if(reload_trace) trace_reload(TRACE_WAYPOINT,owner(a),a);
     if(!enabled || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
@@ -447,25 +353,17 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
     if(crouch_walking) U32(h,0x1fc)&=~1u;
     uint32_t previous_flags=U32(h,0x1fc);
     uintptr_t item=PTR(h,0x1398);
-    trace_reload(TRACE_TAKEOVER_PRE,h,a);
     /* Native state 3 may already own a running magazine reload. Do not
        submit a second command in that case. */
-    if(!magazine_reloading(h)) {
-        bool previous_synthetic=reload_trace_synthetic;
-        reload_trace_synthetic=true;
-        process_reload((void *)h,command);
-        reload_trace_synthetic=previous_synthetic;
-    }
+    if(!magazine_reloading(h)) process_reload((void *)h,command);
     /* Command completion is not reload acceptance (e.g. full magazine).
        Leave the waypoint native unless the same magazine is reloading. */
     if(PTR(h,0x1398)!=item || !magazine_reloading(h)) {
         if(crouch_walking) U32(h,0x1fc)=(U32(h,0x1fc)&~1u)|stop;
-        trace_reload(TRACE_TAKEOVER_POST,h,a);
         return DK2ML_CALL_ORIGINAL;
     }
     if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
-    trace_reload(TRACE_TAKEOVER_POST,h,a);
     release_retired_pie_view(h);
     if(!w)w=watch_facing(h);
     if(w) {
@@ -487,7 +385,6 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
 }
 static int end_pre(DK2ML_Regs *r,void *u) {
     (void)u;
-    if(reload_trace) trace_reload(TRACE_END,owner(r->rcx),r->rcx);
     if(U32(r->rcx,0x188)!=CUSTOM_RELOAD) return DK2ML_CALL_ORIGINAL;
     DK2ML_SetResult(r,1); return DK2ML_SKIP_ORIGINAL;
 }
@@ -517,7 +414,6 @@ uint32_t gameplay_reload_completed_run(uintptr_t h,uintptr_t waypoint_type) {
 static int move_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t h=r->rcx; r->scratch[0]=0;
     finish_facing_watch(h);
-    trace_reload(TRACE_MOVEMENT,h,0);
     if(!enabled || !reloading(h) || !(U32(h,0x1fc)&0x40)) return DK2ML_CALL_ORIGINAL;
     /* The native sprint command owns these modifiers (70,0). Fail closed if
        another action/mod has replaced them. */
@@ -630,9 +526,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("Human_Server::ProcessCmdSprinting",modern?(v114b?0x2b61f0:version==114?0x2ce770:0x2cdfc0):0x2a6bd0,sprint_pre,NULL) ||
        !hook("Human_Server::Net_SerializeStateWrite",modern?(v114b?0x2a53d0:version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
-    reload_trace=v114b && hook("Human_Server::ProcessCmdFirearmReload",0x2b0760,
-                               trace_process_reload_pre,trace_process_reload_post);
-    if(v114b && api->Log)api->Log("RELOAD-POSTURE diagnostics %s",reload_trace?"enabled":"unavailable");
     api->Log("Reload While Moving 0.1.8 ready; enabled=%u",enabled);
     return 0;
 }
