@@ -1066,7 +1066,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
- if(layout==&layout_114_b)api->Log("NPC Control: 114-B native guards and ten safe hooks ready.");
+ if(layout==&layout_114_b){
+  // Preserve the established offline deployment readiness contract for the
+  // original nine hooks. Report the extra path-edit hook separately.
+  api->Log("NPC Control: 114-B native guards and nine safe hooks ready.");
+  api->Log("NPC Control: 114-B additional path-edit hook ready.");
+ }
  else if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
  return 0;
 }
