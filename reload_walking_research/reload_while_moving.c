@@ -164,6 +164,7 @@ typedef struct ReloadTrace {
     uintptr_t human,item;
     uint32_t id,flags,weapon,head,tail,cmd[3],action,state,synthetic,active;
     uint32_t route_index,route_count,first_action;
+    uint32_t quantity,capacity,closed_bolt;
     float speed,target_speed;
 } ReloadTrace;
 static ReloadTrace reload_trace_seen[64][TRACE_SITE_COUNT];
@@ -184,7 +185,13 @@ static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
     v.human=h;v.id=id;v.item=PTR(h,0x1398);v.weapon=UINT32_MAX;
     for(unsigned i=0;v.item && i<27;++i) {
         if(PTR(h,0x12c0+i*8)==v.item) {
-            v.weapon=U32(v.item,0x2c);break;
+            v.weapon=U32(v.item,0x2c);
+            if(site!=TRACE_MOVEMENT && eligible_magazine(h)) {
+                v.quantity=U32(v.item,0x3c)&0xffffu;
+                v.capacity=*(const uint16_t *)(v.item+0x4a);
+                v.closed_bolt=*(const uint8_t *)(v.item+0x46);
+            }
+            break;
         }
     }
     v.flags=U32(h,0x1fc);v.head=U32(h,0x121c);v.tail=U32(h,0x1218);
@@ -218,10 +225,11 @@ static void trace_reload(unsigned site,uintptr_t h,uintptr_t a) {
     if(!memcmp(&seen[site],&v,sizeof v)) return;
     seen[site]=v;
     ++reload_trace_records;
-    api->Log("RELOAD-POSTURE %s enabled=%u synthetic=%u human=%u action=%u state=0x%x flags=0x%x weapon=%u queue=%u/%u cmds=%u,%u,%u route=%u/%u first=%u speed=%.6f target=%.6f",
+    api->Log("RELOAD-POSTURE %s enabled=%u synthetic=%u human=%u action=%u state=0x%x flags=0x%x weapon=%u queue=%u/%u cmds=%u,%u,%u route=%u/%u first=%u speed=%.6f target=%.6f ammo=%u/%u closedBolt=%u",
              names[site],(unsigned)enabled,v.synthetic,id,v.action,v.state,
              v.flags,v.weapon,v.head,v.tail,v.cmd[0],v.cmd[1],v.cmd[2],
-             v.route_index,v.route_count,v.first_action,(double)v.speed,(double)v.target_speed);
+             v.route_index,v.route_count,v.first_action,(double)v.speed,(double)v.target_speed,
+             v.quantity,v.capacity,v.closed_bolt);
     if(reload_trace_records==RELOAD_TRACE_LIMIT)
         api->Log("RELOAD-POSTURE trace cap reached; restart mission for fresh trace");
 }
