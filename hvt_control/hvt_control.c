@@ -347,6 +347,11 @@ static void release_rescued_hvt(uintptr_t h){
 // The native rescue function is inlined in 1.13. Its type assignment must
 // happen before release, just like the original CleanupForInactive hook.
 void hvt_release_rescued_113(void *human){release_rescued_hvt((uintptr_t)human);}
+static void (*pie_rescue_115)(void *);
+void hvt_rescue_115(void *human){
+ release_rescued_hvt((uintptr_t)human);
+ if(pie_rescue_115)pie_rescue_115(human);
+}
 bool hvt_skip_vip_trigger_113(void *human){
  uintptr_t h=(uintptr_t)human;
  return installed&&local_game()&&server_subject(h)&&civilian_template(h);
@@ -600,7 +605,7 @@ static void* near_page(uintptr_t target){
  return NULL;
 }
 static Patch *active_gates(unsigned *count){
- if(layout==&layout_115){*count=sizeof gates_115/sizeof *gates_115;return gates_115;}
+ if(layout==&layout_115){*count=sizeof gates_115/sizeof *gates_115-2;return gates_115;}
  if(layout==&layout_114_b){*count=sizeof gates_114_b/sizeof *gates_114_b;return gates_114_b;}
  if(layout->version==114){*count=sizeof(gates_114)/sizeof(gates_114[0]);return gates_114;}
  if(layout->version>=113){*count=sizeof(gates_113)/sizeof(gates_113[0]);return gates_113;}
@@ -613,8 +618,7 @@ static void restore(void){
 }
 // Prepare every relay and recheck all guards before modifying game code.
 // Never free executable relays if a rollback could not restore every site.
-static bool install_113_patches(void){
- unsigned count;Patch *table=active_gates(&count);
+static bool install_patch_table(Patch *table,unsigned count){
  if(layout->version<113||!image||!count||count>4096/16)return false;
  for(unsigned i=0;i<count;i++){
   Patch *p=table+i;
@@ -636,7 +640,10 @@ static bool install_113_patches(void){
  for(unsigned i=0;i<count;i++){
   Patch *p=table+i;
   if(!matches(image+p->rva,p->original,p->size)||!write_code(image+p->rva,p->replacement,p->size)){
-   restore();
+   for(unsigned j=0;j<count;j++){
+    Patch *q=table+j;
+    if(q->applied&&matches(image+q->rva,q->replacement,q->size)&&write_code(image+q->rva,q->original,q->size))q->applied=false;
+   }
    bool pending=false;for(unsigned j=0;j<count;j++)if(table[j].applied)pending=true;
    if(!pending)VirtualFree(relay,0,MEM_RELEASE);
    return false;
@@ -645,10 +652,14 @@ static bool install_113_patches(void){
  }
  return true;
 }
+static bool install_113_patches(void){
+ unsigned count;Patch *table=active_gates(&count);
+ return install_patch_table(table,count);
+}
 static bool validate_115_bindings(uintptr_t base){
  for(unsigned i=0;i<sizeof gates_115/sizeof *gates_115;i++){
   Patch *p=gates_115+i;
-  if(!matches(base+p->rva,p->original,p->size))return false;
+  if(!matches(base+p->rva,p->applied?p->replacement:p->original,p->size))return false;
  }
  for(unsigned i=0;i<sizeof callers_115/sizeof *callers_115;i++){
   unsigned char call[5];int32_t disp;
@@ -984,7 +995,17 @@ static int receive_pre(DK2ML_Regs *regs,void *user){
 }
 static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
 static void frame(const DK2ML_Event *event,void *user){
- (void)event;(void)user;if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
+ (void)event;(void)user;
+ if(layout==&layout_115){
+  static bool attempted_lifecycle;
+  if(!attempted_lifecycle){
+   attempted_lifecycle=true;image=(uintptr_t)GetModuleHandleW(NULL);
+   bool ready=validate_115_bindings(image)&&install_patch_table(gates_115+sizeof gates_115/sizeof *gates_115-2,2);
+   api->Log("115 shared NPC/pie lifecycle gates: %s",ready?"installed":"unavailable");
+   if(!ready){rejected=true;return;}
+  }
+ }
+ if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
  installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }
@@ -1205,7 +1226,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  if(!native_vip_trigger||!human_list||!native_stop||!native_find_behavior||!native_eye_fill||!native_could_see||!native_line_of_sight||!native_change_selection)return 6;
  civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
- if(startup_enabled&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
+ if((startup_enabled||layout==&layout_115)&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
  api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
  if(layout==&layout_115){
   if(startup_enabled)api->Log("NPC Control: 115 native guards and nine safe hooks ready.");

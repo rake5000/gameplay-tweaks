@@ -15,7 +15,7 @@ function Invoke-Zig {
 $sources=@(
  'gameplay_tweaks/gameplay_tweaks.c','gameplay_tweaks/hvt.c','gameplay_tweaks/friendly_fire.c',
  'gameplay_tweaks/solid.c','gameplay_tweaks/reload.c','gameplay_tweaks/moving_throws.c',
- 'gameplay_tweaks/suppression.c','gameplay_tweaks/contact.c','hvt_control/gates_asm.s',
+ 'gameplay_tweaks/suppression.c','gameplay_tweaks/contact.c','enemy_autopause/contact_115_bridge.s','hvt_control/gates_asm.s',
  'pie_targets/pie_targets.c','pie_targets/bridge.s',
  'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s',
  'suppression_moving_research/native_113_bridge.s'
@@ -37,7 +37,7 @@ if($RunTests){
     Invoke-SuiteTest 'test_crouched_waypoint' @('reload_walking_research/test_crouched_waypoint.c') @('-luser32')
     Invoke-SuiteTest 'test_contact_framing' @('enemy_autopause/test_contact_framing.c')
     Invoke-SuiteTest 'test_wait_placement' @('enemy_autopause/test_wait_placement.c')
-    Invoke-SuiteTest 'test_wait_pie' @('enemy_autopause/test_wait_pie.c')
+    Invoke-SuiteTest 'test_wait_pie' @('enemy_autopause/test_wait_pie.c','enemy_autopause/contact_115_bridge.s')
     Invoke-SuiteTest 'test_contact_settings' @('enemy_autopause/test_contact_settings.c')
     Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s','suppression_moving_research/test_native_113_bridge.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')

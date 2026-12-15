@@ -4163,7 +4163,7 @@ hvt_stub_115_rescue_type:
     movl $4,0x138(%rdi)
     hvt_save_115
     mov %rdi,%rcx
-    call hvt_release_rescued_113
+    call hvt_rescue_115
     hvt_restore_115
     jmp *hvt_return_115_rescue_type(%rip)
 .globl hvt_stub_115_die_cleanup

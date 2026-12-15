@@ -12,6 +12,7 @@ typedef struct {float x,y,z;} ContactPoint;
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
 #define GAMEPLAY_SUITE_BUILD 1
 static const DK2ML_API *api;
+static bool gameplay_is_115(const DK2ML_API *loader) { (void)loader; return false; }
 static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return false; }
 static int off_id=0x10,off_origin=0x6c,off_health=0x28,off_time=0;
 static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;

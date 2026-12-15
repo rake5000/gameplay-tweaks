@@ -88,7 +88,7 @@ static unsigned pie_delete_evacuated_looks(uintptr_t owner,unsigned owner_id,uns
  return removed;
 }
 static bool pie_rescued_npc(uintptr_t human){
- if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+0x2a2320||
+ if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+(pie_115?0x2ce0e0:0x2a2320)||
     pie_u32(human+0x138)!=4)return false;
  uintptr_t templ=pie_ptr(human+0x20);
  if(!templ)return false;
@@ -100,8 +100,8 @@ static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
  if(!pie_evacuation_ready||!pie_installed)return DK2ML_CALL_ORIGINAL;
  uintptr_t target=(uintptr_t)r->rcx;
  if(!pie_rescued_npc(target))return DK2ML_CALL_ORIGINAL;
- uintptr_t client=pie_ptr(pie_image+0x1039c60),server=pie_ptr(pie_image+0x103bc18);
- if(!client||!server||pie_ptr(pie_image+0x13acc68)||pie_u32(client+0x7e208)!=8||
+ uintptr_t client=pie_ptr(pie_image+(pie_115?0x10ec2b0:0x1039c60)),server=pie_ptr(pie_image+(pie_115?0x10ee298:0x103bc18));
+ if(!client||!server||(pie_115?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x13acc68)!=0)||pie_u32(client+0x7e208)!=8||
     !pie_ptr(client+0x28)||!pie_ptr(server+0x28))return DK2ML_CALL_ORIGINAL;
  unsigned target_id=pie_u32(target+0x10),index=pie_u32(client+0x10583c);
  if(!target_id||target_id>=12000||index>=4||
@@ -111,13 +111,17 @@ static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
  for(unsigned id=1;id<12000;id++){
   if(id==target_id)continue;
   uintptr_t owner=pie_ptr(server+0x2e8+8*(uintptr_t)id);
-  if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+0x2a2320||
+  if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_115?0x2ce0e0:0x2a2320)||
      pie_u32(owner+0x10)!=id||!pie_alive(owner)||!(pie_u32(owner+0x13c)&(1u<<index)))continue;
   uintptr_t templ=pie_ptr(owner+0x20);
   if(!templ||pie_u32(templ+0x100)!=0)continue;
   pie_delete_evacuated_looks(owner,id,target_id);
  }
  return DK2ML_CALL_ORIGINAL;
+}
+void gameplay_pie_rescue_115(void *human){
+ DK2ML_Regs regs={0};regs.rcx=(uintptr_t)human;
+ if(pie_115)pie_evacuation_pre(&regs,NULL);
 }
 static bool pie_diag_field(const char *type,const char *field,int32_t expected){
  int32_t actual=pie_api->GetFieldOffset(type,field);
@@ -142,15 +146,16 @@ static bool pie_diag_bytes(uintptr_t address,const unsigned char *expected,size_
  return true;
 }
 static bool pie_bind_deletion(void){
- bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),0x2a2320);
+ bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),pie_115?0x2ce0e0:0x2a2320);
  valid=pie_diag_field("Human_Server","m_actionWaypoints",0x1528)&&valid;
  valid=pie_diag_field("ActionWP_Server","m_action",0x13c)&&valid;
  valid=pie_diag_field("sActionWP","type",0)&&valid;
  valid=pie_diag_field("sActionWP","targetId",4)&&valid;
  valid=pie_diag_field("sActionWP","ownerId",0x30)&&valid;
  valid=pie_diag_field("sActionWP","flags",0x34)&&valid;
- uintptr_t address=pie_image+DELETE_ACTION_WAYPOINT_114_B;
- valid=pie_diag_bytes(address,delete_action_waypoint_114_b_entry,sizeof delete_action_waypoint_114_b_entry)&&valid;
+ static const unsigned char delete_115[]={0x48,0x89,0x5c,0x24,0x10,0x56,0x48,0x83,0xec,0x20};
+ uintptr_t address=pie_image+(pie_115?0x2ebcd0:DELETE_ACTION_WAYPOINT_114_B);
+ valid=(pie_115?pie_diag_bytes(address,delete_115,sizeof delete_115):pie_diag_bytes(address,delete_action_waypoint_114_b_entry,sizeof delete_action_waypoint_114_b_entry))&&valid;
  if(valid)pie_delete_waypoint=(DeleteActionWaypoint)address;
  return valid;
 }
@@ -269,6 +274,9 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  if(pie_114_b){
   pie_bind_deletion();
   pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
- }else if(pie_115)pie_api->Log("Pie evacuation deletion: unavailable; 115 cleanup is inlined.");
+ }else if(pie_115){
+  pie_evacuation_ready=pie_bind_deletion();
+  pie_api->Log("Pie evacuation deletion: %s",pie_evacuation_ready?"115 deletion binding ready; shared lifecycle gate installs on frame":"115 deletion binding unavailable");
+ }
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }

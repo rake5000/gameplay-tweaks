@@ -46,7 +46,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.6-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.7-dev","Rake5000","",115);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -68,13 +68,16 @@ extern void gameplay_friendly_fire_rollback(void);
 extern int gameplay_moving_throws_add_option(const DK2ML_API *);
 extern int gameplay_moving_throws_init(const DK2ML_API *);
 extern int gameplay_pie_init(const DK2ML_API *,const DK2ML_PluginInfo *);
+extern void gameplay_hvt_set_pie_rescue_115(void (*)(void *));
+extern void gameplay_pie_rescue_115(void *);
 // Standalone Reinforcement Overlay checks this export to avoid loading with older suites.
 DK2ML_EXPORT void Rake5000GameplayTweaksWithoutOverlay(void){}
 
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(!loader||loader->apiVersion<3)return 1;
     unsigned game_version=loader->GetGameVersion();
-    if(game_version!=112&&game_version!=113&&game_version!=114)return 1;
+    if(game_version!=112&&game_version!=113&&game_version!=114&&game_version!=115)return 1;
+    if(game_version==115&&!gameplay_is_115(loader))return 1;
     const wchar_t *legacy[]={L"Rake5000ControlHVTs",L"Rake5000FriendlyFirePrevention",L"Rake5000SolidCharacters",L"Rake5000ReloadWhileMoving",L"Rake5000MovingSuppression",L"Rake5000PauseOnContact"};
     // Refuse before installing hooks if a legacy copy is already loaded.
     for(unsigned i=0;i<6;i++){
@@ -121,6 +124,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         gameplay_friendly_fire_rollback();
         return 1;
     }
+    if(game_version==115)gameplay_hvt_set_pie_rescue_115(gameplay_pie_rescue_115);
     if(!gameplay_install_waypoint_movement(loader)){
         gameplay_friendly_fire_rollback();
         loader->Log("Gameplay Tweaks initialization failed at the waypoint movement boundary.");

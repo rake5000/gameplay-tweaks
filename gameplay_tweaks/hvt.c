@@ -8,3 +8,6 @@
 bool gameplay_hvt_local_session(void) {
     return local_game();
 }
+void gameplay_hvt_set_pie_rescue_115(void (*callback)(void *)) {
+    pie_rescue_115=callback;
+}
