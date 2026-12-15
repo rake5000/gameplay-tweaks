@@ -485,7 +485,19 @@ static void shared_114_b_waypoint_edit(void) {
     puts("114-B waypoint edits reach both suppression and automatic hold tracking through one hook");
 }
 
+static void preview_contract_115(void){
+    assert(sizeof preview_original_115==1465);
+    assert(sizeof preview_runtime_115/sizeof *preview_runtime_115==6);
+    assert(sizeof preview_relocs_115/sizeof *preview_relocs_115==22);
+    assert(preview_relocs_115[9].target_rva==UINT32_MAX);
+    assert(preview_relocs_115[10].target_rva==UINT32_MAX-1);
+    for(unsigned i=0;i<sizeof preview_relocs_115/sizeof *preview_relocs_115;i++){
+        assert(preview_relocs_115[i].displacement+4<=PREVIEW_SIZE_115);
+        assert(preview_relocs_115[i].end<=PREVIEW_SIZE_115);
+    }
+}
 int main(void) {
+    preview_contract_115();
     machine_gun_rate_exemption();
     area_shot_radius();
     stepped_settings();active_arc_rendering();

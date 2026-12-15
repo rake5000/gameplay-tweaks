@@ -1,4 +1,4 @@
-# DK2 1.15 migration status - 0.5.4-dev
+# DK2 1.15 migration status - 0.5.5-dev
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
@@ -14,11 +14,13 @@ This is a staged source migration, not a 115-compatible package. The combined su
 | Solid Characters | Candidate 115 phasing profile with entry/call and field guards; old collision and optional peer-intent policies retained. |
 | Reload While Moving | Candidate 115 hook RVAs, crouch queue binding with three native call guards and shared movement integration. |
 | Moving Throws | Candidate 115 release, path/animation and trajectory bindings; release hook restricted to the Grenade::Update call return. |
-| Moving Suppression | Required blocker: native menu bridge, generated relocated preview and event-path validation remain pending. Existing event-filtered 113 adapter is the starting point. |
+| Moving Suppression | 115-specific candidate menu and inline collision bridges, relocated preview with six unwind ranges, event filter and MG exemption implemented using research 459a5a6. Native and in-game validation pending. |
 | Friendly Fire Prevention | Candidate 115 outlined idle and human-owner ReadyAim path, one native radius operand, shared shooting hook and rollback preserved. Additional inlined ReadyAim callers still need review. |
 | Pie Targeting | Candidate predicate and continuation guards; optional evacuation deletion remains unavailable because CleanupForInactive is inlined. |
 
-## One consolidated local evidence pass
+## Consolidated local evidence pass (received in 459a5a6)
+
+The follow-up evidence is available at dk2-symbol-checks handover/115/gameplay. The requests below are retained as the original migration scope; implementation is still in progress.
 
 Use the exact 115 executable/PDB pair. Export machine-readable instruction bytes, disassembly, function/inline parent names, RVAs, entry/exit register contracts and relative targets to the existing research repository. Do not build or run GT for this evidence pass.
 

@@ -115,3 +115,43 @@ suppression_114_b_menu_bridge:
     suppression_restore
 .Lmenu_b_native_skip:
     jmp *suppression_114_b_menu_skip(%rip)
+
+# 115 menu: R15 owner, RBP+e0 context, RBP+e8 button array, R12 count.
+.globl suppression_115_menu_bridge
+suppression_115_menu_bridge:
+    suppression_save
+    mov %r15,%rcx
+    mov 0xe0(%rbp),%rdx
+    mov 0xe8(%rbp),%r8
+    mov %r12,%r9
+    call suppression_113_append_button
+    test %al,%al
+    jnz .Lmenu_115_skip
+    suppression_restore
+    mov 0x488(%r15),%r10
+    test %r10,%r10
+    je .Lmenu_115_native_skip
+    jmp *suppression_115_menu_resume(%rip)
+.Lmenu_115_skip:
+    suppression_restore
+.Lmenu_115_native_skip:
+    jmp *suppression_115_menu_skip(%rip)
+
+# 115 inlined DoAction: same owner/waypoint inputs as 113, separate joins.
+.globl suppression_115_collision_bridge
+suppression_115_collision_bridge:
+    suppression_save
+    mov %rdi,%rcx
+    mov %r13,%rdx
+    call suppression_113_collision_dispatch
+    test %al,%al
+    jnz .Lcollision_115_skip
+    suppression_restore
+    mov 0x16c(%rdi),%ecx
+    mov suppression_113_collision_server_slot(%rip),%rax
+    mov (%rax),%rax
+    mov 0x2e8(%rax,%rcx,8),%rbx
+    jmp *suppression_115_collision_resume(%rip)
+.Lcollision_115_skip:
+    suppression_restore
+    jmp *suppression_115_collision_skip(%rip)

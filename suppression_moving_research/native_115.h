@@ -1,0 +1,66 @@
+/* DK2 115, independently guarded inlined menu and collision paths.
+ * Evidence: dk2-symbol-checks 459a5a6, gameplay/sites.tsv and instructions.tsv. */
+void *suppression_115_menu_resume,*suppression_115_menu_skip;
+void *suppression_115_collision_resume,*suppression_115_collision_skip;
+extern void suppression_115_menu_bridge(void),suppression_115_collision_bridge(void);
+static const unsigned char suppression_menu_original_115[]={0x4d,0x8b,0x97,0x88,4,0,0,0x4d,0x85,0xd2,0x0f,0x84,0x49,2,0,0};
+static const unsigned char suppression_collision_original_115[]={0x8b,0x8f,0x6c,1,0,0,0x48,0x8b,0x05,0xae,0x17,0xe0,0,0x48,0x8b,0x9c,0xc8,0xe8,2,0,0};
+static bool suppression_validate_115(void){
+    static const struct {const char *name;uintptr_t rva;} symbols[]={
+        {"g_pGameClient",0x10ec2b0},{"g_pGameServer",0x10ee298},
+        {"g_pObjectLibrary",0x10edac8},{"g_suppressiveFireSuppressionPerSecond",0x10edae0},
+        {"g_suppresiveFireRadius",0x10edaf4},{"s_actionWPResources",0x10f4770},
+        {"FillUtilityOptions",0x10ba80},{"GameGUI::OpenWaypointMenu",0x10d7c0},
+        {"Human_Server::UpdateOrientationOnWaypoints",0x2d6ff0},{"Human_Server::Update",0x2d3cc0},
+        {"ActionWP_Server::Trigger",0x2bcf40},{"ActionWP_Server::DoAction",0x2bd460},
+        {"Human_Server::OnActionWaypointCollision",0x2ec200},{"ActionWP_Server::Net_ReceiveEvent",0x2bc390}
+    };
+    for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
+        if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=image+symbols[i].rva)return false;
+    static const unsigned char local[]={0x4c,0x8b,0xa5,0xf0,0,0,0};
+    static const unsigned char restore[]={0x4c,0x8b,0xbd,0xc8,0,0,0};
+    static const unsigned char tail[]={0x48,0x81,0xc4,0x78,1,0,0};
+    static const unsigned char orient[]={0xe8,0xba,0x2e,0,0};
+    static const unsigned char trigger[]={0x48,0x8b,0xcf,0xe8,0x7b,4,0xfd,0xff};
+    static const unsigned char join[]={0x49,0x8b,0xcd,0x41,0xc6,0x85,0xc4,2,0,0,1};
+    static const unsigned char event[]={0x41,0x83,0xe8,0x15,0x0f,0x84,0xa5,0,0,0};
+    return !memcmp((void*)(image+0x10bc58),local,sizeof local)&&
+        !memcmp((void*)(image+0x10beba),restore,sizeof restore)&&
+        !memcmp((void*)(image+0x10bec1),suppression_menu_original_115,sizeof suppression_menu_original_115)&&
+        !memcmp((void*)(image+0x10c11a),tail,sizeof tail)&&
+        !memcmp((void*)(image+0x2d4131),orient,sizeof orient)&&
+        !memcmp((void*)(image+0x2ecabd),trigger,sizeof trigger)&&
+        !memcmp((void*)(image+0x2ecadd),suppression_collision_original_115,sizeof suppression_collision_original_115)&&
+        !memcmp((void*)(image+0x2eccaf),join,sizeof join)&&
+        !memcmp((void*)(image+0x2bc3a3),event,sizeof event);
+}
+static bool suppression_install_native_115(void){
+    struct Site {uintptr_t address;const unsigned char *original;size_t length;void (*bridge)(void);DWORD protection;};
+    struct Site sites[]={
+        {image+0x10bec1,suppression_menu_original_115,sizeof suppression_menu_original_115,suppression_115_menu_bridge,0},
+        {image+0x2ecadd,suppression_collision_original_115,sizeof suppression_collision_original_115,suppression_115_collision_bridge,0}
+    };
+    unsigned protected=0;DWORD ignored;
+    for(unsigned i=0;i<2;i++)if(memcmp((void*)sites[i].address,sites[i].original,sites[i].length))return false;
+    for(;protected<2;protected++)
+        if(!VirtualProtect((void*)sites[protected].address,sites[protected].length,PAGE_EXECUTE_READWRITE,&sites[protected].protection))break;
+    if(protected!=2){
+        while(protected){--protected;VirtualProtect((void*)sites[protected].address,sites[protected].length,sites[protected].protection,&ignored);}
+        return false;
+    }
+    suppression_115_menu_resume=(void*)(image+0x10bed1);
+    suppression_115_menu_skip=(void*)(image+0x10c11a);
+    suppression_115_collision_resume=(void*)(image+0x2ecaf2);
+    suppression_115_collision_skip=(void*)(image+0x2eccaf);
+    suppression_113_collision_server_slot=(uintptr_t*)(image+globals->server);
+    for(unsigned i=0;i<2;i++){
+        unsigned char jump[sizeof suppression_collision_original_115];memset(jump,0x90,sizeof jump);
+        jump[0]=0xff;jump[1]=0x25;memset(jump+2,0,4);memcpy(jump+6,&sites[i].bridge,8);
+        memcpy((void*)sites[i].address,jump,sites[i].length);
+    }
+    for(unsigned i=0;i<2;i++){
+        VirtualProtect((void*)sites[i].address,sites[i].length,sites[i].protection,&ignored);
+        FlushInstructionCache(GetCurrentProcess(),(void*)sites[i].address,sites[i].length);
+    }
+    return true;
+}
