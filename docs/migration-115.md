@@ -1,4 +1,4 @@
-# DK2 1.15 migration status - 0.5.5-dev
+# DK2 1.15 migration status - 0.5.6-dev
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
@@ -10,7 +10,7 @@ This is a staged source migration, not a 115-compatible package. The combined su
 | --- | --- |
 | Shared movement | Separate PE and symbol identity, outlined movement hook with entry and caller guards. Fixtures cover identity and call mismatch and nested callback ordering. |
 | Pause on Contact | Typed three-float rotation adapter; retain notifications with ordinary ImGui placement if SetWindowPos is absent. Decorated array Combo remains the modern path. Optional automatic hold clearing, independent wait/pie coordination, aim handoff and partial spotting are pending. |
-| NPC Control | Bounded first-hash-match lookup and fixture; live binding, all native gates and inactive/rescue handling pending. Required blocker. |
+| NPC Control | Candidate 115 profile: 25 mapped gates, four additional inline evacuation/rescue/death gates, bounded 32-row lookup with 0x168-byte stride, and nine safe hooks (including path editing and evacuation). Native and in-game validation pending. |
 | Solid Characters | Candidate 115 phasing profile with entry/call and field guards; old collision and optional peer-intent policies retained. |
 | Reload While Moving | Candidate 115 hook RVAs, crouch queue binding with three native call guards and shared movement integration. |
 | Moving Throws | Candidate 115 release, path/animation and trajectory bindings; release hook restricted to the Grenade::Update call return. |

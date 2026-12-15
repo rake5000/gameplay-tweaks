@@ -555,11 +555,11 @@ static void check_transition_path_113(void){
  puts("NPC 1.13 path transition: PASS (native clearing, empty-route sync, invalid brain and legacy fallback).");
 }
 static void test_behavior_lookup_115(void){
- unsigned char rows[3*168]={0};
+ unsigned char rows[3*0x168]={0};
  uintptr_t table=(uintptr_t)rows;
- setint(table+8,17);setint(table+168+8,42);setint(table+336+8,42);
+ setint(table+8,17);setint(table+0x168+8,42);setint(table+2*0x168+8,42);
  assert(behavior_lookup_115(table,sizeof rows,3,17)==rows);
- assert(behavior_lookup_115(table,sizeof rows,3,42)==rows+168);
+ assert(behavior_lookup_115(table,sizeof rows,3,42)==rows+0x168);
  assert(!behavior_lookup_115(table,sizeof rows,3,99));
  assert(!behavior_lookup_115(table,sizeof rows,1,42));
  assert(!behavior_lookup_115(table,sizeof rows,4,42));
