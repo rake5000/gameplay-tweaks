@@ -12,7 +12,7 @@
 #include "../gameplay_tweaks/waypoint_movement.h"
 static const DK2ML_API *pie_api;
 static uintptr_t pie_image,pie_site;
-static bool pie_enabled=true,pie_installed,pie_modern,pie_114,pie_114_b;
+static bool pie_enabled=true,pie_installed,pie_modern,pie_114,pie_114_b,pie_115;
 static wchar_t pie_config[MAX_PATH];
 static bool (*pie_hidden)(void*);
 static bool (*pie_checkbox)(const char*,bool*);
@@ -32,15 +32,15 @@ static int pie_target_allowed_for_owner(uintptr_t human,unsigned owner_id){
  if(native||!pie_enabled)return native;
  if(!(type==1||type==2||type==3||(type==0&&pie_byte(templ+0x37d))))return false;
  if(!pie_alive(human)||!pie_hidden||pie_hidden((void*)human))return false;
- uintptr_t client=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0):0xff0ea8));
- uintptr_t server=pie_ptr(pie_image+(pie_modern?(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398):0xff2838));
+ uintptr_t client=pie_ptr(pie_image+(pie_115?0x10ec2b0:pie_modern?(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0):0xff0ea8));
+ uintptr_t server=pie_ptr(pie_image+(pie_115?0x10ee298:pie_modern?(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398):0xff2838));
  bool replay=pie_modern?pie_api->IsReplaying()!=0:pie_ptr(pie_image+0x137cdb8)!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||replay)return false;
  unsigned id=pie_u32(human+0x10);
  unsigned index=pie_u32(client+(pie_modern?0x10583c:0x10581c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
- if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830)||!pie_alive(owner)||
+ if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(pie_115?0xb2c90:pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830)||!pie_alive(owner)||
     pie_u32(pie_ptr(owner+0x20)+0x100)!=0||!pie_byte(owner+0x333)||
     !(pie_u32(owner+0x32c)&(1u<<index)))return false;
  if(pie_ptr(client+0x2e8+8*(uintptr_t)id)!=human)return false;
@@ -192,14 +192,14 @@ static const R5K_ResettableSettingsModule pie_settings={
 static bool pie_install(void){
  unsigned char original[sizeof pie_original_114_b];
  _Static_assert(sizeof pie_original==sizeof pie_original_113,"Pie patch length");
- const unsigned char *expected=pie_114_b?pie_original_114_b:pie_modern?pie_original_113:pie_original;
- size_t size=pie_114_b?sizeof pie_original_114_b:sizeof pie_original;
+ const unsigned char *expected=(pie_114_b||pie_115)?pie_original_114_b:pie_modern?pie_original_113:pie_original;
+ size_t size=(pie_114_b||pie_115)?sizeof pie_original_114_b:sizeof pie_original;
  if(!pie_read(pie_site,original,size)||memcmp(original,expected,size))return false;
  unsigned char jump[sizeof pie_original_114_b];memset(jump,0x90,size);
  const unsigned char prefix[]={0xff,0x25,0,0,0,0};memcpy(jump,prefix,6);
- void *bridge=pie_114_b?(void*)pie_target_bridge_114_b:pie_modern?(void*)pie_target_bridge_113:(void*)pie_target_bridge;
+ void *bridge=(pie_114_b||pie_115)?(void*)pie_target_bridge_114_b:pie_modern?(void*)pie_target_bridge_113:(void*)pie_target_bridge;
  memcpy(jump+6,&bridge,8);
- pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+(pie_114_b?40:pie_modern?36:41));
+ pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+((pie_114_b||pie_115)?40:pie_modern?36:41));
  DWORD protection,ignored;
  if(!VirtualProtect((void*)pie_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
  memcpy((void*)pie_site,jump,size);
@@ -213,28 +213,37 @@ static void pie_frame(const DK2ML_Event *e,void *u){
 int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;pie_api=loader;
  unsigned version=loader->GetGameVersion();
- if(version!=112&&version!=113&&version!=114)return 1;
- pie_modern=version>=113;pie_114=version==114;pie_114_b=gameplay_is_114_b(loader);
+ if(version!=112&&version!=113&&version!=114&&version!=115)return 1;
+ pie_modern=version>=113;pie_114=version==114;pie_114_b=gameplay_is_114_b(loader);pie_115=gameplay_is_115(loader);
+ if(version==115&&!pie_115)return 1;
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
  if(!capture)return 1;
- pie_image=capture-(pie_modern?(pie_114_b?0x133080:pie_114?0x13b950:0x13b830):0x1349e0);
- if(human!=pie_image+(pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830))return 1;
+ pie_image=capture-(pie_115?0x1442c0:pie_modern?(pie_114_b?0x133080:pie_114?0x13b950:0x13b830):0x1349e0);
+ if(human!=pie_image+(pie_115?0xb2c90:pie_modern?(pie_114_b?0xaa3b0:pie_114?0xaade0:0xaa980):0xab830))return 1;
  if(pie_modern &&
     (!loader->IsReplaying ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0) ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(pie_115?0x10ec2b0:pie_114_b?0x1039c60:pie_114?0x105d400:0x105d3f0) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(pie_115?0x10ee298:pie_114_b?0x103bc18:pie_114?0x105f3b8:0x105f398) ||
      loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
      loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
      loader->GetFieldOffset("ActionWP_Client","m_action")!=0x1f0 ||
      loader->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
      loader->GetFieldOffset("Human_Client","m_isSurrendered")!=0x332 ||
      loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
- pie_site=capture+(pie_114_b?0x1c3:pie_modern?0x1c0:0x245);
+ pie_site=capture+(pie_115?0x1c0:pie_114_b?0x1c3:pie_modern?0x1c0:0x245);
  unsigned char original[sizeof pie_original_114_b];
- size_t size=pie_114_b?sizeof pie_original_114_b:sizeof pie_original;
+ size_t size=(pie_114_b||pie_115)?sizeof pie_original_114_b:sizeof pie_original;
  if(!pie_read(pie_site,original,size)||
-    memcmp(original,pie_114_b?pie_original_114_b:pie_modern?pie_original_113:pie_original,size))return 1;
+    memcmp(original,(pie_114_b||pie_115)?pie_original_114_b:pie_modern?pie_original_113:pie_original,size))return 1;
+ if(pie_115){
+  // Verified 115 predicate retains RSI/RBX and EBP/EDI. It ends at
+  // 1444a1; QOL capture begins downstream at 1444d7.
+  static const unsigned char prefix[]={0xff,0x52,0x08,0x48,0x3b,0x05,0xc2,0x03,0xfb,0,0x75,0x26};
+  static const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x02,0x8b,0xfd};
+  if(!pie_diag_bytes(pie_site-sizeof prefix,prefix,sizeof prefix)||
+     !pie_diag_bytes(pie_site+size,tails,sizeof tails))return 1;
+ }
  if(pie_114_b){
   // The target ID is initialized from EBP and the accepted path overwrites
   // EDI; verify both target continuations independently of preview brightness.
@@ -260,6 +269,6 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  if(pie_114_b){
   pie_bind_deletion();
   pie_api->Log("Pie evacuation deletion: %s",pie_install_evacuation()?"ready":"unavailable: see Pie Targeting:");
- }
+ }else if(pie_115)pie_api->Log("Pie evacuation deletion: unavailable; 115 cleanup is inlined.");
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }

@@ -180,13 +180,17 @@ static int shared_budget_pre(DK2ML_Regs *r,void *user) {
 }
 #endif
 static bool phase_native_init(void) {
-    if(!gameplay_is_114_b(api))return false;
-    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
+    bool v115=gameplay_is_115(api);
+    if(!v115&&!gameplay_is_114_b(api))return false;
+    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(v115?0x19ed10:0x187f60);
     void *advance=api->ResolveSymbol("Waypoints::AdvanceAlongPath");
     phase_humans=api->ResolveSymbol("Human_Server::typeList");
     static const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x60,0x44,0x29,0x49,0x24};
     static const unsigned char call[]={0xe8,0x22,0x96,0xfc,0xff};
+    static const unsigned char entry115[]={0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x70,0x8b,0x41,0x24};
+    static const unsigned char call115[]={0xe8,0xd3,0x0d,0xfc,0xff};
     unsigned char bytes[sizeof entry];
+    size_t entry_size=v115?sizeof entry115:sizeof entry;
     struct {const char *type,*field;int offset;} fields[]={
         {"Human_Server","m_isControlable",PH_CONTROL},{"Human_Server","m_pBrain",PH_BRAIN},
         {"AI::Brain","m_pOwner",PH_BRAIN_OWNER},{"AI::Brain","m_eBrainType",PH_BRAIN_TYPE},
@@ -196,24 +200,24 @@ static bool phase_native_init(void) {
         {"LinkedList<Human_Server>","head",PH_LIST_HEAD},{"LinkedList<Human_Server>","next",PH_LIST_NEXT},
         {"LinkedList<Human_Server>","owner",PH_LIST_OWNER}
     };
-    if((uintptr_t)advance!=base+0x271a10||(uintptr_t)phase_humans!=base+0x7e8098||
-       (uintptr_t)api->ResolveSymbol("Human_Server::OnHumanCollision")!=base+0x2be0c0||
+    if((uintptr_t)advance!=base+(v115?0x2971a0:0x271a10)||(uintptr_t)phase_humans!=base+(v115?0x89afe8:0x7e8098)||
+       (uintptr_t)api->ResolveSymbol("Human_Server::OnHumanCollision")!=base+(v115?0x2ebe20:0x2be0c0)||
        waypoints_offset!=0x148||index_offset!=0x14||points_offset!=0x28||list_offset!=8||count_offset!=16||
        health_offset!=0x28||origin_offset!=0x6c||owner_mask_offset!=0x13c||human_type_offset!=0x138||
        api->GetTypeSize("Waypoints")!=88||
-       !phase_read(advance,bytes,sizeof entry)||memcmp(bytes,entry,sizeof entry)||
-       !phase_read((void*)(base+0x2a83e9),bytes,sizeof call)||memcmp(bytes,call,sizeof call))return false;
+       !phase_read(advance,bytes,entry_size)||memcmp(bytes,v115?entry115:entry,entry_size)||
+       !phase_read((void*)(base+(v115?0x2d63c8:0x2a83e9)),bytes,sizeof call)||memcmp(bytes,v115?call115:call,sizeof call))return false;
     for(unsigned i=0;i<sizeof fields/sizeof *fields;i++)
         if(api->GetFieldOffset(fields[i].type,fields[i].field)!=fields[i].offset)return false;
     // Optional verified peer-intent binding. Keep the existing stationary-peer
     // policy if a symbol or field is unavailable rather than disabling phasing.
     void *moving=api->ResolveSymbol("Human_Server::IsMoving");
-    if((uintptr_t)moving==base+0x2a7ef0&&
+    if((uintptr_t)moving==base+(v115?0x2d5e00:0x2a7ef0)&&
        api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED)
         phase_is_moving=(bool (*)(const void *))moving;
     else phase_is_moving=NULL;
     api->Log("Solid Characters: relative soft phasing %s",phase_is_moving?"ready":"unavailable; stationary-peer fallback");
-    phase_return=base+0x2a83ee;
+    phase_return=base+(v115?0x2d63cd:0x2a83ee);
 #ifdef GT_SMART_THROW_BUDGET
     gameplay_smart_budget_available=api->CreateSafeHook(advance,shared_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
     return gameplay_smart_budget_available;

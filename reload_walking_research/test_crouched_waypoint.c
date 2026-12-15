@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdbool.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
+static bool gameplay_is_115(const DK2ML_API *api) { (void)api; return false; }
 static bool gameplay_is_114_b(const DK2ML_API *api) { (void)api; return true; }
 static bool install_test_hook(const DK2ML_API *api,DK2ML_PreFn pre,DK2ML_PostFn post) {
     (void)api; (void)pre; (void)post; return true;

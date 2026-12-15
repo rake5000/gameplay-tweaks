@@ -71,6 +71,12 @@ static int off_projection,off_near_plane,off_bounds,off_beauty,off_freelook;
 static bool native_frame_supported;
 static int off_base_pos,off_min_height,off_pitch_at_max,off_beauty_angles;
 static StockRotation native_stock_rotation;
+#ifdef GAMEPLAY_SUITE_BUILD
+static StockRotation115 native_stock_rotation_115;
+static void rotate_stock_115(float *matrix,const float *angles) {
+    stock_rotation_115(native_stock_rotation_115,matrix,angles);
+}
+#endif
 static int64_t running,badguy,notice_flags;
 
 #define AT(T,p,o) (*(T *)((unsigned char *)(p)+(o)))
@@ -227,7 +233,8 @@ static bool camera_points(void *client,ContactPoint enemy,ContactPoint *target,C
  * existing TOC 114-B native layout. Unsupported layouts retain legacy pan. */
 static void init_native_framing(void){
 #ifdef GAMEPLAY_SUITE_BUILD
-    if(!gameplay_is_114_b(api))return;
+    bool v115=gameplay_is_115(api);
+    if(!v115&&!gameplay_is_114_b(api))return;
     off_projection=api->GetFieldOffset("Camera","m_matProjection");
     off_near_plane=api->GetFieldOffset("Camera","m_nearPlane");
     off_bounds=api->GetFieldOffset("Camera","m_bounds");
@@ -239,20 +246,23 @@ static void init_native_framing(void){
     off_beauty_angles=api->GetFieldOffset("Camera","m_beautyAngles");
     /* Exact 114-B PDB and disassembly: Matrix::ToRotation is pure matrix
        construction. The native camera calls it before its view multiplication. */
-    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
-    void *rotation=api->ResolveSymbol("?ToRotation@Matrix@@QEAAXQEBM@Z");
+    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(v115?0x19ed10:0x187f60);
+    void *rotation=api->ResolveSymbol(v115?"?ToRotation@Matrix@@QEAAXMMM@Z":"?ToRotation@Matrix@@QEAAXQEBM@Z");
     static const unsigned char head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x08,0x57,0x48,0x81,0xec,0x80,0x00,0x00,0x00};
-    unsigned char actual_head[sizeof head];SIZE_T got=0;
-    bool rotation_ok=(uintptr_t)rotation==image+0x233ec0&&
-        ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,sizeof actual_head,&got)&&
-        got==sizeof actual_head&&!memcmp(actual_head,head,sizeof head);
-    native_stock_rotation=rotation_ok?(StockRotation)rotation:NULL;
+    static const unsigned char head115[]={0x40,0x53,0x48,0x81,0xec,0x80,0,0,0,0x0f,0x29,0x74,0x24,0x70,0x48,0x8b,0xd9};
+    unsigned char actual_head[sizeof head115];SIZE_T got=0;
+    size_t head_size=v115?sizeof head115:sizeof head;
+    bool rotation_ok=(uintptr_t)rotation==image+(v115?0x256a20:0x233ec0)&&
+        ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,head_size,&got)&&
+        got==head_size&&!memcmp(actual_head,v115?head115:head,head_size);
+    native_stock_rotation_115=v115&&rotation_ok?(StockRotation115)rotation:NULL;
+    native_stock_rotation=rotation_ok?(v115?rotate_stock_115:(StockRotation)rotation):NULL;
     native_frame_supported=api->GetTypeSize("Camera")==376&&off_camera==0x107294&&
         off_view==48&&off_eye==24&&off_projection==180&&off_bounds==120&&
         off_beauty==252&&off_freelook==0x107594&&
         off_near_plane==148&&off_base_pos==12&&off_min_height==112&&
         off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
-        (uintptr_t)move_to_point==image+0x1a1aa0&&
+        (uintptr_t)move_to_point==image+(v115?0x1b91b0:0x1a1aa0)&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
     api->Log("Pause On Contact: native adaptive framing %s",native_frame_supported?"ready":"unavailable; legacy pan retained");
 #endif
@@ -384,8 +394,8 @@ static void frame(const DK2ML_Event *event,void *user) {
     if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
         bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
-        void *context=*imgui_context;
-        void *window=context?AT(void *,context,off_current_window):NULL;
+        void *context=imgui_set_position&&imgui_context?*imgui_context:NULL;
+        void *window=context&&off_current_window>=0&&off_window_size>=0?AT(void *,context,off_current_window):NULL;
         RECT area;
         if(window && GetClientRect(api->GetGameWindow(),&area)) {
             NoticeVec size=AT(NoticeVec,window,off_window_size);
@@ -528,7 +538,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
     off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
     off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
-    if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0)return 2;
+    if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0) {
+        if(api->GetGameVersion()!=115)return 2;
+        imgui_set_position=NULL;
+        api->Log("Pause On Contact: native notification centering unavailable; default ImGui placement retained.");
+    }
     imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
     if (!server_slot || !human_list || !toggle_pause || !is_paused || !move_to_point || !imgui_begin || !imgui_checkbox || !imgui_end || !imgui_text) return 2;

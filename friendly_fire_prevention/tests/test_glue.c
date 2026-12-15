@@ -306,7 +306,22 @@ static void test_hvt_bullet_filter(void) {
  module_enabled=true;game_image=NULL;
  puts("HVT bullet filter: PASS (controlled, uncontrolled, enemy, unfiltered, ordinary units, disabled).");
 }
+static unsigned version_115(void){return 115;}
+static void test_radius_115(void){
+ unsigned char *image=calloc(1,0x892428+4);assert(image);
+ static const unsigned char code[]={0xf3,0x0f,0x10,0x05,0x97,0xb0,0x5e,0};
+ memcpy(image+0x2a7389,code,sizeof code);
+ float stock=.7f;memcpy(image+0x892428,&stock,4);
+ DK2ML_API fixture={.GetGameVersion=version_115};api=&fixture;
+ game_image=image;game_113=game_115=true;
+ assert(prepare_radius_sites()==1&&radius_sites[0].address==image+0x2a7389);
+ image[0x2a738d]^=1;assert(!prepare_radius_sites());image[0x2a738d]^=1;
+ stock=.9f;memcpy(image+0x892428,&stock,4);assert(!prepare_radius_sites());
+ memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
+ game_113=game_115=false;free(image);
+}
 int main(void) {
+ test_radius_115();
  test_settings_location();
  test_reload_lifetime();
  test_radius_114_b();

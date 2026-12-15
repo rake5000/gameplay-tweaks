@@ -19,6 +19,22 @@ bool gameplay_is_114_b(const DK2ML_API *api) {
         nt.FileHeader.TimeDateStamp==0x6b0fe9fc && nt.OptionalHeader.SizeOfImage==0x14a5000;
 }
 
+bool gameplay_is_115(const DK2ML_API *api) {
+    if (!api || !api->GetGameVersion || api->GetGameVersion()!=115 || !api->ResolveSymbol) return false;
+    uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
+    if (camera<0x19ed10) return false;
+    uintptr_t base=camera-0x19ed10;
+    if ((uintptr_t)api->ResolveSymbol("g_pGameClient")!=base+0x10ec2b0 ||
+        (uintptr_t)api->ResolveSymbol("g_pGameServer")!=base+0x10ee298 ||
+        (uintptr_t)api->ResolveSymbol("g_pGameInput")!=base+0x10c1d40) return false;
+    IMAGE_DOS_HEADER dos; IMAGE_NT_HEADERS64 nt; SIZE_T got=0;
+    return ReadProcessMemory(GetCurrentProcess(),(void*)base,&dos,sizeof dos,&got) &&
+        got==sizeof dos && dos.e_magic==IMAGE_DOS_SIGNATURE && dos.e_lfanew>0 && dos.e_lfanew<4096 &&
+        ReadProcessMemory(GetCurrentProcess(),(void*)(base+dos.e_lfanew),&nt,sizeof nt,&got) &&
+        got==sizeof nt && nt.Signature==IMAGE_NT_SIGNATURE && nt.FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64 &&
+        nt.FileHeader.TimeDateStamp==0x6b212e63 && nt.OptionalHeader.SizeOfImage==0x155d000;
+}
+
 enum { FEATURE_COUNT = 2, MAX_MOVEMENT_DEPTH = 64 };
 static struct {
     DK2ML_PreFn pre;
@@ -80,7 +96,7 @@ bool gameplay_hook_waypoint_movement(const DK2ML_API *api, DK2ML_PreFn pre, DK2M
                api->CreateSafeHook(target, pre, post, NULL) == DK2ML_OK &&
                api->EnableHook(target) == DK2ML_OK;
     }
-    if ((version != 113 && version != 114) || callback_count == FEATURE_COUNT) return false;
+    if ((version != 113 && version != 114 && version != 115) || callback_count == FEATURE_COUNT) return false;
     callbacks[callback_count].pre = pre;
     callbacks[callback_count++].post = post;
     return true;
@@ -120,7 +136,25 @@ static void write_jump(void *site, size_t length, void (*bridge)(void)) {
 bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
     unsigned version=api->GetGameVersion();
     if (version == 112 || !callback_count) return true;
-    if(version!=113&&version!=114)return false;
+    if(version!=113&&version!=114&&version!=115)return false;
+    if(version==115) {
+        if(!gameplay_is_115(api))return false;
+        uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x19ed10;
+        void *target=api->ResolveSymbol("Human_Server::UpdateWaypointsMove");
+        void *update=api->ResolveSymbol("Human_Server::Update");
+        void *orient=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
+        static const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x48,0x8d,0x6c,0x24,0xe0};
+        static const unsigned char move_call[]={0xe8,0xa2,0x20,0,0};
+        static const unsigned char orient_call[]={0xe8,0xba,0x2e,0,0};
+        unsigned char bytes[sizeof entry];
+        if((uintptr_t)target!=base+0x2d61d0 || (uintptr_t)update!=base+0x2d3cc0 ||
+           (uintptr_t)orient!=base+0x2d6ff0 ||
+           !read_bytes(target,bytes,sizeof entry)||memcmp(bytes,entry,sizeof entry)||
+           !read_bytes((void*)(base+0x2d4129),bytes,sizeof move_call)||memcmp(bytes,move_call,sizeof move_call)||
+           !read_bytes((void*)(base+0x2d4131),bytes,sizeof orient_call)||memcmp(bytes,orient_call,sizeof orient_call))return false;
+        return api->CreateSafeHook(target,outlined_move_pre,outlined_move_post,NULL)==DK2ML_OK &&
+               api->EnableHook(target)==DK2ML_OK;
+    }
     if(gameplay_is_114_b(api)) {
         uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
         uintptr_t base=camera-0x187f60;

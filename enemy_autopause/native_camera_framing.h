@@ -7,6 +7,10 @@
  * three coordinates to m_bounds. Work in that unrotated coordinate space.
  * Matrix::ToRotation supplies the exact game's rotation convention. */
 typedef void (*StockRotation)(float *,const float *);
+typedef void (*StockRotation115)(float *,float,float,float);
+static inline void stock_rotation_115(StockRotation115 rotate,float *matrix,const float *angles) {
+    rotate(matrix,angles[0],angles[1],angles[2]);
+}
 typedef struct {
     FrameCamera base;
     FramePoint lo,hi,beauty_angles;

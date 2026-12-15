@@ -554,7 +554,20 @@ static void check_transition_path_113(void){
  native_stop=old_stop;native_send_waypoints_113=NULL;layout=old_layout;
  puts("NPC 1.13 path transition: PASS (native clearing, empty-route sync, invalid brain and legacy fallback).");
 }
+static void test_behavior_lookup_115(void){
+ unsigned char rows[3*168]={0};
+ uintptr_t table=(uintptr_t)rows;
+ setint(table+8,17);setint(table+168+8,42);setint(table+336+8,42);
+ assert(behavior_lookup_115(table,sizeof rows,3,17)==rows);
+ assert(behavior_lookup_115(table,sizeof rows,3,42)==rows+168);
+ assert(!behavior_lookup_115(table,sizeof rows,3,99));
+ assert(!behavior_lookup_115(table,sizeof rows,1,42));
+ assert(!behavior_lookup_115(table,sizeof rows,4,42));
+ assert(!behavior_lookup_115(table,sizeof rows,-1,42));
+ assert(!behavior_lookup_115(0,sizeof rows,3,42));
+}
 int main(void){
+ test_behavior_lookup_115();
  check_transition_path_113();
  check_modern_installer(&layout_113);
  check_modern_installer(&layout_114);

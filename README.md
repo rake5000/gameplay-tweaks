@@ -16,6 +16,10 @@ Version 0.5.0. Native gameplay improvements for Door Kickers 2, with configurabl
 
 The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a3168759839e13` (0.4.93-dev) on 114-B with Modloader 2.0.2. The local build and regression suite passed, including the reproduced Moving Throws path-replacement fix. In-game Moving and Smart tests passed; the runtime log specifically confirmed the detached waypoint case in Moving mode. Stable native source changes only the manifest version. Build and smoke-test the stable artifact locally before publishing.
 
+## 0.5.4-dev - DK2 1.15 migration in progress
+
+Staged static migration from the [115 handover evidence](https://github.com/rake5000/dk2-symbol-checks/tree/78a6a0254010dd4c62761f8251c925eb8b65a8c9/handover/115). Separate exact 115 identity, shared waypoint movement, typed camera rotation adapter and notification placement fallback, Solid Characters phasing, Reload While Moving, Moving Throws, Friendly Fire Prevention and the Pie Targeting predicate have candidate bindings. NPC behavior lookup logic has a bounded regression fixture but is not yet wired to live native globals. The combined suite deliberately still targets 114: NPC Control and Moving Suppression require further instruction-level evidence. No 115 readiness marker is emitted. No build, regression execution or native validation was performed for this development commit. See [migration status and remaining evidence](docs/migration-115.md).
+
 ## Compatibility
 
 - Package targets Door Kickers 2 1.14; validated on 114-B with Modloader 2.0.2 (API v3).

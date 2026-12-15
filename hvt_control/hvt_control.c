@@ -90,6 +90,7 @@ static uintptr_t direct_map,direct_server;
 static unsigned char direct_load;
 static SRWLOCK direct_lock=SRWLOCK_INIT;
 static bool rd(uintptr_t p,void*out,size_t n){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
+#include "behavior_lookup_115.h"
 static uintptr_t ptr(uintptr_t p){uintptr_t v=0;rd(p,&v,8);return v;}
 static int integer(uintptr_t p){int v=0;rd(p,&v,4);return v;}
 static unsigned char byte(uintptr_t p){unsigned char v=0;rd(p,&v,1);return v;}

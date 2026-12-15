@@ -1,0 +1,38 @@
+# DK2 1.15 migration status - 0.5.4-dev
+
+Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
+Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
+QOL reviewed: `cf9f2e2d758be61896db63574e64f70048c79302` (dev).
+
+This is a staged source migration, not a 115-compatible package. The combined suite entry gate, manifest game version, settings IDs, initialization order, historical build profiles and installer readiness contract remain unchanged. No builds, CI, tests, native validation or deployment have been initiated.
+
+| Component | Status |
+| --- | --- |
+| Shared movement | Separate PE and symbol identity, outlined movement hook with entry and caller guards. Fixtures cover identity and call mismatch and nested callback ordering. |
+| Pause on Contact | Typed three-float rotation adapter; retain notifications with ordinary ImGui placement if SetWindowPos is absent. Decorated array Combo remains the modern path. Optional automatic hold clearing, independent wait/pie coordination, aim handoff and partial spotting are pending. |
+| NPC Control | Bounded first-hash-match lookup and fixture; live binding, all native gates and inactive/rescue handling pending. Required blocker. |
+| Solid Characters | Candidate 115 phasing profile with entry/call and field guards; old collision and optional peer-intent policies retained. |
+| Reload While Moving | Candidate 115 hook RVAs, crouch queue binding with three native call guards and shared movement integration. |
+| Moving Throws | Candidate 115 release, path/animation and trajectory bindings; release hook restricted to the Grenade::Update call return. |
+| Moving Suppression | Required blocker: native menu bridge, generated relocated preview and event-path validation remain pending. Existing event-filtered 113 adapter is the starting point. |
+| Friendly Fire Prevention | Candidate 115 outlined idle and human-owner ReadyAim path, one native radius operand, shared shooting hook and rollback preserved. Additional inlined ReadyAim callers still need review. |
+| Pie Targeting | Candidate predicate and continuation guards; optional evacuation deletion remains unavailable because CleanupForInactive is inlined. |
+
+## One consolidated local evidence pass
+
+Use the exact 115 executable/PDB pair. Export machine-readable instruction bytes, disassembly, function/inline parent names, RVAs, entry/exit register contracts and relative targets to the existing research repository. Do not build or run GT for this evidence pass.
+
+1. NPC Control: map every entry in hvt_control/gates_114_b.h (25 patches and seven playable-human caller returns), plus all supplementary instruction windows in validate_114_b_bindings and gates_asm.s, to the equivalent 115 operation. Include full displaced instructions and continuation/skip targets, register/flag lifetimes, incoming branch targets, and whether a previous outlined gate is now inlined. Include 115 selection, roster/circle, constructor, default action, duplicate, closest target, wheel/menu, path-entry/path-done and direct-order owner gates; follow, arrest, VIP, rescue and count gates. Give exact table extent for AI::g_behaviors (10fc670), count 10f9b8c, verify 168-byte definition and +8 hash. For inlined MakeControllable in CmdFollowToggle/ProcessCmdArrest, and CleanupForInactive in Die/RescueZone_Server::Update, identify safe equivalent pre-release points, type assignment and tally order. Preserve existing CmdEvacuate and StartPathEdit hooks. Include exact native waypoint deletion/path synchronization contracts.
+2. Moving Suppression: export the entire 115 ActionWP_Client::UpdateSuppressionTrajectory function (all runtime-function ranges and chained unwind data), all RIP-relative and external branch relocation targets, and the 2.5/12.5 distance operand sites and float values. The existing generate_preview_code_114_b.py shows required format. Map every guard in suppression_moving_research/native_114_b.h, especially FillUtilityOptions menu block, locals/restores, skip/resume and epilogue, plus trigger/DoAction/collision sequence. Confirm 115 Net_ReceiveEvent 2bc390 event 0x15 branch and argument/scratch contract, shared wait-clear edits and MG category/hash binding.
+3. Pause on Contact: export safe post-poll boundary at GameServer::Update 3044ea including incoming branches, displaced instructions, register/flag liveness and resume, specifically proving no overlap with QOL Speed Changer at 3044f5. Map all guards and return addresses in enemy_autopause/wait_pie_native.h, wait_aim_handoff.h and partial_spotter_native.h. Include correct DeleteActionWaypoint overloads and vtable slot/partial-visibility branch evidence.
+4. Pie evacuation: map the pre-cleanup safe boundary in RescueZone_Server::Update and Die, including native owner/target association and tally order, without duplicate cleanup. Review FFP inlined ReadyAim parents ProcessCmdDoorShotgun and SniperPosition_Server::SerializeXMLRead for whether they bypass the human-owner protection. Confirm 115 grenade release argument setup and path replacement ordering against the existing Moving Throws contract.
+
+## QOL coordination
+
+115 GT pie predicate spans 144480..1444a1; QOL right-drag capture is downstream at 1444d7. Keep the two sites separate and preserve the accepted/rejected native join at 1444a8. QOL's proposed speed patch starts at 3044f5; GT must not overwrite those instructions or use an Update entry hook as a substitute for post-poll processing. Preserve settings interfaces, hotkey ownership, NPC settings and the native shared shoot/movement hooks. QOL dev was inspected but not modified.
+
+## Installer and later local validation
+
+Do not deploy this staged version on 115. Leave both readiness markers unchanged until the real initialization checks are complete. If the nine-hook NPC contract changes, report the actual count and adjust the installer explicitly; never log a synthetic success. The manifest must not advertise 115 before required components are available.
+
+Once the required migration is complete, test local updater initialization; pause/resume and notifications; adaptive camera with/without QOL; NPC selection, follow, arrest, evacuation, rescue count and path edit; phasing and engagement protection; reload/crouch restoration; stationary/moving/smart throws and path replacement; suppression preview/menu, waypoint edits and MG exception; FFP close-radius, line of fire, idle and shared suppression; pie targeting/right-drag/evacuation. Repeat representative checks on 114-B. These are future local test requirements, not results.

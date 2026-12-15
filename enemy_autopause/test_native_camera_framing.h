@@ -36,7 +36,14 @@ static StockFrame stock_test_model(FramePoint pos,bool beauty,double yaw){
     FrameCamera rendered=stock_test_rendered(&s,pos);
     assert(stock_frame_prepare(&s,&rendered,pos));return s;
 }
+static void stock_test_rotation_115(float *m,float x,float y,float z) {
+    assert(x==12.0f&&y==-34.0f&&z==56.0f);
+    m[0]=x;m[1]=y;m[2]=z;
+}
 static void test_native_camera_framing(void){
+    float matrix[16]={0},angles[]={12.0f,-34.0f,56.0f};
+    stock_rotation_115(stock_test_rotation_115,matrix,angles);
+    assert(matrix[0]==angles[0]&&matrix[1]==angles[1]&&matrix[2]==angles[2]);
     /* Geometry of the logged long-distance contact #3. */
     FramePoint pos={-8.7553,24.7270,-6.0134},e={15,0,-7},p={-6.2942,0,-6.0932},target;
     StockFrame s=stock_test_model(pos,true,0);s.hi.y=65.78687;
