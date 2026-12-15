@@ -1,11 +1,11 @@
-# DK2 1.15 migration status - 0.5.7-dev
+# DK2 1.15 migration status - 0.5.7
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
 Follow-up research: `459a5a6`.
 QOL reviewed: `0818d03a22c4fb925539590756027b0086a1ef57` (dev).
 
-This is a 115 migration candidate for local validation. The suite entry gate and manifest now admit the exact 115 profile. Settings IDs, initialization order, historical source profiles and installer readiness contract are preserved. No builds, CI, tests, native validation or deployment have been initiated.
+Version 0.5.7 promotes development candidate `f0ae117c847a1c5969e4dedbec5d27b0edbbfb94` to main at the maintainer's request. Local validation remains pending. The suite entry gate and manifest now admit the exact 115 profile. Settings IDs, initialization order, historical source profiles and installer readiness contract are preserved. No builds, CI, tests, native validation or deployment have been initiated.
 
 | Component | Status |
 | --- | --- |

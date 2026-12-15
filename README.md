@@ -1,6 +1,14 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.0. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.7. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.7
+
+- Added support for Door Kickers 2 v1.15.
+- Updated all eight gameplay features for the new game version.
+- Existing settings and hotkeys are preserved.
+
+Local validation of the 1.15 migration has not been reported. See [migration status](docs/migration-115.md) for technical details.
 
 ## Version 0.5.0
 
@@ -16,16 +24,9 @@ Version 0.5.0. Native gameplay improvements for Door Kickers 2, with configurabl
 
 The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a3168759839e13` (0.4.93-dev) on 114-B with Modloader 2.0.2. The local build and regression suite passed, including the reproduced Moving Throws path-replacement fix. In-game Moving and Smart tests passed; the runtime log specifically confirmed the detached waypoint case in Moving mode. Stable native source changes only the manifest version. Build and smoke-test the stable artifact locally before publishing.
 
-## 0.5.7-dev - DK2 1.15 migration candidate
-
-- Added separate native 115 profiles for every suite component, including NPC Control, Moving Suppression, contact coordination, partial spotting and pie evacuation.
-- Shared the rescue lifecycle patch with Pie Targeting, retained the native rescue tally, and isolated the contact post-poll patch from QOL Speed Changer.
-- Corrected NPC behavior-table stride to 0x168 (360 decimal). Preserved historical source profiles and existing settings.
-- Manifest now targets 115. Local build, offline initialization, regressions and in-game validation are pending. See [migration status](docs/migration-115.md).
-
 ## Compatibility
 
-- Development package targets Door Kickers 2 1.15 (validation pending); previous package validated on 114-B with Modloader 2.0.2 (API v3).
+- Package targets Door Kickers 2 1.15 (validation pending); previous package validated on 114-B with Modloader 2.0.2 (API v3).
 - The source contains separate native bindings for 112, 113, 114-A, 114-B and 115. Some improvements require 114-B; older game builds may reject the package metadata.
 - Multiplayer compatibility has not been tested. Features requiring a local authoritative server may only operate on the host.
 - Settings are available in the Modloader manager. QOL Tweaks 0.4.0 exposes the six focused tabs through the shared Rake5000 settings window.
