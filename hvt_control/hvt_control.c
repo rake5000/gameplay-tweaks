@@ -707,6 +707,10 @@ static bool validate_115_bindings(uintptr_t base){
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
   if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=base+symbols[i].rva)return false;
+ // Verify the untouched native branches after the seven-byte path-init CMP.
+ // They retain both the non-GoodGuy skip and the editor exclusion.
+ static const unsigned char constructor_tail[]={0x0f,0x85,0xef,0x00,0x00,0x00,0x48,0x85,0xc9,0x0f,0x85,0xe6,0x00,0x00,0x00};
+ if(!matches(base+0xb6f17,constructor_tail,sizeof constructor_tail))return false;
  static const unsigned char wheel_done[]={0x48,0x8b,0x44,0x24,0x78};
  if(!matches(base+0x10e569,wheel_done,sizeof wheel_done))return false;
  static const unsigned char wheel_begin[]={0x48,0x89,0x45,0x50,0x89,0x7c,0x24,0x50};

@@ -1,6 +1,12 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.7. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.9. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.9
+
+- Fixed an issue in Door Kickers 2 v1.15 that prevented controlled civilians, surrendered HVTs and freed hostages from moving.
+
+NPC movement and path editing were validated in-game on DK2 1.15 with Modloader 2.0.3. See [migration status](docs/migration-115.md).
 
 ## Version 0.5.7
 
@@ -8,7 +14,7 @@ Version 0.5.7. Native gameplay improvements for Door Kickers 2, with configurabl
 - Updated all eight gameplay features for the new game version.
 - Existing settings and hotkeys are preserved.
 
-Local validation of the 1.15 migration has not been reported. See [migration status](docs/migration-115.md) for technical details.
+See [migration status](docs/migration-115.md) for technical details.
 
 ## Version 0.5.0
 
@@ -26,7 +32,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 
 ## Compatibility
 
-- Package targets Door Kickers 2 1.15 (validation pending); previous package validated on 114-B with Modloader 2.0.2 (API v3).
+- Package targets Door Kickers 2 1.15 (NPC movement validated); previous package validated on 114-B with Modloader 2.0.2 (API v3).
 - The source contains separate native bindings for 112, 113, 114-A, 114-B and 115. Some improvements require 114-B; older game builds may reject the package metadata.
 - Multiplayer compatibility has not been tested. Features requiring a local authoritative server may only operate on the host.
 - Settings are available in the Modloader manager. QOL Tweaks 0.4.0 exposes the six focused tabs through the shared Rake5000 settings window.

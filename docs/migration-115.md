@@ -1,17 +1,21 @@
-# DK2 1.15 migration status - 0.5.7
+# DK2 1.15 migration status - 0.5.9
+
+## NPC path-drawing regression
+
+Runtime diagnostics from 0.5.8-dev confirmed successful ownership, control, drag eligibility and StartPathEdit for civilians, HVTs and freed hostages, but zero main and branch path capacity. The 1.15 port incorrectly mapped the allocation predicate to the early controllability comparison at B60B4. Corrected to B6F10 (seven-byte CMP, resume B6F17) using the verified [path initialization research](https://github.com/rake5000/dk2-symbol-checks/blob/8dd9d26565ad4be24c03073bb5e39e97c4531735/handover/115/gameplay/npc-path-init.md). The bridge compares against immediate zero because R13D has already been restored. The original JNE, editor and game-state checks, both capacity stores (7400 and 1850), all native geometry calls and waypoint allocation are retained. The early control check is untouched. Temporary diagnostics removed. Added regression coverage for the exact gate and bridge register contract, disabled categories, native GoodGuys and transactional patch installation. The maintainer validated development candidate `1f20f95cf633a8c67dbf00b2ee4cba1aa8ceb32b` in-game: all six NPC movement, path editing, ordinary trooper movement and uncontrolled NPC permission checks passed. No separate regression results were reported.
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
 Follow-up research: `459a5a6`.
 QOL reviewed: `0818d03a22c4fb925539590756027b0086a1ef57` (dev).
 
-Version 0.5.7 promotes development candidate `f0ae117c847a1c5969e4dedbec5d27b0edbbfb94` to main at the maintainer's request. Local validation remains pending. The suite entry gate and manifest now admit the exact 115 profile. Settings IDs, initialization order, historical source profiles and installer readiness contract are preserved. No builds, CI, tests, native validation or deployment have been initiated.
+Version 0.5.9 promotes the validated NPC path fix without functional changes. The suite entry gate and manifest now admit the exact 115 profile. Settings IDs, initialization order, historical source profiles and installer readiness contract are preserved. No builds, CI, tests, native validation or deployment have been initiated.
 
 | Component | Status |
 | --- | --- |
 | Shared movement | Separate PE and symbol identity, outlined movement hook with entry and caller guards. Fixtures cover identity and call mismatch and nested callback ordering. |
 | Pause on Contact | Typed three-float rotation adapter; retain notifications with ordinary ImGui placement if SetWindowPos is absent. Decorated array Combo remains the modern path. 115 independent holds, post-poll clearing, aim handoff and partial spotting have separate guarded bindings. |
-| NPC Control | Candidate 115 profile: 25 mapped gates, four additional inline evacuation/rescue/death gates, bounded 32-row lookup with 0x168-byte stride, and nine safe hooks (including path editing and evacuation). Native and in-game validation pending. |
+| NPC Control | Candidate 115 profile: 25 mapped gates, four additional inline evacuation/rescue/death gates, bounded 32-row lookup with 0x168-byte stride, and nine safe hooks (including path editing and evacuation). Native initialization and the six NPC movement checks passed; other NPC checks not reported. |
 | Solid Characters | Candidate 115 phasing profile with entry/call and field guards; old collision and optional peer-intent policies retained. |
 | Reload While Moving | Candidate 115 hook RVAs, crouch queue binding with three native call guards and shared movement integration. |
 | Moving Throws | Candidate 115 release, path/animation and trajectory bindings; release hook restricted to the Grenade::Update call return. |

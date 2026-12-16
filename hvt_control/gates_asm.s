@@ -3886,11 +3886,13 @@ hvt_stub_115_circle:
     jmp *hvt_return_115_circle(%rip)
 .globl hvt_stub_115_constructor
 hvt_stub_115_constructor:
+    # B6F10: RBX is human, RAX is template, RCX is editor.
+    # R13 has been restored; the displaced CMP uses immediate zero.
     hvt_save_115
     mov (%rbx),%rcx
     mov $4,%edx
     call hvt_gate
-    cmp %r13d,%eax
+    cmp $0,%eax
     pushfq
     pop %rax
     mov %rax,64(%rbx)
