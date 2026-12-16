@@ -75,6 +75,27 @@ static bool fake_slider(const char *label,int type,void *value,const void *low,c
 static DK2ML_Status fake_enum(const char *type,const char *name,int64_t *out){assert(!strcmp(type,"ImGuiDataType_")&&!strcmp(name,"ImGuiDataType_Float"));*out=4;return DK2ML_OK;}
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *table){assert(!strcmp(name,"Rake5000.Settings.ControlHVTs")&&version==1&&table==&settings_module);return DK2ML_OK;}
 static void fake_log(const char*fmt,...){(void)fmt;}
+static unsigned npc_diag_logs;
+static void fake_npc_diag_log(const char*fmt,...){
+ assert(strstr(fmt,"NPC path diagnostic 115:"));
+ npc_diag_logs++;
+}
+static void check_npc_path_diag_115(uintptr_t ch,uintptr_t t){
+ const HvtLayout *old_layout=layout;const DK2ML_API *old_api=api;bool old_installed=installed;
+ DK2ML_API diag_api={0};diag_api.Log=fake_npc_diag_log;
+ api=&diag_api;installed=true;layout=&layout_115;
+ npc_diag_logs=0;
+ for(unsigned i=0;i<NPC_DIAG_STAGES;i++)npc_diag_counts[i]=0;
+ for(unsigned i=0;i<NPC_DIAG_LIMIT+5;i++)npc_path_diag_115(NPC_DIAG_DRAG,ch,0);
+ assert(npc_diag_logs==NPC_DIAG_LIMIT&&npc_diag_counts[NPC_DIAG_DRAG]==NPC_DIAG_LIMIT);
+ npc_path_diag_115(NPC_DIAG_EDIT,ch,0);assert(npc_diag_logs==NPC_DIAG_LIMIT+1);
+ setint(t+0x100,0);npc_path_diag_115(NPC_DIAG_CLICK,ch,0);
+ setint(t+0x100,1);assert(npc_diag_logs==NPC_DIAG_LIMIT+1);
+ layout=&layout_114_b;npc_path_diag_115(NPC_DIAG_CLICK,ch,0);
+ assert(npc_diag_logs==NPC_DIAG_LIMIT+1&&npc_diag_counts[NPC_DIAG_CLICK]==0);
+ layout=old_layout;api=old_api;installed=old_installed;
+ for(unsigned i=0;i<NPC_DIAG_STAGES;i++)npc_diag_counts[i]=0;
+}
 static const char* hooked_names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
 static DK2ML_PreFn hooked_callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
 static void* fake_resolve(const char*name){
@@ -594,6 +615,7 @@ int main(void){
  setint(ch+0xd90+0x38,0x1ce8);assert(!native_path_has_room((void*)(ch+0xd90)));setint(ch+0xd90+0x38,0);
  setbyte(ch+0x331,1);setbyte(ch+0x332,1);setbyte(ch+0x333,1);setbyte(sh+0x151d,1);setbyte(sh+0x151e,1);setbyte(sh+0x1520,1);
  assert(hvt_gate((void*)ch,0)==0);assert(hvt_gate((void*)sh,1)==0);assert(hvt_gate((void*)ch,2)==0);
+ check_npc_path_diag_115(ch,t);
  for(unsigned i=0;i<sizeof(gates)/sizeof(gates[0]);i++)*gates[i].resume=(void*)hvt_test_resume;
  for(unsigned i=0;i<14;i++){
   *gates[i].resume=(void*)hvt_test_resume;

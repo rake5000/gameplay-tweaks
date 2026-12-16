@@ -1,4 +1,8 @@
-# DK2 1.15 migration status - 0.5.7-dev
+# DK2 1.15 migration status - 0.5.8-dev
+
+## NPC path-drawing regression investigation
+
+On released 0.5.7 with DK2 1.15 and Modloader 2.0.3, the maintainer reported that controlled NPCs cannot start a movement path. The log showed all nine safe hooks and the shared lifecycle gates installed. 0.5.8-dev adds read-only diagnostics in the existing client hooks and frame callback, capped at 24 messages per stage. The selected/hovered state captures native ownership and controllability even when the native playable predicate rejects the NPC before GT's override. Drag/click detail is the effective template type (0 allows the type comparison); path-edit detail is the requested path index. No additional hook or behavioral change is introduced. Root cause and runtime validation remain pending.
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
