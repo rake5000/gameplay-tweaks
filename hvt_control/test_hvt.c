@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdlib.h>
 extern uint64_t exercise_stub(void*,void(*)(void));
+extern uint64_t exercise_constructor_115(void*);
+extern void hvt_test_resume_constructor_115(void);
 extern uint64_t exercise_hostage_drag_113(void*,void*);
 extern void hvt_test_resume_113_30(void);
 extern uint64_t exercise_playable_113(void*,uintptr_t);
@@ -75,27 +77,6 @@ static bool fake_slider(const char *label,int type,void *value,const void *low,c
 static DK2ML_Status fake_enum(const char *type,const char *name,int64_t *out){assert(!strcmp(type,"ImGuiDataType_")&&!strcmp(name,"ImGuiDataType_Float"));*out=4;return DK2ML_OK;}
 static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *table){assert(!strcmp(name,"Rake5000.Settings.ControlHVTs")&&version==1&&table==&settings_module);return DK2ML_OK;}
 static void fake_log(const char*fmt,...){(void)fmt;}
-static unsigned npc_diag_logs;
-static void fake_npc_diag_log(const char*fmt,...){
- assert(strstr(fmt,"NPC path diagnostic 115:"));
- npc_diag_logs++;
-}
-static void check_npc_path_diag_115(uintptr_t ch,uintptr_t t){
- const HvtLayout *old_layout=layout;const DK2ML_API *old_api=api;bool old_installed=installed;
- DK2ML_API diag_api={0};diag_api.Log=fake_npc_diag_log;
- api=&diag_api;installed=true;layout=&layout_115;
- npc_diag_logs=0;
- for(unsigned i=0;i<NPC_DIAG_STAGES;i++)npc_diag_counts[i]=0;
- for(unsigned i=0;i<NPC_DIAG_LIMIT+5;i++)npc_path_diag_115(NPC_DIAG_DRAG,ch,0);
- assert(npc_diag_logs==NPC_DIAG_LIMIT&&npc_diag_counts[NPC_DIAG_DRAG]==NPC_DIAG_LIMIT);
- npc_path_diag_115(NPC_DIAG_EDIT,ch,0);assert(npc_diag_logs==NPC_DIAG_LIMIT+1);
- setint(t+0x100,0);npc_path_diag_115(NPC_DIAG_CLICK,ch,0);
- setint(t+0x100,1);assert(npc_diag_logs==NPC_DIAG_LIMIT+1);
- layout=&layout_114_b;npc_path_diag_115(NPC_DIAG_CLICK,ch,0);
- assert(npc_diag_logs==NPC_DIAG_LIMIT+1&&npc_diag_counts[NPC_DIAG_CLICK]==0);
- layout=old_layout;api=old_api;installed=old_installed;
- for(unsigned i=0;i<NPC_DIAG_STAGES;i++)npc_diag_counts[i]=0;
-}
 static const char* hooked_names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction"};
 static DK2ML_PreFn hooked_callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre};
 static void* fake_resolve(const char*name){
@@ -514,10 +495,52 @@ static void check_staged_114_b(uintptr_t c,uintptr_t ch,uintptr_t sh,uintptr_t t
  layout=&layout_112;
  puts("NPC 114-B register contracts, caller whitelist and command wheel policy: PASS.");
 }
+static void check_constructor_115(void){
+ const HvtLayout *old_layout=layout;
+ void *old_resume=hvt_return_115_constructor;
+ bool old_hvts=startup_hvts,old_civilians=startup_civilians,old_hostages=startup_hostages;
+ unsigned char human[0x10c0]={0},tmpl[0x400]={0};
+ uintptr_t h=(uintptr_t)human,t=(uintptr_t)tmpl;
+ setptr(h+0x20,t);
+ layout=&layout_115;
+ startup_hvts=startup_civilians=startup_hostages=true;
+ hvt_return_115_constructor=(void*)hvt_test_resume_constructor_115;
+ unsigned count;Patch *table=active_gates(&count);unsigned found=0;
+ static const unsigned char expected[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
+ for(unsigned i=0;i<count;i++){
+  assert(table[i].rva!=0xb60b4);
+  if(table[i].stub==hvt_stub_115_constructor){
+   assert(table[i].rva==0xb6f10&&table[i].size==sizeof expected);
+   assert(table[i].rva+table[i].size==0xb6f17&&!memcmp(table[i].original,expected,sizeof expected));
+   found++;
+  }
+ }
+ assert(found==1);
+ // Allocation eligibility is independent of discovery, surrender and control.
+ for(int type=0;type<=3;type++){
+  setint(t+0x100,type);setbyte(t+0x37d,1);
+  uint64_t flags=exercise_constructor_115(human);assert(flags&&(flags&0x40));
+ }
+ // Ordinary enemies and disabled NPC categories retain the native skip.
+ setint(t+0x100,1);setbyte(t+0x37d,0);
+ uint64_t flags=exercise_constructor_115(human);assert(flags&&!(flags&0x40));
+ setbyte(t+0x37d,1);startup_hvts=false;
+ flags=exercise_constructor_115(human);assert(flags&&!(flags&0x40));
+ setint(t+0x100,2);startup_hostages=false;
+ flags=exercise_constructor_115(human);assert(flags&&!(flags&0x40));
+ setint(t+0x100,3);startup_civilians=false;
+ flags=exercise_constructor_115(human);assert(flags&&!(flags&0x40));
+ setint(t+0x100,0);
+ flags=exercise_constructor_115(human);assert(flags&&(flags&0x40));
+ assert(!byte(h+0x333)&&!integer(h+0x32c));
+ startup_hvts=old_hvts;startup_civilians=old_civilians;startup_hostages=old_hostages;
+ hvt_return_115_constructor=old_resume;layout=old_layout;
+ puts("NPC 1.15 path allocation gate: PASS (correct site, nonzero R13D, live register preservation, native category fallback).");
+}
 static void check_modern_installer(const HvtLayout *candidate){
  uintptr_t saved_image=image;const HvtLayout *saved_layout=layout;bool saved_installed=installed;
  layout=candidate;installed=false;
- unsigned count;Patch *table=active_gates(&count);assert(count==(candidate==&layout_114_b?25:28));
+ unsigned count;Patch *table=active_gates(&count);assert(count==(candidate==&layout_115?27:candidate==&layout_114_b?25:28));
  unsigned char *mem=VirtualAlloc(NULL,0x400000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
  assert(mem);image=(uintptr_t)mem;
  for(unsigned i=0;i<count;i++){assert(!table[i].applied);memcpy(mem+table[i].rva,table[i].original,table[i].size);}
@@ -593,6 +616,8 @@ int main(void){
  check_modern_installer(&layout_113);
  check_modern_installer(&layout_114);
  check_modern_installer(&layout_114_b);
+ check_modern_installer(&layout_115);
+ check_constructor_115();
  check_make_controllable_113();
  image=(uintptr_t)calloc(1,0x1476000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
  client_slot=image+0xff0ea8;server_slot=image+0xff2838;input_slot=image+0xfe8a68;
@@ -615,7 +640,6 @@ int main(void){
  setint(ch+0xd90+0x38,0x1ce8);assert(!native_path_has_room((void*)(ch+0xd90)));setint(ch+0xd90+0x38,0);
  setbyte(ch+0x331,1);setbyte(ch+0x332,1);setbyte(ch+0x333,1);setbyte(sh+0x151d,1);setbyte(sh+0x151e,1);setbyte(sh+0x1520,1);
  assert(hvt_gate((void*)ch,0)==0);assert(hvt_gate((void*)sh,1)==0);assert(hvt_gate((void*)ch,2)==0);
- check_npc_path_diag_115(ch,t);
  for(unsigned i=0;i<sizeof(gates)/sizeof(gates[0]);i++)*gates[i].resume=(void*)hvt_test_resume;
  for(unsigned i=0;i<14;i++){
   *gates[i].resume=(void*)hvt_test_resume;

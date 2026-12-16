@@ -16,9 +16,9 @@ Version 0.5.0. Native gameplay improvements for Door Kickers 2, with configurabl
 
 The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a3168759839e13` (0.4.93-dev) on 114-B with Modloader 2.0.2. The local build and regression suite passed, including the reproduced Moving Throws path-replacement fix. In-game Moving and Smart tests passed; the runtime log specifically confirmed the detached waypoint case in Moving mode. Stable native source changes only the manifest version. Build and smoke-test the stable artifact locally before publishing.
 
-## 0.5.8-dev - NPC path diagnostics
+## 0.5.9-dev - NPC path drawing fix
 
-- Added bounded DK2 1.15 diagnostics for NPC selection, hover, path-drag eligibility and path-edit entry. No gameplay or permission changes. Reproduce the failed drag and collect the Modloader log.
+- Corrected the DK2 1.15 NPC path allocation gate so native geometry and editable waypoint storage are initialized for eligible HVTs, civilians and hostages. Initial controllability remains native. Removed the temporary 0.5.8-dev diagnostics. Local validation pending.
 
 ## 0.5.7-dev - DK2 1.15 migration candidate
 

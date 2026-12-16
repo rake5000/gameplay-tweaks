@@ -1,4 +1,4 @@
-/* Separate DK2 115 native gates, from dk2-symbol-checks 459a5a6. */
+/* Separate DK2 115 native gates, from dk2-symbol-checks 459a5a6; path-init correction 8dd9d26. */
 extern void hvt_stub_115_drag(void);
 void *hvt_return_115_drag;
 static const unsigned char sig_115_drag[]={0x83,0xb9,0x00,0x01,0x00,0x00,0x02};
@@ -13,7 +13,8 @@ void *hvt_return_115_circle;
 static const unsigned char sig_115_circle[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
 extern void hvt_stub_115_constructor(void);
 void *hvt_return_115_constructor;
-static const unsigned char sig_115_constructor[]={0x44,0x39,0xa8,0x00,0x01,0x00,0x00};
+// Human_Client::Init late path allocation predicate, not the early control flag.
+static const unsigned char sig_115_constructor[]={0x83,0xb8,0x00,0x01,0x00,0x00,0x00};
 extern void hvt_stub_115_count1(void);
 void *hvt_return_115_count1;
 static const unsigned char sig_115_count1[]={0x80,0xbb,0x20,0x15,0x00,0x00,0x00};
@@ -92,7 +93,7 @@ static Patch gates_115[]={
  {0xc52cd,sizeof sig_115_playable,sig_115_playable,hvt_stub_115_playable,&hvt_return_115_playable,{0},false},
  {0x1128ec,sizeof sig_115_roster,sig_115_roster,hvt_stub_115_roster,&hvt_return_115_roster,{0},false},
  {0x180774,sizeof sig_115_circle,sig_115_circle,hvt_stub_115_circle,&hvt_return_115_circle,{0},false},
- {0xb60b4,sizeof sig_115_constructor,sig_115_constructor,hvt_stub_115_constructor,&hvt_return_115_constructor,{0},false},
+ {0xb6f10,sizeof sig_115_constructor,sig_115_constructor,hvt_stub_115_constructor,&hvt_return_115_constructor,{0},false},
  {0x30cd6a,sizeof sig_115_count1,sig_115_count1,hvt_stub_115_count1,&hvt_return_115_count1,{0},false},
  {0x30cd7e,sizeof sig_115_count2,sig_115_count2,hvt_stub_115_count2,&hvt_return_115_count2,{0},false},
  {0x2f513e,sizeof sig_115_rescue1,sig_115_rescue1,hvt_stub_115_rescue1,&hvt_return_115_rescue1,{0},false},

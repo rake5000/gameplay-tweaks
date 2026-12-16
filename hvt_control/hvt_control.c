@@ -123,61 +123,6 @@ static bool client_hvt_rescued(uintptr_t h){
 static bool client_command_subject(uintptr_t h){
  return local_game()&&client_subject(h)&&!client_hvt_rescued(h)&&health(h)>0&&(hostage_template(h)||civilian_template(h)||byte(h+0x332))&&byte(h+0x333);
 }
-// Temporary read-only 115 diagnostics. Independent selection/hover snapshots
-// capture native ownership failures before the playable type gate is reached.
-enum { NPC_DIAG_SELECTED,NPC_DIAG_HOVERED,NPC_DIAG_DRAG,NPC_DIAG_CLICK,NPC_DIAG_EDIT,NPC_DIAG_STAGES };
-enum { NPC_DIAG_LIMIT=24 };
-static volatile LONG npc_diag_counts[NPC_DIAG_STAGES];
-static bool npc_diag_take_115(unsigned stage){
- if(stage>=NPC_DIAG_STAGES)return false;
- LONG n=InterlockedCompareExchange(&npc_diag_counts[stage],0,0);
- while(n<NPC_DIAG_LIMIT){
-  LONG previous=InterlockedCompareExchange(&npc_diag_counts[stage],n+1,n);
-  if(previous==n)return true;
-  n=previous;
- }
- return false;
-}
-static void npc_path_diag_115(unsigned stage,uintptr_t h,int detail){
- if(layout!=&layout_115||!installed||!api||!api->Log||!h||ptr(ptr(h)+8)!=client_type)return;
- uintptr_t t=ptr(h+0x20);
- int type=integer(t+0x100);
- if(!t||(type!=2&&type!=3&&!(type==1&&byte(t+0x37d))))return;
- if(!npc_diag_take_115(stage))return;
- static const char *names[]={"selected","hovered","drag-gate","click-gate","path-edit"};
- uintptr_t c=ptr(client_slot),s=ptr(server_slot);
- unsigned id=(unsigned)integer(h+0x10),owner=(unsigned)integer(h+0x32c);
- int index=c?integer(c+layout->client_index):-1;
- uintptr_t sh=s&&id>0&&id<12000?ptr(s+0x2e8+8*(uintptr_t)id):0;
- if(sh&&((unsigned)integer(sh+0x10)!=id||ptr(ptr(sh)+8)!=server_type))sh=0;
- api->Log("NPC path diagnostic 115: %s id=%u type=%d detail=%d local=%d state=%d replay=%d nativeReplay=%d player=%d owner=0x%x ownerOK=%d health=%.1f controllable=%u surrendered=%u eligible=%d serverPresent=%d serverType=%d serverOwner=0x%x serverControl=%u serverCuffed=%u pathCount=%d mainCapacity=%d branchCapacity=%d editMode=%d",
-  names[stage],id,type,detail,(int)local_game(),c?integer(c+0x7e208):-1,
-  (int)(ptr(image+layout->replay)!=0),(int)(c&&(byte(c+0x7e210)&0x80)!=0),
-  index,owner,(int)(index>=0&&index<4&&(owner&(1u<<(unsigned)index))!=0),
-  (double)health(h),(unsigned)byte(h+0x333),(unsigned)byte(h+0x332),(int)client_command_subject(h),
-  (int)(sh!=0),sh?integer(sh+0x138):-1,sh?(unsigned)integer(sh+0x13c):0u,
-  sh?(unsigned)byte(sh+0x1520):0u,sh?(unsigned)byte(sh+0x151f):0u,
-  integer(h+0xdc8),integer(h+0xde8),integer(h+0xea0),integer(h+0xd84));
-}
-static void npc_path_diag_frame_115(void){
- static uintptr_t last_client,last_map,last_selected,last_hovered;
- if(layout!=&layout_115||!installed)return;
- uintptr_t c=ptr(client_slot),input=ptr(input_slot);
- uintptr_t map=c?ptr(c+0x28):0;
- if(c!=last_client||map!=last_map){
-  last_client=c;last_map=map;last_selected=last_hovered=0;
- }
- if(!c||!map||!input||integer(c+0x7e208)!=8){
-  last_selected=last_hovered=0;return;
- }
- unsigned selected=(unsigned)integer(input+8),hovered=(unsigned)integer(input+12);
- uintptr_t sh=selected>0&&selected<12000?ptr(c+0x2e8+8*(uintptr_t)selected):0;
- uintptr_t hh=hovered>0&&hovered<12000?ptr(c+0x2e8+8*(uintptr_t)hovered):0;
- if(sh&&(unsigned)integer(sh+0x10)!=selected)sh=0;
- if(hh&&(unsigned)integer(hh+0x10)!=hovered)hh=0;
- if(sh!=last_selected){last_selected=sh;npc_path_diag_115(NPC_DIAG_SELECTED,sh,0);}
- if(hh!=last_hovered){last_hovered=hh;npc_path_diag_115(NPC_DIAG_HOVERED,hh,0);}
-}
 bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  if(!context||!installed||!native_create_button||!client_command_subject(h))return false;
  enum { run=8, stance=9, legacy_run_to_exit=0x2d, stop_following=0x30, ai_run_to_exit=0x31 };
@@ -454,7 +399,6 @@ static bool client_ai_route(uintptr_t human){
 // mutation. The subsequent drag begins at the NPC's live position.
 static int path_edit_pre_114_b(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t human=(uintptr_t)regs->rcx;
- npc_path_diag_115(NPC_DIAG_EDIT,human,(int)regs->rdx);
  SightVec3 pos;
  if(native_delete_path&&client_ai_route(human)&&rd(human+0x6c,&pos,sizeof pos)&&isfinite(pos.x)&&isfinite(pos.z)){
   native_delete_path((void*)human,0,pos.x,pos.z);
@@ -579,13 +523,8 @@ int hvt_playable_115(void *human,uintptr_t caller){
  uintptr_t h=(uintptr_t)human;
  static const int modes[]={32,33,34,35,36,48,51};
  if(installed&&layout==&layout_115&&caller>=image){
-  for(unsigned i=0;i<sizeof modes/sizeof *modes;i++){
-   if(caller-image!=callers_115[i])continue;
-   int result=hvt_gate(human,modes[i]);
-   if(i==0)npc_path_diag_115(NPC_DIAG_DRAG,h,result);
-   if(i==1)npc_path_diag_115(NPC_DIAG_CLICK,h,result);
-   return result;
-  }
+  for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
+   if(caller-image==callers_115[i])return hvt_gate(human,modes[i]);
  }
  return integer(ptr(h+0x20)+0x100);
 }
@@ -768,6 +707,10 @@ static bool validate_115_bindings(uintptr_t base){
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
   if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=base+symbols[i].rva)return false;
+ // Verify the untouched native branches after the seven-byte path-init CMP.
+ // They retain both the non-GoodGuy skip and the editor exclusion.
+ static const unsigned char constructor_tail[]={0x0f,0x85,0xef,0x00,0x00,0x00,0x48,0x85,0xc9,0x0f,0x85,0xe6,0x00,0x00,0x00};
+ if(!matches(base+0xb6f17,constructor_tail,sizeof constructor_tail))return false;
  static const unsigned char wheel_done[]={0x48,0x8b,0x44,0x24,0x78};
  if(!matches(base+0x10e569,wheel_done,sizeof wheel_done))return false;
  static const unsigned char wheel_begin[]={0x48,0x89,0x45,0x50,0x89,0x7c,0x24,0x50};
@@ -1066,7 +1009,7 @@ static void frame(const DK2ML_Event *event,void *user){
    if(!ready){rejected=true;return;}
   }
  }
- if(installed){deselect_rescued_hvt();npc_path_diag_frame_115();return;}if(!startup_enabled||rejected)return;
+ if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
  installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
 }

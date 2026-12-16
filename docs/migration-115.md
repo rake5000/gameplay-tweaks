@@ -1,8 +1,8 @@
-# DK2 1.15 migration status - 0.5.8-dev
+# DK2 1.15 migration status - 0.5.9-dev
 
-## NPC path-drawing regression investigation
+## NPC path-drawing regression
 
-On released 0.5.7 with DK2 1.15 and Modloader 2.0.3, the maintainer reported that controlled NPCs cannot start a movement path. The log showed all nine safe hooks and the shared lifecycle gates installed. 0.5.8-dev adds read-only diagnostics in the existing client hooks and frame callback, capped at 24 messages per stage. The selected/hovered state captures native ownership and controllability even when the native playable predicate rejects the NPC before GT's override. Drag/click detail is the effective template type (0 allows the type comparison); path-edit detail is the requested path index. No additional hook or behavioral change is introduced. Root cause and runtime validation remain pending.
+Runtime diagnostics from 0.5.8-dev confirmed successful ownership, control, drag eligibility and StartPathEdit for civilians, HVTs and freed hostages, but zero main and branch path capacity. The 1.15 port incorrectly mapped the allocation predicate to the early controllability comparison at B60B4. Corrected to B6F10 (seven-byte CMP, resume B6F17) using the verified [path initialization research](https://github.com/rake5000/dk2-symbol-checks/blob/8dd9d26565ad4be24c03073bb5e39e97c4531735/handover/115/gameplay/npc-path-init.md). The bridge compares against immediate zero because R13D has already been restored. The original JNE, editor and game-state checks, both capacity stores (7400 and 1850), all native geometry calls and waypoint allocation are retained. The early control check is untouched. Temporary diagnostics removed. Added regression coverage for the exact gate and bridge register contract, disabled categories, native GoodGuys and transactional patch installation. Local build, regression execution and in-game validation pending.
 
 Baseline: `8b6bcc57bcfb9a0c809237344027c22281f17ce3`.
 Research: `78a6a0254010dd4c62761f8251c925eb8b65a8c9` in dk2-symbol-checks.
