@@ -1,6 +1,6 @@
-# DK2 1.15 migration status - 0.5.14-dev
+# DK2 1.15 migration status - 0.5.14
 
-0.5.14-dev aligns the package manifest with the native 115 manifest. Existing game bindings and behavior are unchanged.
+0.5.14 aligns the package manifest with the native 115 manifest. Existing game bindings and behavior are unchanged.
 
 Release 0.5.13 promotes the approved 0.5.13-dev candidate with release metadata changes only. Existing reload validation is retained; no additional build, regression execution or in-game validation initiated.
 
