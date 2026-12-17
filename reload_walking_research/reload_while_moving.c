@@ -33,6 +33,7 @@ static void (*queue_crouch)(void *,bool);
 /* Scoped to a native waypoint transition, never retained across player orders. */
 static _Thread_local uintptr_t running_transition_human;
 static _Thread_local uintptr_t running_transition_action;
+static _Thread_local bool running_transition_was_moving;
 #define U32(p,o) (*(uint32_t *)((uintptr_t)(p)+(o)))
 #define PTR(p,o) (*(uintptr_t *)((uintptr_t)(p)+(o)))
 #define CUSTOM_RELOAD 0x524c
@@ -295,7 +296,9 @@ static void finish_facing_watch(uintptr_t h) {
 static int collision_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     r->scratch[0]=running_transition_human;r->scratch[1]=running_transition_action;
+    r->scratch[2]=running_transition_was_moving;
     running_transition_human=0;running_transition_action=0;
+    running_transition_was_moving=false;
     uintptr_t h=r->rcx,a=r->rdx;
     if(reload_trace_enabled && a && U32(a,0x13c)==1 && owner(a)==h) {
         reload_trace_begin(h,a);reload_trace_emit(h,RT_COLLISION,0);
@@ -304,12 +307,12 @@ static int collision_pre(DK2ML_Regs *r,void *u) {
        owner(a)==h && eligible(h) && (U32(h,0x1fc)&0x40) &&
        U32(h,0x204)==70 && U32(h,0x208)==0) {
         running_transition_human=h;running_transition_action=a;
+        running_transition_was_moving=!(U32(h,0x1fc)&1u) && has_route_to_walk(h);
     }
-    r->scratch[2]=running_transition_human;r->scratch[3]=running_transition_action;
     return DK2ML_CALL_ORIGINAL;
 }
 static void collision_post(DK2ML_Regs *r,void *u) {
-    (void)u;uintptr_t h=r->scratch[2],a=r->scratch[3];
+    (void)u;uintptr_t h=running_transition_human,a=running_transition_action;
     /* Native collision can defer DoAction until the end of Human::Update.
        Preserve running only when this exact reload was actually triggered. */
     if(h && U32(a,0x13c)==1 && (U32(a,0x170)&3)==2 &&
@@ -318,6 +321,7 @@ static void collision_post(DK2ML_Regs *r,void *u) {
     }
     if(h) reload_trace_emit(h,RT_COLLISION_AFTER,0);
     running_transition_human=r->scratch[0];running_transition_action=r->scratch[1];
+    running_transition_was_moving=r->scratch[2]!=0;
 }
 static void changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
@@ -428,8 +432,9 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
        A local non-waiting command avoids injecting stop/resume or crouch commands. */
     uint64_t command[15]={0};
     *(uint32_t *)command=10;
-    bool resume_running=(U32(h,0x1fc)&0x40)!=0 ||
-        (running_transition_human==h && running_transition_action==a);
+    bool collision_run=running_transition_human==h && running_transition_action==a;
+    bool resume_running=(U32(h,0x1fc)&0x40)!=0 || collision_run;
+    bool release_collision_stop=collision_run && running_transition_was_moving && has_route_to_walk(h);
     uint32_t state=U32(a,0x188);
     uint32_t inherited_locks=state>=1 && state<=3 && U32(h,0x200)==0?(U32(h,0x1fc)&0x18):0;
     /* DoAction may already have set the stop flag for this waypoint.
@@ -463,6 +468,10 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
            It keeps the engine's sprint-toggle/cancellation lifecycle alive.
            ProcessCmdSprinting is held until the weapon finishes reloading. */
         U32(a,0x13c)=8;
+        /* Collision can invoke ActionReload directly, without our DoAction
+           post hook. Release only the stop acquired by this reload on a
+           previously moving route, and only after the reload was accepted. */
+        if(release_collision_stop) U32(h,0x1fc)&=~1u;
         U32(h,0x1fc)|=0x40;U32(h,0x204)=70;U32(h,0x208)=0;
     }
     reload_trace_emit(h,RT_DECISION,resume_running?6:5);

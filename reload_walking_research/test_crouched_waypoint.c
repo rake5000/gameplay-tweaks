@@ -207,6 +207,48 @@ int main(void) {
            (U32(h,0x1fc)&0x40));
     puts("PASS: native state 3 adoption, rejected reload fallback and accepted guarded sprint reload");
 
+    /* 115 runtime regression: collision dispatches ActionReload directly,
+       with no DoAction pre/post to clear the reload-owned stop flag. */
+    DK2ML_Regs collision={.rcx=h,.rdx=a};
+    U32(h,0x15c)=52;U32(h,0x180)=117;
+    for(unsigned scenario=0;scenario<4;scenario++) {
+        memset(facing_watch,0,sizeof facing_watch);
+        U32(a,0x13c)=1;U32(a,0x188)=0;U32(a,0x170)=2;U32(a,0x174)=0;
+        U32(h,0x1fc)=scenario==1?0x41:0x40;
+        U32(h,0x204)=70;U32(h,0x208)=0;
+        U32(h,0x15c)=52;U32(h,0x180)=117;
+        U32(item,0x2c)=3;U32(h,0x121c)=1;U32(h,0x1218)=2;
+        U32(h,0x318+0x78)=23;
+        process_reload=scenario==2?reject_reload:begin_guarded_reload;
+        assert(collision_pre(&collision,NULL)==DK2ML_CALL_ORIGINAL);
+        assert(running_transition_human==h && running_transition_action==a);
+        assert(running_transition_was_moving==(scenario!=1));
+        /* Native collision retires the old sprint and sets STAND. */
+        U32(h,0x1fc)=1;U32(h,0x204)=0;
+        U32(h,0x1218)=U32(h,0x121c)=1;
+        U32(h,0x15c)=scenario==3?117:60;
+        if(scenario==2) {
+            assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
+            assert(U32(a,0x13c)==1 && U32(a,0x188)==0 && (U32(h,0x1fc)&1));
+        } else {
+            assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==0);
+            assert(U32(a,0x13c)==8 && U32(a,0x188)==CUSTOM_RELOAD);
+            assert(U32(h,0x1fc)==(scenario==0?0x40u:0x41u));
+            assert(U32(item,0x2c)==10);
+        }
+        collision_post(&collision,NULL);
+        assert(!running_transition_human && !running_transition_action && !running_transition_was_moving);
+        if(scenario==0) {
+            assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !(U32(h,0x1fc)&0x41));
+            move_post(&move,NULL);
+            assert(U32(h,0x1fc)==0x40);
+            U32(item,0x2c)=5;
+            assert(move_pre(&move,NULL)==DK2ML_CALL_ORIGINAL && !move.scratch[0]);
+            assert(U32(h,0x1fc)==0x40);
+        }
+    }
+    puts("PASS: direct collision sprint reload releases only its own stop; rejected reload, prior stop and route end are preserved");
+
     // Check action identity and inventory membership before reading weapon state.
     uintptr_t waypoint_vtable[]={0,123};
     PTR(a,0)=(uintptr_t)waypoint_vtable;
