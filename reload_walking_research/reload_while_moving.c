@@ -19,6 +19,7 @@ static GT_Hotkey reload_hotkey={.key='R',.modifiers=GT_ALT,.default_key='R',.def
 extern void gameplay_contact_toggle_notice(const char *message);
 #endif
 static bool crouched_waypoint_reloads;
+static bool reload_trace_enabled; /* Temporary 115-only diagnostic. */
 static wchar_t config[MAX_PATH];
 static bool (*imgui_checkbox)(const char *,bool *);
 static void (*imgui_text)(const char *,...);
@@ -42,6 +43,72 @@ static uintptr_t owner(uintptr_t action) {
     uint32_t id=U32(action,0x16c);
     if (id>=65536) return 0;
     return PTR(server,0x2e8+(uintptr_t)id*8);
+}
+/* Observe only actors reaching a planned reload. No native state writes,
+   retained waypoint pointers, additional hooks or per-frame speed logging. */
+enum ReloadTracePhase {
+    RT_COLLISION, RT_COLLISION_AFTER, RT_ACTION, RT_ACTION_AFTER,
+    RT_RELOAD, RT_DECISION, RT_END, RT_SPRINT, RT_SPRINT_AFTER,
+    RT_MOVE, RT_MOVE_AFTER, RT_PHASE_COUNT
+};
+static const char *const reload_trace_phase[]={
+    "collision","collision-after","action","action-after","reload","decision",
+    "end","sprint","sprint-after","move","move-after"
+};
+typedef struct ReloadTrace {
+    uintptr_t human;
+    uint32_t id,waypoint,seen,lines;
+    uint32_t state[RT_PHASE_COUNT][16];
+} ReloadTrace;
+static ReloadTrace reload_traces[64];
+
+static ReloadTrace *reload_trace_find(uintptr_t h) {
+    if(!reload_trace_enabled || !api || !api->Log || !h) return NULL;
+    uint32_t id=U32(h,0x10);
+    for(unsigned i=0;i<64;i++)
+        if(reload_traces[i].human==h && reload_traces[i].id==id)
+            return &reload_traces[i];
+    return NULL;
+}
+static void reload_trace_begin(uintptr_t h,uintptr_t a) {
+    if(!reload_trace_enabled || !enabled || !api || !api->Log ||
+       !h || !a || U32(h,0x138)!=0 || U32(h,0x1230)!=0) return;
+    uint32_t id=U32(h,0x10),wp=U32(a,0x10);
+    ReloadTrace *t=reload_trace_find(h);
+    if(t && t->waypoint==wp) return;
+    if(!t) {
+        for(unsigned i=0;i<64;i++)
+            if(!reload_traces[i].human || reload_traces[i].human==h) {
+                t=&reload_traces[i];break;
+            }
+    }
+    if(t) *t=(ReloadTrace){.human=h,.id=id,.waypoint=wp};
+}
+static void reload_trace_emit(uintptr_t h,enum ReloadTracePhase phase,uint32_t detail) {
+    ReloadTrace *t=reload_trace_find(h);
+    if(!t || t->lines>=128 || U32(h,0x138)!=0 || U32(h,0x1230)!=0) return;
+    uint32_t head=U32(h,0x121c),tail=U32(h,0x1218),n=tail-head;
+    uint32_t count=U32(h,0x1538);uintptr_t actions=PTR(h,0x1530);
+    uintptr_t a=count>0 && count<=256 && actions?PTR(actions,0):0;
+    uintptr_t item=PTR(h,0x1398);
+    uint32_t cursor=U32(h,0x15c),end=U32(h,0x180);
+    float speed=*(float *)(h+0x290),target=*(float *)(h+0x298);
+    uint32_t state[16]={
+        detail,U32(h,0x1fc),U32(h,0x200),U32(h,0x204),U32(h,0x208),
+        item?U32(item,0x2c):UINT32_MAX,head,tail,
+        n && n<=32?U32(h,0x318+(head&31)*0x78):UINT32_MAX,
+        count,a?U32(a,0x10):0,a?U32(a,0x13c):UINT32_MAX,
+        a?U32(a,0x170):0,a?U32(a,0x188):0,
+        (cursor<end?1u:0u)|(speed>0.00001f?2u:0u)|(target>0.00001f?4u:0u),
+        enabled
+    };
+    uint32_t bit=1u<<phase;
+    if((t->seen&bit) && !memcmp(t->state[phase],state,sizeof state)) return;
+    memcpy(t->state[phase],state,sizeof state);t->seen|=bit;++t->lines;
+    api->Log("RWM-DIAG id=%u reload=%u phase=%s detail=%u enabled=%u flags=%08x look=%u sprintMods=%u/%u weapon=%u queue=%u/%u cmd=%u path=%u/%u speed=%.6f target=%.6f actions=%u first=%u/%u/%x/%x",
+        t->id,t->waypoint,reload_trace_phase[phase],detail,state[15],state[1],state[2],
+        state[3],state[4],state[5],head,tail,state[8],cursor,end,(double)speed,
+        (double)target,count,state[10],state[11],state[12],state[13]);
 }
 static bool cyclic_loading(uintptr_t item) {
     /* Native Firearm::Reload queries this same named equipment parameter.
@@ -182,6 +249,7 @@ static void observe_stance_orders(FacingWatch *w,uintptr_t h) {
 }
 static void reset_facing_watch(const DK2ML_Event *event,void *user) {
     (void)event;(void)user;memset(facing_watch,0,sizeof(facing_watch));
+    memset(reload_traces,0,sizeof reload_traces);
 }
 static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
@@ -229,6 +297,9 @@ static int collision_pre(DK2ML_Regs *r,void *u) {
     r->scratch[0]=running_transition_human;r->scratch[1]=running_transition_action;
     running_transition_human=0;running_transition_action=0;
     uintptr_t h=r->rcx,a=r->rdx;
+    if(reload_trace_enabled && a && U32(a,0x13c)==1 && owner(a)==h) {
+        reload_trace_begin(h,a);reload_trace_emit(h,RT_COLLISION,0);
+    }
     if(enabled && a && U32(a,0x13c)==1 && U32(a,0x174)==0 &&
        owner(a)==h && eligible(h) && (U32(h,0x1fc)&0x40) &&
        U32(h,0x204)==70 && U32(h,0x208)==0) {
@@ -245,6 +316,7 @@ static void collision_post(DK2ML_Regs *r,void *u) {
        U32(h,0x1218)==U32(h,0x121c) && eligible(h)) {
         U32(h,0x1fc)|=0x40;U32(h,0x204)=70;U32(h,0x208)=0;
     }
+    if(h) reload_trace_emit(h,RT_COLLISION_AFTER,0);
     running_transition_human=r->scratch[0];running_transition_action=r->scratch[1];
 }
 static void changed(const DK2ML_Option *o,void *u) {
@@ -299,6 +371,10 @@ static const R5K_ResettableSettingsModule settings_module={
 static int action_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
     r->scratch[0]=0; r->scratch[3]=0;
+    if(reload_trace_enabled && U32(a,0x13c)==1) {
+        uintptr_t actor=owner(a);reload_trace_begin(actor,a);
+        reload_trace_emit(actor,RT_ACTION,U32(a,0x174));
+    }
     if (!enabled || U32(a,0x13c)!=1 || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
@@ -325,20 +401,29 @@ static void action_post(DK2ML_Regs *r,void *u) {
         /* If native processing deferred this action, put its sprint command back. */
         U32(h,0x121c)=(uint32_t)(r->scratch[3]-1);
     }
+    reload_trace_emit(h,RT_ACTION_AFTER,0);
 }
 static int reload_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t a=r->rcx;
+    if(reload_trace_enabled) {
+        uintptr_t actor=owner(a);reload_trace_begin(actor,a);
+        reload_trace_emit(actor,RT_RELOAD,U32(a,0x188));
+        if(!enabled || U32(a,0x174)!=0) reload_trace_emit(actor,RT_DECISION,1);
+    }
     if(!enabled || U32(a,0x174)!=0) return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     bool crouch_walking=crouch_walking_at_reload(h,a);
-    if((!crouch_walking && !eligible(h)) || U32(h,0x1218)!=U32(h,0x121c)) return DK2ML_CALL_ORIGINAL;
+    if((!crouch_walking && !eligible(h)) || U32(h,0x1218)!=U32(h,0x121c)) {
+        reload_trace_emit(h,RT_DECISION,2);return DK2ML_CALL_ORIGINAL;
+    }
     /* State 2 has already queued and performed the temporary crouch.
        Adopt its active reload only if we can preserve native restoration. */
     bool temporary_crouch=crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD;
     FacingWatch *w=NULL;
     if(temporary_crouch &&
-       (!crouch_walking || !queue_crouch || !(w=watch_facing(h))))
-        return DK2ML_CALL_ORIGINAL;
+       (!crouch_walking || !queue_crouch || !(w=watch_facing(h)))) {
+        reload_trace_emit(h,RT_DECISION,3);return DK2ML_CALL_ORIGINAL;
+    }
     /* Use the game's normal reload handler, including voice, timing and network event.
        A local non-waiting command avoids injecting stop/resume or crouch commands. */
     uint64_t command[15]={0};
@@ -360,7 +445,7 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
        Leave the waypoint native unless the same magazine is reloading. */
     if(PTR(h,0x1398)!=item || !magazine_reloading(h)) {
         if(crouch_walking) U32(h,0x1fc)=(U32(h,0x1fc)&~1u)|stop;
-        return DK2ML_CALL_ORIGINAL;
+        reload_trace_emit(h,RT_DECISION,4);return DK2ML_CALL_ORIGINAL;
     }
     if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
     U32(a,0x188)=CUSTOM_RELOAD;
@@ -380,11 +465,13 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
         U32(a,0x13c)=8;
         U32(h,0x1fc)|=0x40;U32(h,0x204)=70;U32(h,0x208)=0;
     }
+    reload_trace_emit(h,RT_DECISION,resume_running?6:5);
     DK2ML_SetResult(r,resume_running?0:1);
     return DK2ML_SKIP_ORIGINAL;
 }
 static int end_pre(DK2ML_Regs *r,void *u) {
     (void)u;
+    if(reload_trace_enabled) reload_trace_emit(owner(r->rcx),RT_END,U32(r->rcx,0x188));
     if(U32(r->rcx,0x188)!=CUSTOM_RELOAD) return DK2ML_CALL_ORIGINAL;
     DK2ML_SetResult(r,1); return DK2ML_SKIP_ORIGINAL;
 }
@@ -413,6 +500,7 @@ uint32_t gameplay_reload_completed_run(uintptr_t h,uintptr_t waypoint_type) {
    restored on a later frame, so a new walk/stop order cannot be overwritten. */
 static int move_pre(DK2ML_Regs *r,void *u) {
     (void)u; uintptr_t h=r->rcx; r->scratch[0]=0;
+    reload_trace_emit(h,RT_MOVE,0);
     finish_facing_watch(h);
     if(!enabled || !reloading(h) || !(U32(h,0x1fc)&0x40)) return DK2ML_CALL_ORIGINAL;
     /* The native sprint command owns these modifiers (70,0). Fail closed if
@@ -423,18 +511,28 @@ static int move_pre(DK2ML_Regs *r,void *u) {
     return DK2ML_CALL_ORIGINAL;
 }
 static void move_post(DK2ML_Regs *r,void *u) {
-    (void)u;uintptr_t h=r->scratch[0];if(!h) return;
+    (void)u;uintptr_t h=r->scratch[0];
+    if(!h) {reload_trace_emit(r->rcx,RT_MOVE_AFTER,0);return;}
     float *speed=(float *)(h+0x290), target=*(float *)(h+0x298);
     if(*speed>target && target>=0) *speed=target;
     U32(h,0x1fc)|=0x40;U32(h,0x204)=70;
+    reload_trace_emit(h,RT_MOVE_AFTER,1);
 }
 static int sprint_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     /* An existing sprint command must not cancel the weapon's active reload. */
+    r->scratch[0]=0;
+    if(reload_trace_find(r->rcx)) r->scratch[0]=r->rcx;
     if(enabled && reloading(r->rcx)) {
+        reload_trace_emit(r->rcx,RT_SPRINT,1);
         DK2ML_SetResult(r,0);return DK2ML_SKIP_ORIGINAL;
     }
+    reload_trace_emit(r->rcx,RT_SPRINT,0);
     return DK2ML_CALL_ORIGINAL;
+}
+static void sprint_post(DK2ML_Regs *r,void *u) {
+    (void)u;
+    if(r->scratch[0]) reload_trace_emit(r->scratch[0],RT_SPRINT_AFTER,(uint32_t)r->rax);
 }
 static int snapshot_pre(DK2ML_Regs *r,void *u) {
     (void)u;r->scratch[0]=0;
@@ -468,6 +566,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     bool v114b=false;
 #endif
     crouched_waypoint_reloads=v114b||v115;
+    reload_trace_enabled=v115;
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
     imgui_button=modern&&!v114b?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
@@ -540,9 +639,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
 #else
        !hook("Human_Server::UpdateWaypointsMove",0x298580,move_pre,move_post) ||
 #endif
-       !hook("Human_Server::ProcessCmdSprinting",v115?0x2e4370:modern?(v114b?0x2b61f0:version==114?0x2ce770:0x2cdfc0):0x2a6bd0,sprint_pre,NULL) ||
+       !hook("Human_Server::ProcessCmdSprinting",v115?0x2e4370:modern?(v114b?0x2b61f0:version==114?0x2ce770:0x2cdfc0):0x2a6bd0,sprint_pre,v115?sprint_post:NULL) ||
        !hook("Human_Server::Net_SerializeStateWrite",v115?0x2d1d50:modern?(v114b?0x2a53d0:version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
     api->Log("Reload While Moving 0.1.8 ready; enabled=%u",enabled);
+    if(reload_trace_enabled) api->Log("RWM-DIAG 115 transition tracing active (128 lines per reload/actor; temporary).");
     return 0;
 }

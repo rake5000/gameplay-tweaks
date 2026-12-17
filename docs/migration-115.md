@@ -1,4 +1,8 @@
-# DK2 1.15 migration status - 0.5.10-dev
+# DK2 1.15 migration status - 0.5.11-dev
+
+## Sprint reload stall investigation
+
+The maintainer reproduced a planned reload stalling a sprinting trooper with a remaining path, even without Realistic Ammo Count, Pause on Contact or automatic Wait for Clear. Editing the path restored movement; toggling moving reloads did not. The 115-only `RWM-DIAG` trace uses existing reload, sprint and movement hooks, records distinct phase snapshots (max 128 lines per actor/reload), and resets on map load. No functional fix yet. Decision codes: 1 disabled/go-code, 2 eligibility/queue, 3 temporary crouch fallback, 4 reload not accepted, 5 moving reload accepted, 6 sprint reload accepted. Sprint detail 1 means blocked while reloading; movement-after detail 1 means sprint flags restored. UINT32_MAX denotes unavailable weapon/action/command. Remove temporary diagnostics after root cause is verified. Local validation pending.
 
 ## Notification centering
 

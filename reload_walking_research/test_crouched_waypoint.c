@@ -16,7 +16,8 @@ void gameplay_contact_toggle_notice(const char *message) {
     reload_notices++;
 }
 
-static unsigned reloads,rejected,stands;
+static unsigned reloads,rejected,stands,trace_logs;
+static void count_trace(const char *fmt,...) { (void)fmt; ++trace_logs; }
 static void test_queue_crouch(void *human,bool crouch) {
     assert(!crouch && (U32(human,0x1fc)&0x20));
     assert(U32(PTR(human,0x1398),0x2c)!=10);
@@ -223,4 +224,25 @@ int main(void) {
     U32(item,0x2c)=5;
     assert(gameplay_reload_completed_run(h,123)==2);
     puts("PASS: completed reload visual sync requires a live owned magazine and Run marker");
+
+    /* Diagnostic tracking must not change native state or log every frame. */
+    static const DK2ML_API trace_api={.Log=count_trace};
+    api=&trace_api;reload_trace_enabled=true;enabled=true;
+    U32(a,0x10)=42;U32(h,0x15c)=31;U32(h,0x180)=105;
+    unsigned char before[sizeof human];memcpy(before,human,sizeof before);
+    reload_trace_begin(h,a);
+    reload_trace_emit(h,RT_MOVE,0);reload_trace_emit(h,RT_MOVE,0);
+    assert(trace_logs==1 && !memcmp(before,human,sizeof before));
+    reload_trace_emit(h,RT_MOVE_AFTER,0);
+    assert(trace_logs==2);
+    U32(h,0x15c)=32;
+    reload_trace_emit(h,RT_MOVE,0);
+    assert(trace_logs==2); /* Progress alone is not a transition. */
+    U32(h,0x1fc)|=1;
+    reload_trace_emit(h,RT_MOVE,0);reload_trace_emit(h,RT_MOVE,0);
+    assert(trace_logs==3);
+    reset_facing_watch(NULL,NULL);
+    reload_trace_emit(h,RT_MOVE,0);assert(trace_logs==3);
+    reload_trace_enabled=false;api=NULL;
+    puts("PASS: reload trace deduplicates, observes stop transitions and resets per map");
 }

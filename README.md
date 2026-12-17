@@ -1,6 +1,10 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.10-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.11-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.11-dev
+
+- Temporary DK2 1.15 reload/sprint transition diagnostics for the reported movement stall. No gameplay changes.
 
 ## Version 0.5.10-dev
 
