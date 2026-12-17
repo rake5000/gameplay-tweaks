@@ -84,11 +84,13 @@ static int64_t running,badguy,notice_flags;
 #include "auto_wait_native.h"
 #include "clear_holds_native.h"
 #include "wait_aim_handoff.h"
+#include "wait_facing_trace.h"
 #include "partial_spotter_native.h"
 
 static void reset(void) {
     partial_reset();
     wait_pie_reset();
+    wait_facing_reset();
     if(clear_holds_ready)clear_holds_reset();
     wait_count=0;
     denial_played=false;
@@ -661,6 +663,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !gt_hotkey_add_options(api,&wait_hotkey,"Automatic Wait for clear toggle key","Automatic Wait for clear modifiers"))return 6;
     clear_holds_ready=clear_holds_init();
     wait_aim_init();
+    wait_facing_init();
     if(clear_holds_ready) {
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear automatic Wait for Clear and go-codes key",

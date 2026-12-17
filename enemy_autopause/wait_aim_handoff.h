@@ -15,6 +15,8 @@ enum {
 };
 
 static bool wait_aim_ready;
+/* Temporary read-only observer: 0=entry, 1=blend, 2=protect. */
+static void (*wait_aim_observer)(void *,int);
 static void *(*wait_aim_owner)(void *);
 static void (*wait_aim_in_direction)(void *,const ContactPoint *);
 static void (*wait_pie_direction)(const void *,ContactPoint *,float *);
@@ -188,6 +190,7 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
+    if (wait_aim_observer) wait_aim_observer(human,0);
     unsigned *flags=(unsigned *)((unsigned char *)human+WAIT_MOVE_FLAGS);
     if (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR)) return DK2ML_CALL_ORIGINAL;
     void **items=wait_action_list(human,2);
@@ -208,6 +211,7 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
             if (dx*dx+dy*dy+dz*dz>0.0004f) {
                 // Combat left a different aim goal. Start the native blend once
                 // the operator is free to aim at the pie again.
+                if (wait_aim_observer) wait_aim_observer(human,1);
                 wait_aim_in_direction(human,&direction);
                 return DK2ML_CALL_ORIGINAL;
             }
@@ -217,6 +221,7 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
 
     // The native orientation update otherwise replaces settled aim and head
     // goals with travel direction, even while the pie owns the look lock.
+    if (wait_aim_observer) wait_aim_observer(human,2);
     regs->scratch[0]=(uintptr_t)flags;
     *flags|=WAIT_AIM_IN_DIR;
     return DK2ML_CALL_ORIGINAL;

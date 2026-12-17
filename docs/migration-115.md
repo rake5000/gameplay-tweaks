@@ -1,4 +1,8 @@
-# DK2 1.15 migration status - 0.5.14
+# DK2 1.15 migration status - 0.5.15-dev
+
+## Intermittent pie aim deviation (#24)
+
+The 0.5.14 runtime log confirms the native pie-aim handoff initialized. QOL intentionally skips UpdateOrientationOnWaypoints only during its bounded 120 ms door retreat handoff. The loader's once-only skip message does not identify the actor or prove causation. The previous WAIT-FACING instrumentation was deliberately removed for release 0.5.0. This candidate observes the enclosing 115 Human_Server::Update (RVA 0x2d3cc0, confirmed by the runtime hook address relative to the verified orientation RVA), records bounded pre/post snapshots while a GT-generated hold and a pie are in the first three action slots, and counts GT orientation entry/blend/protection within that update. Zero entries cannot distinguish no native call from a skipped hook. Raw pie direction, body, aim, aim goal, look goal, queue, flags, target, timer and recovery are logged on changes. No gameplay changes, no QOL changes. Build, regressions and reproduction pending.
 
 0.5.14 aligns the package manifest with the native 115 manifest. Existing game bindings and behavior are unchanged.
 
