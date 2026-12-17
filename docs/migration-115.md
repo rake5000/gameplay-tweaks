@@ -1,4 +1,6 @@
-# DK2 1.15 migration status - 0.5.13-dev
+# DK2 1.15 migration status - 0.5.13
+
+Release 0.5.13 promotes the approved 0.5.13-dev candidate with release metadata changes only. Existing reload validation is retained; no additional build, regression execution or in-game validation initiated.
 
 ## Sprint reload stall investigation
 

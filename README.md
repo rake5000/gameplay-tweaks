@@ -1,22 +1,13 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.13-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.13. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.13-dev
+## Version 0.5.13
 
-- Retain the validated sprinting reload fix and remove temporary diagnostics. In-game checks passed on 0.5.12-dev; cleanup does not change gameplay logic.
+- Fixed troopers getting stuck on their path when reloading while sprinting. They now slow to a walk during the reload and resume sprinting afterward.
+- Restored centered Pause on Contact and gameplay toggle notifications in Door Kickers 2 v1.15.
 
-## Version 0.5.12-dev
-
-- Fix candidate for sprinting reloads leaving troopers stopped on a remaining path. Preserve pre-existing stops and native fallback; temporary diagnostics retained for local validation.
-
-## Version 0.5.11-dev
-
-- Temporary DK2 1.15 reload/sprint transition diagnostics for the reported movement stall. No gameplay changes.
-
-## Version 0.5.10-dev
-
-- Restored centered Pause on Contact and gameplay toggle notifications on DK2 1.15 using native next-window positioning. Local validation pending.
+The sprint reload fix was validated in-game on 0.5.12-dev; 0.5.13-dev removed temporary diagnostics without changing gameplay logic. The 1.15 notification positioning binding initialized successfully; separate visual validation has not been recorded. See [migration status](docs/migration-115.md).
 
 ## Version 0.5.9
 
