@@ -1,4 +1,8 @@
-# DK2 1.15 migration status - 0.5.9
+# DK2 1.15 migration status - 0.5.10-dev
+
+## Notification centering
+
+The 1.15 migration retained default ImGui placement because SetWindowPos was inlined. The maintainer confirmed the centering regression. The [verified native positioning research](https://github.com/rake5000/dk2-symbol-checks/blob/12e647ae35650a7ff33eaa32adcce86838d3b17d/handover/115/gameplay/notification-centering.md) establishes the NextWindowData offsets, HasPos/Always flags and center pivot behavior. The exact existing 115 identity gate enables the positioning request immediately before Begin; if another request is pending or frame/viewport data is invalid, the notice is skipped for that frame without consuming the request. Begin consumes the request, including when it returns false. The first auto-fit frame may defer placement. Older builds retain their original setter path. Added regression coverage for field isolation, viewport origin, pivot and rejected requests. Build, regressions and in-game validation pending.
 
 ## NPC path-drawing regression
 
@@ -14,7 +18,7 @@ Version 0.5.9 promotes the validated NPC path fix without functional changes. Th
 | Component | Status |
 | --- | --- |
 | Shared movement | Separate PE and symbol identity, outlined movement hook with entry and caller guards. Fixtures cover identity and call mismatch and nested callback ordering. |
-| Pause on Contact | Typed three-float rotation adapter; retain notifications with ordinary ImGui placement if SetWindowPos is absent. Decorated array Combo remains the modern path. 115 independent holds, post-poll clearing, aim handoff and partial spotting have separate guarded bindings. |
+| Pause on Contact | Typed three-float rotation adapter; native 115 next-window positioning restores notification centering (local validation pending). Decorated array Combo remains the modern path. 115 independent holds, post-poll clearing, aim handoff and partial spotting have separate guarded bindings. |
 | NPC Control | Candidate 115 profile: 25 mapped gates, four additional inline evacuation/rescue/death gates, bounded 32-row lookup with 0x168-byte stride, and nine safe hooks (including path editing and evacuation). Native initialization and the six NPC movement checks passed; other NPC checks not reported. |
 | Solid Characters | Candidate 115 phasing profile with entry/call and field guards; old collision and optional peer-intent policies retained. |
 | Reload While Moving | Candidate 115 hook RVAs, crouch queue binding with three native call guards and shared movement integration. |
@@ -42,4 +46,4 @@ Use the exact 115 executable/PDB pair. Export machine-readable instruction bytes
 
 Run the unified local installer to build, run regressions and verify offline initialization before any in-game validation. The 115 NPC profile retains nine safe hooks; two lifecycle gates install separately on the first frame and report their own status. The suite marker reports successful plugin initialization, not in-game validation.
 
-Once the required migration is complete, test local updater initialization; pause/resume and notifications; adaptive camera with/without QOL; NPC selection, follow, arrest, evacuation, rescue count and path edit; phasing and engagement protection; reload/crouch restoration; stationary/moving/smart throws and path replacement; suppression preview/menu, waypoint edits and MG exception; FFP close-radius, line of fire, idle and shared suppression; pie targeting/right-drag/evacuation. Repeat representative checks on 114-B. These are future local test requirements, not results.
+Once the required migration is complete, test local updater initialization; pause/resume and centered contact/toggle/clear notifications (including first appearance, resolution changes and unaffected settings windows); adaptive camera with/without QOL; NPC selection, follow, arrest, evacuation, rescue count and path edit; phasing and engagement protection; reload/crouch restoration; stationary/moving/smart throws and path replacement; suppression preview/menu, waypoint edits and MG exception; FFP close-radius, line of fire, idle and shared suppression; pie targeting/right-drag/evacuation. Repeat representative checks on 114-B. These are future local test requirements, not results.

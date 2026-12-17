@@ -58,7 +58,8 @@ static bool (*is_paused)(void *);
 static void (*move_to_point)(void *,const ContactPoint *);
 static bool (*imgui_begin)(const char *,bool *,int);
 static bool (*imgui_checkbox)(const char *,bool *);
-typedef struct {float x,y;} NoticeVec;
+#include "notice_position_115.h"
+static bool notice_center_115;
 static void **imgui_context;
 static int off_current_window,off_window_size;
 static void (*imgui_set_position)(void *,const NoticeVec *,int);
@@ -393,17 +394,27 @@ static void frame(const DK2ML_Event *event,void *user) {
     if(pause_pressed){enabled=!enabled;changed(NULL,NULL);}
     if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
-        bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
-        void *context=imgui_set_position&&imgui_context?*imgui_context:NULL;
-        void *window=context&&off_current_window>=0&&off_window_size>=0?AT(void *,context,off_current_window):NULL;
-        RECT area;
-        if(window && GetClientRect(api->GetGameWindow(),&area)) {
-            NoticeVec size=AT(NoticeVec,window,off_window_size);
-            NoticeVec position={(area.right-area.left-size.x)*0.5f,(area.bottom-area.top-size.y)*0.5f};
-            imgui_set_position(window,&position,0);
+        if(notice_center_115) {
+            /* Begin consumes NextWindowData even when it returns false.
+               Do not consume another window's pending request. */
+            if(notice_position_115(imgui_context?*imgui_context:NULL)) {
+                bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
+                if(shown)imgui_text("%s",notification);
+                imgui_end();
+            }
+        } else {
+            bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
+            void *context=imgui_set_position&&imgui_context?*imgui_context:NULL;
+            void *window=context&&off_current_window>=0&&off_window_size>=0?AT(void *,context,off_current_window):NULL;
+            RECT area;
+            if(window && GetClientRect(api->GetGameWindow(),&area)) {
+                NoticeVec size=AT(NoticeVec,window,off_window_size);
+                NoticeVec position={(area.right-area.left-size.x)*0.5f,(area.bottom-area.top-size.y)*0.5f};
+                imgui_set_position(window,&position,0);
+            }
+            if(shown)imgui_text("%s",notification);
+            imgui_end();
         }
-        if(shown)imgui_text("%s",notification);
-        imgui_end();
     }
     void *client=event->gameClient,*server=*server_slot;
     if (!client || api->GetGameState()!=running || api->IsReplaying() || !server) {
@@ -538,7 +549,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
     off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
     off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
-    if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0) {
+#ifdef GAMEPLAY_SUITE_BUILD
+    notice_center_115=imgui_context && gameplay_is_115(api);
+#endif
+    if(notice_center_115) {
+        api->Log("Pause On Contact: DK2 1.15 native notification centering ready.");
+    } else if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0) {
         if(api->GetGameVersion()!=115)return 2;
         imgui_set_position=NULL;
         api->Log("Pause On Contact: native notification centering unavailable; default ImGui placement retained.");

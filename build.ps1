@@ -39,6 +39,7 @@ if($RunTests){
     Invoke-SuiteTest 'test_wait_placement' @('enemy_autopause/test_wait_placement.c')
     Invoke-SuiteTest 'test_wait_pie' @('enemy_autopause/test_wait_pie.c','enemy_autopause/contact_115_bridge.s')
     Invoke-SuiteTest 'test_contact_settings' @('enemy_autopause/test_contact_settings.c')
+    Invoke-SuiteTest 'test_notice_position_115' @('enemy_autopause/test_notice_position_115.c')
     Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s','suppression_moving_research/test_native_113_bridge.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
     Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c',
