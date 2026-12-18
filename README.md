@@ -1,10 +1,10 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.15-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.16-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.15-dev
+## Version 0.5.16-dev
 
-- Temporary, read-only DK2 1.15 Wait for Clear / coordination aim diagnostics for backlog #24. Gameplay behavior is unchanged. Local validation pending.
+- Pie aim diagnostics for automatic holds are now optional and off by default. In Pause On Contact, select Diagnostics > Pie aim diagnostics, or use the Modloader checkbox. Restart the game after changing the setting. The choice persists locally across updates. Gameplay behavior is unchanged.
 
 ## Version 0.5.14
 

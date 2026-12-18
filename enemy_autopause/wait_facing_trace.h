@@ -1,7 +1,7 @@
 #pragma once
 
 #if defined(GAMEPLAY_SUITE_BUILD)
-/* Temporary, read-only #24 instrumentation. The enclosing update is observed
+/* Optional, read-only #24 instrumentation. The enclosing update is observed
  * even if an earlier plugin skips UpdateOrientationOnWaypoints. */
 enum { WAIT_FACING_LIMIT=600, WAIT_FACING_SAMPLE_MS=64 };
 typedef struct {

@@ -25,6 +25,8 @@ static GT_Hotkey pause_hotkey={.key='P',.modifiers=GT_CTRL,.default_key='P',.def
 static GT_Hotkey wait_hotkey={.key='P',.modifiers=GT_CTRL|GT_SHIFT,.default_key='P',.default_modifiers=GT_CTRL|GT_SHIFT};
 static GT_Hotkey clear_hotkey={.default_key='V',.default_modifiers=GT_ALT};
 static GT_Hotkey clear_gocodes_hotkey={.default_key='V',.default_modifiers=GT_SHIFT|GT_ALT};
+static bool pie_aim_diagnostics=false;
+static const char pie_aim_label[]="Pie aim diagnostics (restart required)";
 static bool sound_enabled=true,text_enabled=CONTACT_TEXT_DEFAULT,pan_enabled=true,wait_enabled=true;
 static bool coord_enabled=true;
 static bool auto_zoom_out=true;
@@ -110,8 +112,8 @@ static void normalize_contact_settings(void) {
 }
 static void save(void) {
     normalize_contact_settings();
-    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut"};
-    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,framing_mode!=FRAME_ENEMY_ONLY,auto_zoom_out};
+    const wchar_t *keys[]={L"Enabled",L"ContactSound",L"ContactText",L"PanCamera",L"WaitForClear",L"Coordination",L"KeepSpotterInFrame",L"AutoZoomOut",L"PieAimDiagnostics"};
+    bool values[]={enabled,sound_enabled,text_enabled,pan_enabled,wait_enabled,coord_enabled,framing_mode!=FRAME_ENEMY_ONLY,auto_zoom_out,pie_aim_diagnostics};
     bool ok=settings[0]!=0;
     for(unsigned i=0;i<sizeof values/sizeof values[0] && settings[0];i++)
         if(!WritePrivateProfileStringW(L"AutoPause",keys[i],values[i]?L"1":L"0",settings))ok=false;
@@ -200,9 +202,14 @@ static void draw_module_settings(void) {
     if(code_changed)save();
     draw_distance("Spotter travel beyond Wait for clear",&coord_extra_ticks,1,10,&coord_extra);
     draw_distance("Nearby teammate travel distance",&coord_teammate_ticks,0,10,&coord_teammate_m);
+    if(api->GetGameVersion()==115) {
+        r5k_settings_heading(api,imgui_text,"Diagnostics",false);
+        if(imgui_checkbox(pie_aim_label,&pie_aim_diagnostics))save();
+    }
 }
 static void reset_module_settings(void){
  enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
+ pie_aim_diagnostics=false;
  text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
  if(clear_holds_ready){gt_hotkey_reset(&clear_hotkey);gt_hotkey_reset(&clear_gocodes_hotkey);}
@@ -596,6 +603,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         if (!enumeration(&value,"ImGuiWindowFlags_",flags[i])) return 5;
         notice_flags|=value;
     }
+    pie_aim_diagnostics=false;
     const wchar_t *dir=api->GetConfigDir();
     if (dir && dir[0] && wcslen(dir)+wcslen(L"settings.ini")<MAX_PATH) {
         wcscpy(settings,dir);wcscat(settings,L"settings.ini");
@@ -610,6 +618,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         coord_code=(int)GetPrivateProfileIntW(L"AutoPause",L"CoordinationCode",CONTACT_CODE_DEFAULT,settings);
         if(coord_code<0 || coord_code>3)coord_code=CONTACT_CODE_DEFAULT;
         wait_enabled=GetPrivateProfileIntW(L"AutoPause",L"WaitForClear",1,settings)!=0;
+        pie_aim_diagnostics=GetPrivateProfileIntW(L"AutoPause",L"PieAimDiagnostics",0,settings)==1;
         pan_enabled=GetPrivateProfileIntW(L"AutoPause",L"PanCamera",1,settings)!=0;
         framing_mode=contact_saved_framing((int)GetPrivateProfileIntW(L"AutoPause",L"CameraFramingMode",-1,settings),
             (int)GetPrivateProfileIntW(L"AutoPause",L"KeepSpotterInFrame",-1,settings));
@@ -647,6 +656,12 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Coordinate nearby teammates with go codes";option.tooltip="Coordinate nearby teammates so the squad can regroup and resume its advance together after enemy contact.";option.value=&coord_enabled;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    if(api->GetGameVersion()==115) {
+        option.label=pie_aim_label;
+        option.tooltip="Log pie aim during automatic holds to the Modloader log. Restart the game to apply changes.";
+        option.value=&pie_aim_diagnostics;
+        if(api->AddOption(&option)!=DK2ML_OK)return 6;
+    }
     option.type=DK2ML_OPTION_INT;option.label="Nearby teammate radius";option.tooltip="Determines how close teammates must be to the spotting trooper to participate in automatic coordination.";option.value=&coord_radius_ticks;option.min=5;option.max=300;option.format="%d dm";option.onChange=distance_ticks_changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.type=DK2ML_OPTION_CHOICE;option.label="Coordination go code";option.tooltip="Go code used to resume automatically coordinated teammates. Also affects manually assigned orders using the same code.";option.value=&coord_code;option.choices=coord_names;option.choiceCount=4;option.format=NULL;option.onChange=changed;
@@ -663,7 +678,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !gt_hotkey_add_options(api,&wait_hotkey,"Automatic Wait for clear toggle key","Automatic Wait for clear modifiers"))return 6;
     clear_holds_ready=clear_holds_init();
     wait_aim_init();
-    wait_facing_init();
+    if(pie_aim_diagnostics)wait_facing_init();
     if(clear_holds_ready) {
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear automatic Wait for Clear and go-codes key",

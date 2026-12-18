@@ -15,7 +15,7 @@ enum {
 };
 
 static bool wait_aim_ready;
-/* Temporary read-only observer: 0=entry, 1=blend, 2=protect. */
+/* Optional read-only observer: 0=entry, 1=blend, 2=protect. */
 static void (*wait_aim_observer)(void *,int);
 static void *(*wait_aim_owner)(void *);
 static void (*wait_aim_in_direction)(void *,const ContactPoint *);
