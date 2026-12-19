@@ -244,16 +244,12 @@ static bool phase_native_init(void) {
     const uintptr_t stand_call=base+0x2d6381;
     static const unsigned char stand_call115[]={0xe8,0x1a,0x69,0x00,0x00};
     phase_cmd_is_standing=NULL;
-    if(api->GetFieldOffset("Human_Server","m_moveSpeed")!=PH_MOVE_SPEED)
-        api->Log("Solid Characters: moving-core disabled (move-speed layout mismatch).");
-    else if(!phase_read((void*)stand_call,bytes,sizeof stand_call115)||
-            memcmp(bytes,stand_call115,sizeof stand_call115))
-        api->Log("Solid Characters: moving-core disabled (standing call mismatch).");
-    else {
+    if(api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED&&
+       phase_read((void*)stand_call,bytes,sizeof stand_call115)&&
+       !memcmp(bytes,stand_call115,sizeof stand_call115)) {
         int32_t rel;
         memcpy(&rel,bytes+1,sizeof rel);
         phase_cmd_is_standing=(bool (*)(const void *))(stand_call+sizeof stand_call115+(intptr_t)rel);
-        api->Log("Solid Characters: moving-core pass-through binding ready.");
     }
     phase_return=base+(0x2d63cd);
 #ifdef GT_SMART_THROW_BUDGET
