@@ -9,7 +9,7 @@ static PhaseResult check(Position a,Position b,Position o,bool friendly,PhaseAim
 }
 static double relative_scale(Position a,Position b,Position o,Position peer_end) {
     double fraction=phase_relative_fraction(a,b,o,peer_end,.5);
-    return phase_step_scale(a,b,o,false,true,idle,idle,0,true,.5,.2,.5,true,fraction);
+    return phase_step_scale(a,b,o,false,true,idle,idle,0,true,.5,.2,.5,true,fraction,false);
 }
 static void test_relative(void) {
     // Identical movement in close formation, both update orders.
@@ -40,12 +40,23 @@ static void test_relative(void) {
     assert(fabs(relative_scale(p(0,0),p(.2f,0),p(.3f,0),end)-.75)<1e-6);
     // Invalid/unavailable peer prediction retains the original soft speed,
     // while no relative movement must never bypass the original hard rules.
-    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),false,true,idle,idle,0,true,.5,.2,.5,false,0)==.5);
-    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),true,true,idle,idle,0,true,.5,.2,.5,true,0)==0);
-    assert(phase_step_scale(p(0,0),p(.1f,0),p(.4f,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,0)==0);
-    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,1)==1);
-    assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0)==0);
-    assert(phase_step_scale(p(.55f,0),p(.4f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,1)==.5);
+    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),false,true,idle,idle,0,true,.5,.2,.5,false,0,false)==.5);
+    assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),true,true,idle,idle,0,true,.5,.2,.5,true,0,false)==0);
+    assert(phase_step_scale(p(0,0),p(.1f,0),p(.4f,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,0,false)==0);
+    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,1,false)==1);
+    assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0,false)==0);
+    assert(phase_step_scale(p(.55f,0),p(.4f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,1,false)==.5);
+    // Two moving troopers can enter or leave the core at half squeeze speed.
+    // Leader priority or escape policy cannot reintroduce a core block.
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,false,.5,.2,.4,true,1,true)==.2);
+    assert(phase_step_scale(p(-.3f,0),p(-.1f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.4,true,1,true)==.2);
+    assert(phase_step_scale(p(.1f,0),p(.3f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.6,true,0,true)==.3);
+    assert(phase_step_scale(p(.4f,0),p(.3f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.4,true,1,false)==0);
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),false,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
+    assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,.2,true));
+    assert(phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(1,0),idle,.2,true));
+    assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,false,idle,idle,0,true));
     puts("Solid Characters: relative soft phasing and unchanged hard policy passed.");
 }
 int main(void) {

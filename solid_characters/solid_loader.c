@@ -261,7 +261,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         option.tooltip="Determines how close characters can get before slowing down to squeeze past each other.";
         option.value=&character_radius;option.min=radius_min;option.max=radius_max;option.format="%.2f m";
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
-        option.label="Friendly solid core radius";option.tooltip="Prevent friendlies, including controlled NPCs, from moving through each other's solid core. Set to 0 to allow full slow phasing outside engagement protection.";
+        option.label="Friendly solid core radius";option.tooltip="Keep friendlies from moving through each other's core. Two moving troopers can pass at half squeeze speed. Set to 0 to remove the core; engagement protection is separate.";
         option.value=&friendly_core_radius;option.min=core_min;option.max=radius_max;
         if(api->AddOption(&option)!=DK2ML_OK)return 3;
         option.label="Phasing movement speed";option.tooltip="Percentage of relative movement speed while squeezing past another character. Characters moving together retain their shared movement speed.";

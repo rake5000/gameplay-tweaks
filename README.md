@@ -1,6 +1,10 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.19. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.21-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.21-dev
+
+- Two moving friendly troopers can pass through each other's solid core at half the configured squeeze speed. Standing teammates and engagement protection retain their existing behavior.
 
 ## Version 0.5.19
 
@@ -70,7 +74,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 | Feature | Description |
 | --- | --- |
 | Friendly Fire Prevention | Prevents friendly-fire obstructions and protects HVTs from trooper bullets. Configurable safe-to-shoot radius and clearance. |
-| Solid Characters | Configurable collision, slow phasing, friendly solid core and engagement protection with a retreat exception; relative movement preserves shared formation speed. |
+| Solid Characters | Configurable collision and squeezing with a solid core for standing friendlies. Two moving troopers can pass through the core at half squeeze speed. Engagement protection and formation speed matching still apply. |
 | Reload While Moving | Alt+R toggle. Troopers can reload while walking; sprinting slows to walking during reloads and resumes afterward. Moving reloads preserve intentional crouching and restore standing after temporary automatic crouching. |
 | Moving Throws | Alt+F toggle; Stationary, Moving or Smart mode (default Smart, with native trajectory validation). Configurable detonation waiting (off by default while enabled), and independent distance-based throw spread. |
 | Moving Suppression | Suppress an area while walking until the next action waypoint. Another suppression waypoint retargets. Supports primary and secondary firearms. |

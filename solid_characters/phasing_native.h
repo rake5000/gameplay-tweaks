@@ -8,6 +8,7 @@ static const float core_min=0,phase_min=25,phase_max=75;
 static uintptr_t phase_return;
 static void *phase_humans;
 static bool (*phase_is_moving)(const void *);
+static bool (*phase_cmd_is_standing)(const void *);
 enum {
     PH_CONTROL=0x1520,PH_BRAIN=0x14c0,PH_BRAIN_OWNER=8,PH_BRAIN_TYPE=0x10,
     PH_PLAYER_BRAIN=2,PH_TARGET=0x58,PH_AIM=0x234,PH_AIM_NEXT=0x18,
@@ -60,13 +61,6 @@ static PhasePairPolicy phase_pair_policy(const unsigned char *self,const unsigne
     if(p.friendly&&stationary_contact)p.priority=priority_for(self,other,start,end,origin);
     return p;
 }
-static PhaseResult phase_pair(const unsigned char *self,const unsigned char *other,
-                              Position start,Position end,Position origin) {
-    if(!self||!other||self==other||!phase_contact(start,end,origin,body_distance()))return PHASE_NORMAL;
-    PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,true);
-    return phase_evaluate(start,end,origin,p.friendly,protect_engaging,p.own,p.their,p.priority,escape,
-                          body_distance(),2.0*friendly_core_radius);
-}
 static bool phase_predict_actor(const unsigned char *wp,Position start,int dt,float budget,Position *end) {
     int index,count,wait,param_count;
     const unsigned char *points=wp+points_offset,*params=wp+PH_PARAMS;
@@ -75,6 +69,34 @@ static bool phase_predict_actor(const unsigned char *wp,Position start,int dt,fl
     const Position *locations=pointer_at(points,list_offset);
     const unsigned char *param_data=pointer_at(params,list_offset);
     return count>0&&param_count>=count&&phase_predict(start,locations,param_data,count,index,wait,dt,budget,end);
+}
+/* A movement sweep proves the caller requested a step. For its peer use
+   the same command-standing gate as UpdateWaypointsMove, not IsMoving:
+   a collision can report no motion while a move command is still active.
+   Predict on the existing route without consuming any wait time. */
+static bool phase_core_pair_moving(const unsigned char *self,const unsigned char *other,
+                                  Position start,Position end,Position origin,bool friendly,double core) {
+    if(!friendly||!phase_cmd_is_standing||distance_xz(start,end)<1e-8||
+       !phase_contact(start,end,origin,core))return false;
+    int a_type,b_type;
+    memcpy(&a_type,self+human_type_offset,4);memcpy(&b_type,other+human_type_offset,4);
+    if(a_type!=trooper_kind||b_type!=trooper_kind||
+       phase_cmd_is_standing(self)||phase_cmd_is_standing(other))return false;
+    float speed;Position peer_end;
+    memcpy(&speed,other+PH_MOVE_SPEED,4);
+    return phase_predict_actor(other+waypoints_offset,origin,0,speed,&peer_end)&&
+           distance_xz(origin,peer_end)>=1e-8;
+}
+static PhaseResult phase_pair(const unsigned char *self,const unsigned char *other,
+                              Position start,Position end,Position origin) {
+    double outer=body_distance(),core=2.0*friendly_core_radius;
+    if(!self||!other||self==other||!phase_contact(start,end,origin,outer))return PHASE_NORMAL;
+    PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,true);
+    bool moving=phase_core_pair_moving(self,other,start,end,origin,p.friendly,core);
+    if(phase_core_pass(start,end,origin,p.friendly,protect_engaging,p.own,p.their,core,moving))
+        return PHASE_SLOW;
+    return phase_evaluate(start,end,origin,p.friendly,protect_engaging,p.own,p.their,p.priority,escape,
+                          outer,core);
 }
 /* Intended movement is not collision-resolved velocity. Native IsMoving
    rejects inactive routes and standing (including go-code/collision stops).
@@ -129,8 +151,10 @@ static int phase_budget_pre(DK2ML_Regs *r,void *user) {
         double fraction=peer_valid?phase_relative_fraction(start,end,origin,peer_end,outer):0;
         if(!stationary_contact&&fraction<=0)continue;
         PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,stationary_contact);
+        double core=2.0*friendly_core_radius;
+        bool moving=phase_core_pair_moving(self,other,start,end,origin,p.friendly,core);
         double pair_scale=phase_step_scale(start,end,origin,p.friendly,protect_engaging,p.own,p.their,
-                          p.priority,escape,outer,2.0*friendly_core_radius,configured,peer_valid,fraction);
+                          p.priority,escape,outer,core,configured,peer_valid,fraction,moving);
         scale=fmin(scale,pair_scale);
         if(scale==0)break;
     }
@@ -186,7 +210,7 @@ static bool phase_native_init(void) {
     phase_humans=api->ResolveSymbol("Human_Server::typeList");
     static const unsigned char entry115[]={0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x70,0x8b,0x41,0x24};
     static const unsigned char call115[]={0xe8,0xd3,0x0d,0xfc,0xff};
-    unsigned char bytes[sizeof entry115];
+    unsigned char bytes[16];
     size_t entry_size=sizeof entry115;
     struct {const char *type,*field;int offset;} fields[]={
         {"Human_Server","m_isControlable",PH_CONTROL},{"Human_Server","m_pBrain",PH_BRAIN},
@@ -214,6 +238,15 @@ static bool phase_native_init(void) {
         phase_is_moving=(bool (*)(const void *))moving;
     else phase_is_moving=NULL;
     if(!phase_is_moving)api->Log("Solid Characters: peer movement unavailable; stationary-peer fallback active.");
+    // Optional: if the command gate is not verified, keep the old hard core.
+    void *standing=api->ResolveSymbol("Human_Server::CmdMovementIsStanding");
+    static const unsigned char stand115[]={0x8b,0x81,0xfc,0x01,0x00,0x00,0x44,0x8b,0xc0,0x8b,0x91,0x3c,0x01,0x00,0x00};
+    phase_cmd_is_standing=NULL;
+    if((uintptr_t)standing==base+(0x2dcca0)&&
+       api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED&&
+       phase_read(standing,bytes,sizeof stand115)&&!memcmp(bytes,stand115,sizeof stand115))
+        phase_cmd_is_standing=(bool (*)(const void *))standing;
+    if(!phase_cmd_is_standing)api->Log("Solid Characters: moving-core pass-through unavailable; existing core rules retained.");
     phase_return=base+(0x2d63cd);
 #ifdef GT_SMART_THROW_BUDGET
     gameplay_smart_budget_available=api->CreateSafeHook(advance,shared_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;

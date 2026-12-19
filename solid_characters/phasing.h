@@ -36,11 +36,22 @@ static inline bool phase_separating(Position a,Position b,Position other) {
     double rx=(double)a.x-other.x,rz=(double)a.z-other.z;
     return isfinite(dx)&&isfinite(dz)&&isfinite(rx)&&isfinite(rz)&&dx*rx+dz*rz>=0;
 }
+static inline bool phase_engagement_blocks(bool protect,PhaseAim own,PhaseAim their,
+                                           Position a,Position b) {
+    PhaseAim aim=own.active?own:their;
+    return protect&&aim.active&&!phase_retreat(a,b,aim);
+}
 static inline double phase_hard_distance(bool friendly,bool protect,PhaseAim own,PhaseAim other,
                                          Position a,Position b,double outer,double core) {
     if(!friendly)return 0;
-    PhaseAim aim=own.active?own:other;
-    return protect&&aim.active&&!phase_retreat(a,b,aim)?outer:core;
+    return phase_engagement_blocks(protect,own,other,a,b)?outer:core;
+}
+static inline bool phase_core_pass(Position a,Position b,Position other,
+        bool friendly,bool protect,PhaseAim own,PhaseAim their,
+        double core,bool moving_troopers) {
+    if(!moving_troopers||!friendly||!phase_contact(a,b,other,core))return false;
+    // The separate engagement guard still applies, even if core equals outer.
+    return !phase_engagement_blocks(protect,own,their,a,b);
 }
 /* Evaluate the requesting actor only. A rear-priority exception never
    authorizes deeper hard-core penetration. Separating leaders keep normal
@@ -77,7 +88,10 @@ static inline double phase_relative_fraction(Position a,Position b,Position othe
 }
 static inline double phase_step_scale(Position a,Position b,Position other,
         bool friendly,bool protect,PhaseAim own,PhaseAim their,int priority,bool allow_escape,
-        double outer,double core,double configured,bool peer_valid,double relative_fraction) {
+        double outer,double core,double configured,bool peer_valid,double relative_fraction,
+        bool moving_troopers) {
+    if(phase_core_pass(a,b,other,friendly,protect,own,their,core,moving_troopers))
+        return configured*.5;
     PhaseResult old=phase_evaluate(a,b,other,friendly,protect,own,their,priority,allow_escape,outer,core);
     if(old==PHASE_BLOCKED)return 0;
     if(!peer_valid)return old==PHASE_SLOW?configured:1;
