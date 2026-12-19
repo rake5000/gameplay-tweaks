@@ -62,7 +62,6 @@ static bool (*gt_button_ex)(const char*,const GT_HotkeyVec*,int);
 static void (*gt_text)(const char*,...);
 static void (*gt_same_line)(float,float);
 static void (*gt_align_text)(void);
-static float (*gt_text_line_height)(void);
 static float (*gt_calc_item_width)(void);
 static inline float gt_binding_control_width(void) {
     float width=gt_calc_item_width?gt_calc_item_width():250.0f;
@@ -76,7 +75,6 @@ static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
     gt_text=(void*)api->ResolveSymbol("ImGui::Text");
     gt_same_line=(void*)api->ResolveSymbol("ImGui::SameLine");
     gt_align_text=(void*)api->ResolveSymbol("ImGui::AlignTextToFramePadding");
-    gt_text_line_height=(void*)api->ResolveSymbol("ImGui::GetTextLineHeight");
     gt_calc_item_width=(void*)api->ResolveSymbol("ImGui::CalcItemWidth");
     if((!gt_button_plain&&!gt_button_ex)||!gt_text||!gt_same_line)
         api->Log("Gameplay Tweaks: in-mission hotkey controls unavailable; use Modloader settings.");

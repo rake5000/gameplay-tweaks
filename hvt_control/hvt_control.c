@@ -1104,7 +1104,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  // verify the actual loaded PE and every instruction guard before patching.
  if(layout->version>=113){
   uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
-  uintptr_t find=(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
+  uintptr_t find=version<115?(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior"):0;
   uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
   uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
   if(version==114&&stop>=0x286b40&&find==stop-0x286b40+0x285490&&

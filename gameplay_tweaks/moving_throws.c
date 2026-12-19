@@ -718,8 +718,6 @@ static bool smart_bind(void) {
         size>0 && size<4096 &&
         smart_param(&smart_mass_offset,"mass",0x25c,4,size);
     QueryPerformanceFrequency(&smart_frequency);
-    if(api->Log && ok)
-        api->Log("Smart Throws: ProjectileParams size=%d mass=0x%x",size,smart_mass_offset);
     return ok;
 }
 typedef struct {
@@ -1322,8 +1320,6 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
        crouch>0 && crouch<=INT32_MAX && crouch!=1 && crouch!=ACTION_SPRINT &&
        crouch!=11 && crouch!=ACTION_THROW)
         crouch_toggle_action=(uint32_t)crouch;
-    if(api->Log)
-        api->Log("Moving Throws: queued Crouch Toggle action=%u",crouch_toggle_action);
     if(v114b||throw_115) {
         int64_t click_event=0;
         run_client_slot=(const uintptr_t *)api->ResolveSymbol("g_pGameClient");

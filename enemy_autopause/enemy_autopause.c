@@ -555,17 +555,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->GetEnumValue("ImGuiSliderFlags_","ImGuiSliderFlags_NoInput",&coord_no_input)!=DK2ML_OK)
         coord_no_input=0;
     imgui_context=api->ResolveSymbol("GImGui");
-    imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
-    off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
-    off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
+    imgui_set_position=NULL;
 #ifdef GAMEPLAY_SUITE_BUILD
     notice_center_115=imgui_context && gameplay_is_115(api);
 #endif
-    if(notice_center_115) {
+    if(api->GetGameVersion()!=115) {
+        imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
+        off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
+        off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
+        if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0)return 2;
+    } else if(notice_center_115) {
         api->Log("Pause On Contact: DK2 1.15 native notification centering ready.");
-    } else if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0) {
-        if(api->GetGameVersion()!=115)return 2;
-        imgui_set_position=NULL;
+    } else {
         api->Log("Pause On Contact: native notification centering unavailable; default ImGui placement retained.");
     }
     imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");
