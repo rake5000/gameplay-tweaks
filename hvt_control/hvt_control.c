@@ -12,32 +12,21 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
-DK2ML_PLUGIN_MANIFEST(3,"Control HVTs","0.4.8","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Control HVTs","0.4.8","Rake5000","",115);
 typedef void (*update_fn)(void*,int);
-typedef void (*make_fn)(void*);
 
 typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub)(void);void**resume;unsigned char replacement[16];bool applied;} Patch;
-#include "gates.h"
-#include "gates_113.h"
-#include "gates_114.h"
-#include "gates_114_b.h"
 #include "gates_115.h"
 // Verified image-relative globals and GameClient fields from the two native builds.
 typedef struct {
  unsigned version,replay,dark_range,waypoint_rows,waypoint_count,client_index,net_server,create_button;
 } HvtLayout;
-static const HvtLayout layout_112={112,0x137cdb8,0x7caa68,0x1003ad0,0x1003ad8,0x10581c,0xfe2e0,0xfb4b0};
-static const HvtLayout layout_113={113,0x13cf630,0x807a84,0x1065888,0x1065890,0x10583c,0xfe300,0x1092f0};
-static const HvtLayout layout_114={114,0x13cf650,0x807a84,0x10658a8,0x10658b0,0x10583c,0xfe300,0x109820};
-static const HvtLayout layout_114_b={114,0x13acc68,0x7e4a74,0x1042b18,0x1042b20,0x10583c,0xfe300,0xfb020};
 static const HvtLayout layout_115={115,0x145e520,0x8923f4,0x10f4778,0x10f4780,0x10583c,0xfe300,0x10b800};
-static const HvtLayout *layout=&layout_112;
+static const HvtLayout *const layout=&layout_115;
 static uintptr_t image,behavior_base_115;
-static bool modern_hostage_layout(void){return layout==&layout_114_b||layout==&layout_115;}
 static uintptr_t client_slot,server_slot,input_slot,gui_slot;
 static void (*native_delete_path)(void*,int,float,float);
 static uintptr_t client_type,server_type;
-void *hvt_wheel_done;
 typedef void *(*create_button_fn)(void *,const void *,int,const void *);
 static create_button_fn native_create_button;
 static const DK2ML_API *api;
@@ -55,7 +44,6 @@ static void (*imgui_text)(const char *,...);
 static bool (*imgui_slider)(const char*,int,void*,const void*,const void*,const char*,int);
 static int imgui_float_type;
 
-static make_fn native_make;
 typedef void (*stop_activity_fn)(void*,bool);
 static stop_activity_fn native_stop_activity_113;
 typedef void (*stop_fn)(void*,bool);
@@ -128,7 +116,7 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  enum { run=8, stance=9, legacy_run_to_exit=0x2d, stop_following=0x30, ai_run_to_exit=0x31 };
  // B's native AI wheel uses 0x31 for self-evacuation. 0x2d is the
  // separate trooper-to-hostage interaction, with different actor semantics.
- int run_to_exit=modern_hostage_layout()?ai_run_to_exit:legacy_run_to_exit;
+ int run_to_exit=ai_run_to_exit;
  unsigned leader_id=(unsigned)integer(h+0xf18);
  uintptr_t client=ptr(client_slot);
  uintptr_t leader=leader_id>0&&leader_id<12000?ptr(client+0x2e8+8*(uintptr_t)leader_id):0;
@@ -150,7 +138,7 @@ bool hvt_subject_wheel(uintptr_t h,void *context,void **buttons,int *count){
  int initial_count=*count;
  // 1.13 has 32 pointer slots between RBP+0x60 and RBP+0x160.
  // Reserve space for every possible appended button before mutating the menu.
- if(layout->version>=113&&(initial_count<0||initial_count>28))return false;
+ if((initial_count<0||initial_count>28))return false;
  // Preserve the original native action and never substitute the trooper
  // interaction for B's self-evacuation if the expected row is absent.
  const uintptr_t action_rows[]={run_row,stance_row,following_trooper?stop_row:0,hostage_template(h)?exit_row:0};
@@ -254,17 +242,17 @@ static void save_behavior(ControlRecord *r,uintptr_t current,uintptr_t normal,ui
 // CmdFollowToggle 0x2d040b-0x2d04b2: fog/control, NPC behavior pointers,
 // conditional priority reset, then StopActiveActivity(brain,true).
 // Unlike CmdSelfEnableVIPControl, this does not trigger mission bookkeeping.
-static void make_controllable_113(void *human){
+static void make_controllable(void *human){
  uintptr_t h=(uintptr_t)human,brain=ptr(h+0x14c0);
  uintptr_t controlled=0;
- if(layout==&layout_115&&brain&&integer(brain+0x10)==1){
+ if(brain&&integer(brain+0x10)==1){
   controlled=(uintptr_t)native_find_behavior(&controlled_key);
   if(!controlled)return;
  }
  int fog=5;memcpy((void*)(h+0x110),&fog,4);
  *(unsigned char*)(h+0x1520)=1;
  if(!brain||integer(brain+0x10)!=1)return;
- if(layout!=&layout_115)controlled=(uintptr_t)native_find_behavior(&controlled_key);
+
  memcpy((void*)(brain+0x38),&controlled,8);
  memcpy((void*)(brain+0x40),&controlled,8);
  if(ptr(brain+0x30)!=controlled){
@@ -275,11 +263,6 @@ static void make_controllable_113(void *human){
 }
 // The native grant helper is shared by direct orders and control transitions;
 // only acquisition and revocation perform explicit path synchronization.
-static void make_controllable(void *human){
- if(layout==&layout_114_b)native_make(human);
- else if(layout->version>=113)make_controllable_113(human);
- else native_make(human);
-}
 static bool operator_sees_hvt(uintptr_t op,uintptr_t h){
  SightEye eye={0};SightVec3 target={0},observer={0};
  native_eye_fill(&eye,(const void*)op);
@@ -340,7 +323,7 @@ static void release_rescued_hvt(uintptr_t h){
  if(!installed||!server_subject(h)||integer(h+0x138)!=4||!local_game())return;
  // On 114-B, the scenario tally uses the native freed bit with type 4
  // to count rescued hostages. Type 4 already blocks our command paths.
- if(!modern_hostage_layout()||!hostage_template(h))*(unsigned char*)(h+0x1520)=0;
+ if(!hostage_template(h))*(unsigned char*)(h+0x1520)=0;
  set_direct_order(h,false);
  ControlRecord *r=control_record(h,false);if(r){r->clock=(HvtLosClock){0};r->revoked=false;r->follow_handoff=false;r->evacuation_path_sync=false;r->evacuation_handoff=false;}
 }
@@ -373,7 +356,7 @@ static bool direct_eligible(uintptr_t h){return installed&&server_subject(h)&&in
 // Read the server's published direct-order state without resetting its context
 // from the client input thread. Unknown contexts are deliberately ineligible.
 static bool client_ai_route(uintptr_t human){
- if(!installed||!modern_hostage_layout()||!client_command_subject(human)||integer(human+0xd84)||integer(human+0xdc8)<=1)return false;
+ if(!installed||!client_command_subject(human)||integer(human+0xd84)||integer(human+0xdc8)<=1)return false;
  uintptr_t client=ptr(client_slot),server=ptr(server_slot);
  if(ptr(client+0xfe318))return false;
  unsigned id=(unsigned)integer(human+0x10);int index=integer(client+layout->client_index);
@@ -411,7 +394,7 @@ static int path_edit_pre_114_b(DK2ML_Regs *regs,void *user){
 static void prepare_direct_order(void*human){
  uintptr_t h=(uintptr_t)human;
  if(!direct_eligible(h))return;
- if(modern_hostage_layout()&&hostage_template(h)){
+ if(hostage_template(h)){
   ControlRecord *r=control_record(h,false);
   if(r){
    // A manual command wins over the pending evacuation sync. Preserve the
@@ -429,7 +412,7 @@ void hvt_finish_follow_handoff(uintptr_t h,int first,int count,int mode){
  if((mode!=0&&mode!=2)||first<0||count<=0||!direct_eligible(h)||!has_direct_order(h))return;
  ControlRecord *r=control_record(h,false);
  if(!r||!r->follow_handoff||first>=integer(h+0x180))return;
- if((modern_hostage_layout()&&first==0)||integer(h+0x15c)<first)*(int*)(h+0x15c)=first;
+ if((first==0)||integer(h+0x15c)<first)*(int*)(h+0x15c)=first;
  r->follow_handoff=false;
 }
 /* Only a tracked direct order's main path can complete a Follow handoff.
@@ -499,30 +482,11 @@ int hvt_gate(void*human,int mode){
 // replay flag and the invalid-health sentinel before reaching its type cmp.
 // Only known command/cycle call sites may substitute NPC eligibility.
 // Unknown callers and ordinary troopers retain native classification.
-int hvt_playable_113(void *human,uintptr_t caller){
- uintptr_t h=(uintptr_t)human;
- if(!installed||layout->version<113||caller<image)return integer(ptr(h+0x20)+0x100);
- static const unsigned callers_113[]={0x139d87,0x139093,0x136116,0x136a9a,0x13832b,0x135c39,0x13e09d};
- static const unsigned callers_114[]={0x139ea7,0x1391b3,0x136236,0x136bba,0x13844b,0x135d59,0x13e1bd};
- static const int modes[]={32,33,34,35,36,48,51};
- const unsigned *callers=layout->version==114?callers_114:callers_113;
- for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
-  if(caller-image==callers[i])return hvt_gate(human,modes[i]);
- return integer(ptr(h+0x20)+0x100);
-}
 /* Separate caller table for the outlined 114-B predicate. */
-int hvt_playable_114_b(void *human,uintptr_t caller){
- uintptr_t h=(uintptr_t)human;
- if(!installed||layout->version<113||caller<image)return integer(ptr(h+0x20)+0x100);
- static const int modes[]={32,33,34,35,36,48,51};
- for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
-  if(caller-image==callers_114_b[i])return hvt_gate(human,modes[i]);
- return integer(ptr(h+0x20)+0x100);
-}
 int hvt_playable_115(void *human,uintptr_t caller){
  uintptr_t h=(uintptr_t)human;
  static const int modes[]={32,33,34,35,36,48,51};
- if(installed&&layout==&layout_115&&caller>=image){
+ if(installed&&caller>=image){
   for(unsigned i=0;i<sizeof modes/sizeof *modes;i++)
    if(caller-image==callers_115[i])return hvt_gate(human,modes[i]);
  }
@@ -535,7 +499,7 @@ int hvt_playable_115(void *human,uintptr_t caller){
 // Only use at explicit control transitions, including B's deferred evacuation
 // handoff; never during ordinary path edits or ongoing persistent control.
 static void clear_transition_path_113(uintptr_t h){
- if(layout->version<113||!native_stop||!native_send_waypoints_113)return;
+ if(!native_stop||!native_send_waypoints_113)return;
  uintptr_t brain=ptr(h+0x14c0);
  if(!brain||integer(brain+0x10)!=1||ptr(brain+0x78)!=h)return;
  bool had_path=integer(h+0x180)!=0;
@@ -547,9 +511,8 @@ static void revoke_uncuffed(ControlRecord *r){
  uintptr_t h=r->human,brain=r->brain;
  if(byte(h+0x151f)||integer(brain+0x10)!=1||!r->baseline||!native_stop)return;
  set_direct_order(h,false);
- if(layout->version==112)native_stop((void*)(brain+0x78),false); // Preserve legacy order.
  make_controllable((void*)h); // Native activity cleanup, before restoring the saved HVT behaviors.
- if(layout->version>=113)clear_transition_path_113(h);
+ clear_transition_path_113(h);
  *(unsigned char*)(h+0x1520)=0;
  memcpy((void*)(h+0x13c),&r->owner,4);memcpy((void*)(h+0x110),&r->fog,4);
  memcpy((void*)(brain+0x30),&r->current,8);memcpy((void*)(brain+0x38),&r->normal,8);memcpy((void*)(brain+0x40),&r->combat,8);
@@ -590,7 +553,7 @@ static void update_hvt(void*human){
   make_controllable(human);if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
- if(!controlled&&layout->version>=113)clear_transition_path_113(h);
+ if(!controlled)clear_transition_path_113(h);
  r->revoked=false;
 }
 static bool matches(uintptr_t address,const void*expected,size_t n){unsigned char b[32];return n<=sizeof(b)&&rd(address,b,n)&&!memcmp(b,expected,n);}
@@ -605,21 +568,13 @@ static void* near_page(uintptr_t target){
  return NULL;
 }
 static Patch *active_gates(unsigned *count){
- if(layout==&layout_115){*count=sizeof gates_115/sizeof *gates_115-2;return gates_115;}
- if(layout==&layout_114_b){*count=sizeof gates_114_b/sizeof *gates_114_b;return gates_114_b;}
- if(layout->version==114){*count=sizeof(gates_114)/sizeof(gates_114[0]);return gates_114;}
- if(layout->version>=113){*count=sizeof(gates_113)/sizeof(gates_113[0]);return gates_113;}
- *count=sizeof(gates)/sizeof(gates[0]);return gates;
-}
-static void restore(void){
- unsigned count;Patch *table=active_gates(&count);
- for(unsigned i=0;i<count;i++){Patch*p=table+i;if(p->applied&&matches(image+p->rva,p->replacement,p->size)){if(write_code(image+p->rva,p->original,p->size))p->applied=false;}}
- installed=false;
+ *count=sizeof gates_115/sizeof *gates_115-2;
+ return gates_115;
 }
 // Prepare every relay and recheck all guards before modifying game code.
 // Never free executable relays if a rollback could not restore every site.
 static bool install_patch_table(Patch *table,unsigned count){
- if(layout->version<113||!image||!count||count>4096/16)return false;
+ if(!image||!count||count>4096/16)return false;
  for(unsigned i=0;i<count;i++){
   Patch *p=table+i;
   if(p->applied||p->size<5||p->size>sizeof p->replacement||!matches(image+p->rva,p->original,p->size))return false;
@@ -756,151 +711,13 @@ static bool validate_115_bindings(uintptr_t base){
  hvt_vip_slot_115=(void*)(base+0x89b170);
  return true;
 }
-static bool validate_114_b_bindings(uintptr_t base,bool before_hooks){
- for(unsigned i=0;i<sizeof gates_114_b/sizeof *gates_114_b;i++){
-  Patch *p=gates_114_b+i;
-  if(!matches(base+p->rva,p->original,p->size))return false;
- }
- for(unsigned i=0;i<sizeof callers_114_b/sizeof *callers_114_b;i++){
-  unsigned char call[5];int32_t disp;
-  if(!rd(base+callers_114_b[i]-5,call,sizeof call)||call[0]!=0xe8)return false;
-  memcpy(&disp,call+1,4);
-  if((intptr_t)callers_114_b[i]+disp!=0xba720)return false;
- }
- static const struct {const char *name;unsigned rva;} symbols[]={
-  {"GameClient::UpdateCamera",0x187f60},{"g_pGameClient",0x1039c60},{"g_pGameServer",0x103bc18},{"g_pGameInput",0x100f700},
-  {"Human_Client::GetType",0xaa3b0},{"Human_Server::GetType",0x2a2320},{"Human_Server::typeList",0x7e8098},
-  {"AI::BrainNPC::StopActiveActivity",0x286b40},{"AI::BehaviorManager::FindBehavior",0x285490},{"AI::sGoto::StopMoving",0x276ab0},
-  {"Human_Server::Net_SendSetWaypointsEvent",0x2ac0c0},{"Human_Server::Update",0x2a6990},
-  {"AI::BrainNPC::Think",0x286640},{"Human_Server::CmdFollowToggle",0x2b8430},{"Human_Server::OnPlayerRequestedWaypointCreation",0x2bce20},
-  {"Human_Server::CmdEvacuate",0x2b8720},{"ActionWP_Server::ActionAIEvacuate",0x297fb0},{"ActionWP_Server::ActionEvacuate",0x297ed0},
-  {"Human_Server::Init",0x2a3710},{"Human_Server::Net_ReceiveEvent",0x2ac430},{"Human_Server::CleanupForInactive",0x2aba70},
-  {"ActionWP_Client::GetDefaultAction",0x997c0},{"Human_Server::MakeControllable",0x2b7350},{"Trigger_VipRescued",0x2c97e0},
-  {"sEye::Fill",0x2d0a40},{"CouldHumanSeeHuman",0x2d0c70},{"GameCommon::HasLineOfSight",0x2196a0},{"GameInput::ChangeSelection",0x12c820},
-  {"CreateWaypointUIButton",0xfb020},{"Human_Client::IsPlayableHuman",0xba720},{"s_actionWPResources",0x1042b10},
-  {"GameGUI::OpenWaypointMenu",0xfde60},{"OpenWaypointMenu_Human",0xfd3b0},{"Human_Server::OnPlayerModifedPath",0x2bf550},
-   {"g_pGameGUI",0x100de38},{"Human_Client::StartPathEdit",0xb7870},{"Human_Client::DeletePathFromIndexOnward",0xb7ba0}
- };
- for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
-  if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=base+symbols[i].rva)return false;
- static const unsigned char wheel_done[]={0x48,0x8b,0x85,0x60,2,0,0};
-  static const unsigned char edit_head[]={0x48,0x89,0x5c,0x24,0x10,0x57,0x48,0x83,0xec,0x50,0x8b,0x81,0xc8,0x0d,0,0};
-  static const unsigned char edit_call[]={0xe8,0xb6,0x5f,0xf8,0xff},delete_call[]={0xe8,0xc8,2,0,0};
-  if((before_hooks&&!matches(base+0xb7870,edit_head,sizeof edit_head))||
-     !matches(base+0x1318b5,edit_call,sizeof edit_call)||!matches(base+0xb78d3,delete_call,sizeof delete_call))return false;
- static const unsigned char wheel_begin[]={0x4c,0x89,0xb5,0x80,0,0,0,0xc7,0x44,0x24,0x60,1,0,0,0};
- static const unsigned char path_main[]={0x48,0x8d,0xb3,0x48,1,0,0},path_temp[]={0x48,0x8d,0xb3,0xa0,1,0,0};
- static const unsigned char path_tail[]={0x48,0x8b,0xbc,0x24,0x58,0x60,0,0};
- static const unsigned char make_head[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x99,0xc0,0x14,0,0,0xc7,0x81,0x10,1,0,0,5,0,0,0,0xc6,0x81,0x20,0x15,0,0,1};
- static const unsigned char follow_head[]={0x48,0x89,0x74,0x24,0x18,0x55,0x57,0x41,0x56,0x48,0x8b,0xec};
- static const unsigned char follow_call1[]={0xe8,0x7f,5,2,0},follow_call2[]={0xe8,0x8f,4,2,0};
- // Exact native row selectors: self evacuation, stop following, trooper evacuation.
- static const unsigned char self_exit_row[]={0x83,0x3a,0x31},self_stop_row[]={0x83,0x3b,0x30},trooper_exit_row[]={0x83,0x3a,0x2d};
- static const unsigned char evac_head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x18,0x55,0x48,0x8d,0x68,0xa1};
- static const unsigned char evac_self_call[]={0xe8,0x34,0x07,0x02,0x00},evac_trooper_call[]={0xe8,0xd9,0x07,0x02,0x00};
- static const unsigned char cleanup_head[]={0x48,0x89,0x5c,0x24,8,0x57,0x48,0x83,0xec,0x20};
- static const unsigned char rescue_type[]={0xc7,0x86,0x38,1,0,0,4,0,0,0},rescue_call[]={0xe9,0xff,0xf9,0xff,0xff};
- static const unsigned char vip_tail[]={0x48,0x8b,0x1d,0x37,0x4b,0xd8,0},menu_call[]={0xe8,0xa3,0xea,0xff,0xff};
- if(!matches(base+0xfea56,wheel_done,sizeof wheel_done)||!matches(base+0xfe835,wheel_begin,sizeof wheel_begin)||
-    !matches(base+0x2bf5fb,path_main,sizeof path_main)||!matches(base+0x2bf62c,path_main,sizeof path_main)||
-    !matches(base+0x2bf63e,path_temp,sizeof path_temp)||!matches(base+0x2bf6f2,path_tail,sizeof path_tail)||
-    !matches(base+0x2b7350,make_head,sizeof make_head)||
-    (before_hooks&&(!matches(base+0x2b8430,follow_head,sizeof follow_head)||!matches(base+0x2aba70,cleanup_head,sizeof cleanup_head)||!matches(base+0x2b8720,evac_head,sizeof evac_head)))||
-    !matches(base+0x297fe7,evac_self_call,sizeof evac_self_call)||!matches(base+0x297f42,evac_trooper_call,sizeof evac_trooper_call)||
-    !matches(base+0xfd190,self_exit_row,sizeof self_exit_row)||!matches(base+0xfcec0,self_stop_row,sizeof self_stop_row)||!matches(base+0xfdb00,trooper_exit_row,sizeof trooper_exit_row)||
-    !matches(base+0x297eac,follow_call1,sizeof follow_call1)||!matches(base+0x297f9c,follow_call2,sizeof follow_call2)||
-    !matches(base+0x2ac05d,rescue_type,sizeof rescue_type)||!matches(base+0x2ac06c,rescue_call,sizeof rescue_call)||
-    !matches(base+0x2b70da,vip_tail,sizeof vip_tail)||!matches(base+0xfe908,menu_call,sizeof menu_call))return false;
- native_make=(make_fn)(base+0x2b7350);
-  gui_slot=base+0x100de38;
-  native_delete_path=(void(*)(void*,int,float,float))(base+0xb7ba0);
- hvt_native_vip_114_b=(void*)(base+0x2c97e0);
- hvt_wheel_done_114_b=(void*)(base+0xfea56);
- return true;
-}
-static bool validate_113_bindings(uintptr_t base){
- static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
- static const unsigned char vip_skip_signature[]={0x48,0x8b,0x1d,0x27,0x05,0xd9,0x00};
- static const unsigned char follow_skip_signature[]={0x41,0x0f,0xb6,0xc0};
- static const unsigned char stop_follow_skip_signature[]={0xb0,0x01};
- static const unsigned char wheel_done_signature[]={0x41,0xbc,0xc5,0x9d,0x1c,0x81};
- if(!base||!matches(base+0x295fd0,stop_activity_signature,sizeof(stop_activity_signature))||
-    !matches(base+0x2cee6a,vip_skip_signature,sizeof(vip_skip_signature))||
-    !matches(base+0x10b9e4,wheel_done_signature,sizeof(wheel_done_signature))||
-    !matches(base+0x2ab41f,follow_skip_signature,sizeof(follow_skip_signature))||
-    !matches(base+0x2ab9f2,stop_follow_skip_signature,sizeof(stop_follow_skip_signature)))return false;
- for(unsigned i=0;i<sizeof(gates_113)/sizeof(gates_113[0]);i++){
-  Patch *p=gates_113+i;if(!matches(base+p->rva,p->original,p->size))return false;
- }
- if((uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity")!=base+0x295fd0||
-    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x292e80||
-    (uintptr_t)api->ResolveSymbol("AI::sGoto::StopMoving")!=base+0x2852c0||
-    (uintptr_t)native_send_waypoints_113!=base+0x2c48e0)return false;
- native_stop_activity_113=(stop_activity_fn)(base+0x295fd0);
- hvt_trigger_list_head_113=base+0x80bfb0;
- hvt_skip_113_26=(void*)(base+0x2cee6a);
- hvt_wheel_done_113=(void*)(base+0x10b9e4);
- hvt_skip_113_follow=(void*)(base+0x2ab41f);
- hvt_skip_113_stop_follow=(void*)(base+0x2ab9f2);
- return true;
-}
-static bool validate_114_bindings(uintptr_t base){
- static const unsigned char stop_activity_signature[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9};
- static const unsigned char vip_skip_signature[]={0x48,0x8b,0x1d,0x97,0xfd,0xd8,0x00};
- static const unsigned char follow_skip_signature[]={0x41,0x0f,0xb6,0xc0};
- static const unsigned char stop_follow_skip_signature[]={0xb0,0x01};
- static const unsigned char wheel_done_signature[]={0x41,0xbc,0xc5,0x9d,0x1c,0x81};
- if(!base||!matches(base+0x296760,stop_activity_signature,sizeof(stop_activity_signature))||
-    !matches(base+0x2cf61a,vip_skip_signature,sizeof(vip_skip_signature))||
-    !matches(base+0x10bf14,wheel_done_signature,sizeof(wheel_done_signature))||
-    !matches(base+0x2abbbf,follow_skip_signature,sizeof(follow_skip_signature))||
-    !matches(base+0x2ac192,stop_follow_skip_signature,sizeof(stop_follow_skip_signature)))return false;
- for(unsigned i=0;i<sizeof(gates_114)/sizeof(gates_114[0]);i++){
-  Patch *p=gates_114+i;if(!matches(base+p->rva,p->original,p->size))return false;
- }
- if((uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity")!=base+0x296760||
-    (uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior")!=base+0x293610||
-    (uintptr_t)api->ResolveSymbol("AI::sGoto::StopMoving")!=base+0x2859e0||
-    (uintptr_t)native_send_waypoints_113!=base+0x2c5080)return false;
- native_stop_activity_113=(stop_activity_fn)(base+0x296760);
- hvt_trigger_list_head_113=base+0x80bfc0;
- hvt_skip_113_26=(void*)(base+0x2cf61a);
- hvt_wheel_done_113=(void*)(base+0x10bf14);
- hvt_skip_113_follow=(void*)(base+0x2abbbf);
- hvt_skip_113_stop_follow=(void*)(base+0x2ac192);
- return true;
-}
 static bool install(void){
  image=(uintptr_t)GetModuleHandleW(NULL);
  IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
  if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
- if(layout->version>=113){
-  if(layout==&layout_115){
-   if(nt.FileHeader.TimeDateStamp!=0x6b212e63||nt.OptionalHeader.SizeOfImage!=0x155d000||!validate_115_bindings(image))return false;
-  }else if(layout==&layout_114_b){
-   if(nt.FileHeader.TimeDateStamp!=0x6b0fe9fc||nt.OptionalHeader.SizeOfImage!=0x14a5000||!validate_114_b_bindings(image,false))return false;
-  }else if(layout->version==114){
-   if(nt.FileHeader.TimeDateStamp!=0x6b0f18c3||nt.OptionalHeader.SizeOfImage!=0x14c6000||!validate_114_bindings(image))return false;
-  }else if(!validate_113_bindings(image))return false;
-  native_create_button=(create_button_fn)(image+layout->create_button);
-  return install_113_patches();
- }
- if(!matches(image+RVA_MAKE,sig_make,sizeof(sig_make)))return false;
- const unsigned count=sizeof(gates)/sizeof(gates[0]);
- for(unsigned i=0;i<count;i++)if(!matches(image+gates[i].rva,gates[i].original,gates[i].size))return false;
- unsigned char*relay=near_page(image+gates[0].rva);if(!relay)return false;
- for(unsigned i=0;i<count;i++){
-  Patch*p=gates+i;unsigned char*dest=relay+i*16;absolute_jump(dest,(void*)p->stub);*p->resume=(void*)(image+p->rva+p->size);
-  intptr_t displacement=(intptr_t)dest-(intptr_t)(image+p->rva+5);if(displacement<INT32_MIN||displacement>INT32_MAX)return false;
-  memset(p->replacement,0x90,p->size);p->replacement[0]=0xe9;int32_t rel=(int32_t)displacement;memcpy(p->replacement+1,&rel,4);
- }
- DWORD old;if(!VirtualProtect(relay,4096,PAGE_EXECUTE_READ,&old))return false;FlushInstructionCache(GetCurrentProcess(),relay,4096);
- native_make=(make_fn)(image+RVA_MAKE);
+ if(nt.FileHeader.TimeDateStamp!=0x6b212e63||nt.OptionalHeader.SizeOfImage!=0x155d000||!validate_115_bindings(image))return false;
  native_create_button=(create_button_fn)(image+layout->create_button);
- hvt_wheel_done=(void*)(image+0xfe0e9);
- for(unsigned i=0;i<count;i++){Patch*p=gates+i;if(!write_code(image+p->rva,p->replacement,p->size)){restore();return false;}p->applied=true;}
-
- return true;
+ return install_113_patches();
 }
 // The loader preserves all registers around the simulation callback, including LTCG-live volatile values.
 static int update_pre(DK2ML_Regs *regs,void *user){
@@ -911,7 +728,7 @@ static int npc_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t brain=(uintptr_t)regs->rcx,h=ptr(brain+8);
  if(direct_eligible(h)&&ptr(h+0x14c0)==brain){
   if(has_direct_order(h))return DK2ML_SKIP_ORIGINAL;
-  if(modern_hostage_layout()&&hostage_template(h)){
+  if(hostage_template(h)){
    ControlRecord *r=control_record(h,false);
    if(r&&r->evacuation_path_sync){
     r->evacuation_path_sync=false;
@@ -923,13 +740,10 @@ static int npc_pre(DK2ML_Regs *regs,void *user){
  }
  return DK2ML_CALL_ORIGINAL;
 }
-static int inactive_pre(DK2ML_Regs *regs,void *user){
- (void)user;release_rescued_hvt((uintptr_t)regs->rcx);return DK2ML_CALL_ORIGINAL;
-}
 // The same policy runs at the legacy function entry and both verified modern
 // inlined call sites. Returning true retires only the native follow operation.
 bool hvt_follow_block_113(void *human){
- if(layout->version>=113&&!installed)return false;
+ if(!installed)return false;
  uintptr_t h=(uintptr_t)human;
  if(server_subject(h)&&local_game()){
   if(integer(h+0x138)==4)return true;
@@ -952,7 +766,7 @@ static int follow_pre(DK2ML_Regs *regs,void *user){
  // outside the action-waypoint handler; never change ownership or AI behavior.
 static int evacuate_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;
- if(modern_hostage_layout()&&direct_eligible(h)&&hostage_template(h)){
+ if(direct_eligible(h)&&hostage_template(h)){
   bool had_manual=has_direct_order(h);
   set_direct_order(h,false);
   ControlRecord *r=control_record(h,true);
@@ -989,7 +803,7 @@ static void human_init_post(DK2ML_Regs *regs,void *user){
 }
 static int receive_pre(DK2ML_Regs *regs,void *user){
  (void)user;uintptr_t h=(uintptr_t)regs->rcx;unsigned event=(unsigned)regs->r8;
- if(layout->version>=113&&!installed)return DK2ML_CALL_ORIGINAL;
+ if(!installed)return DK2ML_CALL_ORIGINAL;
  if(local_game()&&server_subject(h)&&event>=0x17&&event<=0x23){
   if(integer(h+0x138)==4)return DK2ML_SKIP_ORIGINAL;
   if(byte(h+0x151f)||byte(h+0x1520))return DK2ML_CALL_ORIGINAL;
@@ -1000,18 +814,17 @@ static int receive_pre(DK2ML_Regs *regs,void *user){
 static uint32_t behavior_hash(const char *s){uint32_t hash=2166136261u;for(;*s;s++)hash=(hash^(unsigned char)*s)*16777619u;return hash;}
 static void frame(const DK2ML_Event *event,void *user){
  (void)event;(void)user;
- if(layout==&layout_115){
+ {
   static bool attempted_lifecycle;
   if(!attempted_lifecycle){
    attempted_lifecycle=true;image=(uintptr_t)GetModuleHandleW(NULL);
    bool ready=validate_115_bindings(image)&&install_patch_table(gates_115+sizeof gates_115/sizeof *gates_115-2,2);
-   api->Log("115 shared NPC/pie lifecycle gates: %s",ready?"installed":"unavailable");
-   if(!ready){rejected=true;return;}
+   if(!ready){api->Log("NPC Control: shared NPC/pie lifecycle gates unavailable.");rejected=true;return;}
   }
  }
  if(installed){deselect_rescued_hvt();return;}if(!startup_enabled||rejected)return;
  if(!install()){rejected=true;log_message("ControlHVTs v0.4.8: disabled: unsupported executable, allocation failure, or hook conflict.");return;}
- installed=true;log_message("ControlHVTs v0.4.8 by Rake5000: installed; HVT and civilian control, native vault routes, civilian cuffs, cuff-dependent enemy capture.");
+ installed=true;
 }
 static float normalize_control_distance(float value){
  if(!isfinite(value))return 10.0f;
@@ -1096,39 +909,13 @@ static const R5K_ResettableSettingsModule settings_module={
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;api=loader;
  if(!api||api->apiVersion<3)return 1;
- unsigned version=api->GetGameVersion?api->GetGameVersion():112;
- if(version!=112&&version!=113&&version!=114&&version!=115)return 1;
- layout=version==115?&layout_115:version==114?&layout_114:version==113?&layout_113:&layout_112;
- // Symtest resolves symbols from the private executable but does not execute
- // live frame callbacks. Check the relative symbol layout at initialization;
- // verify the actual loaded PE and every instruction guard before patching.
- if(layout->version>=113){
-  uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
-  uintptr_t find=version<115?(uintptr_t)api->ResolveSymbol("AI::BehaviorManager::FindBehavior"):0;
-  uintptr_t update=(uintptr_t)api->ResolveSymbol("Human_Server::Update");
-  uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
-  if(version==114&&stop>=0x286b40&&find==stop-0x286b40+0x285490&&
-     update==stop-0x286b40+0x2a6990&&send==stop-0x286b40+0x2ac0c0){
-   layout=&layout_114_b;
-   if(!validate_114_b_bindings(stop-0x286b40,true)){
-    api->Log("NPC Control: 114-B native contract mismatch.");
-    return 6;
-   }
-  }
-  if(version==115){
-   if(stop<0x2aca10||update!=stop-0x2aca10+0x2d3cc0||send!=stop-0x2aca10+0x2da140||!validate_115_bindings(stop-0x2aca10)){
-    api->Log("NPC Control: 115 native contract mismatch.");return 6;
-   }
-  }else{
-  unsigned stop_rva=layout==&layout_114_b?0x286b40:version==114?0x296760:0x295fd0;
-  if(!stop||stop<stop_rva||find!=stop-stop_rva+(layout==&layout_114_b?0x285490:version==114?0x293610:0x292e80)||update!=stop-stop_rva+(layout==&layout_114_b?0x2a6990:version==114?0x2be2e0:0x2bdb40)||send!=stop-stop_rva+(layout==&layout_114_b?0x2ac0c0:version==114?0x2c5080:0x2c48e0)){
-   api->Log("NPC Control: 1.%u symbol layout mismatch.",version-100);
-   return 6;
-  }
-  }
-  native_stop_activity_113=(stop_activity_fn)stop;
-  native_send_waypoints_113=(void(*)(void*))send;
+ if(!api->GetGameVersion||api->GetGameVersion()!=115)return 1;
+ uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
+ uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
+ if(stop<0x2aca10||send!=stop-0x2aca10+0x2da140||!validate_115_bindings(stop-0x2aca10)){
+  api->Log("NPC Control: 115 native contract mismatch.");return 6;
  }
+ native_send_waypoints_113=(void(*)(void*))send;
  client_slot=(uintptr_t)api->ResolveSymbol("g_pGameClient");
  server_slot=(uintptr_t)api->ResolveSymbol("g_pGameServer");
  input_slot=(uintptr_t)api->ResolveSymbol("g_pGameInput");
@@ -1204,14 +991,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  option.value=&limit_retention;
  if(api->AddOption(&option)!=DK2ML_OK)return 2;
  if(api->PublishInterface("Rake5000.Settings.ControlHVTs",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 2;
- const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","Human_Server::CleanupForInactive","ActionWP_Client::GetDefaultAction","Human_Server::CmdEvacuate","Human_Client::StartPathEdit"};
- DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,inactive_pre,default_action_pre,evacuate_pre,path_edit_pre_114_b};
- DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL,NULL,NULL};
+ const char *names[]={"Human_Server::Update","AI::BrainNPC::Think","Human_Server::CmdFollowToggle","Human_Server::OnPlayerRequestedWaypointCreation","Human_Server::Init","Human_Server::Net_ReceiveEvent","ActionWP_Client::GetDefaultAction","Human_Server::CmdEvacuate","Human_Client::StartPathEdit"};
+ DK2ML_PreFn callbacks[]={update_pre,npc_pre,follow_pre,player_action_pre,human_init_pre,receive_pre,default_action_pre,evacuate_pre,path_edit_pre_114_b};
+ DK2ML_PostFn posts[]={NULL,NULL,NULL,NULL,human_init_post,NULL,NULL,NULL,NULL};
  for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++){
-  // CleanupForInactive is inlined on 1.13; release is performed at the
-  // validated rescue type assignment and the existing Update callback.
-  if(layout->version>=113&&layout!=&layout_114_b&&i==6)continue;
-  if(i>=8&&!modern_hostage_layout())continue;
   void *target=api->ResolveSymbol(names[i]);
   if(!target){
    api->Log("NPC Control: could not resolve %s.",names[i]);
@@ -1222,7 +1005,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  native_vip_trigger=(void (*)(void))api->ResolveSymbol("Trigger_VipRescued");
  human_list=(uintptr_t)api->ResolveSymbol("Human_Server::typeList");
  native_stop=(stop_fn)api->ResolveSymbol("AI::sGoto::StopMoving");
- native_find_behavior=layout==&layout_115?find_behavior_115:(find_behavior_fn)api->ResolveSymbol("AI::BehaviorManager::FindBehavior");
+ native_find_behavior=find_behavior_115;
  native_eye_fill=(eye_fill_fn)api->ResolveSymbol("sEye::Fill");
  native_could_see=(could_see_fn)api->ResolveSymbol("CouldHumanSeeHuman");
  native_line_of_sight=(line_of_sight_fn)api->ResolveSymbol("GameCommon::HasLineOfSight");
@@ -1230,17 +1013,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  if(!native_vip_trigger||!human_list||!native_stop||!native_find_behavior||!native_eye_fill||!native_could_see||!native_line_of_sight||!native_change_selection)return 6;
  civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
- if((startup_enabled||layout==&layout_115)&&api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
- api->Log("ControlHVTs v0.4.8 by Rake5000 ready; startup enabled=%d; setting changes require restart",enabled);
- if(layout==&layout_115){
-  if(startup_enabled)api->Log("NPC Control: 115 native guards and nine safe hooks ready.");
-  else api->Log("NPC Control: 115 native guards ready; NPC control disabled at startup.");
- }else if(layout==&layout_114_b){
-  // Preserve the established offline deployment readiness contract for the
-  // original nine hooks. Report the extra path-edit hook separately.
-  api->Log("NPC Control: 114-B native guards and nine safe hooks ready.");
-  api->Log("NPC Control: 114-B additional path-edit hook ready.");
- }
- else if(layout->version>=113)api->Log("NPC Control: 1.%u symbol bindings and seven safe hooks ready; native guards deferred to frame.",version-100);
+ if(api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;
+ if(startup_enabled)api->Log("NPC Control: 115 native guards and nine safe hooks ready.");
  return 0;
 }

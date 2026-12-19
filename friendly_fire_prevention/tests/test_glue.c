@@ -24,7 +24,7 @@ static unsigned char *fixture_image;
 static bool fixture_wrong_anchor;
 static const void *unreadable_address;
 static void *fixture_resolve(const char *name){
- (void)name;return fixture_image+0x187f70+(fixture_wrong_anchor?1:0);
+ (void)name;return fixture_image+(!strcmp(name,"g_pGameClient")?0x10ec2b0:!strcmp(name,"g_pGameServer")?0x10ee298:!strcmp(name,"g_pGameInput")?0x10c1d40:0x19ed10+(fixture_wrong_anchor?1:0));
 }
 BOOL ReadProcessMemory(HANDLE p,const void *src,void *dst,SIZE_T n,SIZE_T *got) {
  (void)p;if(!src||!dst||src==unreadable_address)return 0;memcpy(dst,src,n);if(got)*got=n;return 1;
@@ -136,13 +136,13 @@ static bool fixture_teammate_lane(void *proxy,uint64_t endpoint,float margin,boo
  (void)endpoint;(void)margin;(void)extra;
  return i32(proxy,0x138)==0;
 }
-static void test_moving_ready_requests(bool build_b){
+static void test_moving_ready_requests(void){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},weapon[0x60]={0},
   teammate[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
  unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
  server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
  native_lane=fixture_teammate_lane;
- game_113=true;game_114_b=build_b;module_enabled=true;
+module_enabled=true;
  reset_runtime_holds();
  putint(human,0x10,2);putint(teammate,0x10,3);
  putptr(server,0x2e8+2*8,human);putptr(server,0x2e8+3*8,teammate);
@@ -154,13 +154,7 @@ static void test_moving_ready_requests(bool build_b){
  memcpy(target+0x6c,&far,4);putptr(shot,0,target);
  putint(weapon,0x2c,3);
  putint(weapon,0x28,2);
- DK2ML_Regs ready={.rcx=(uintptr_t)(build_b?weapon:human)};
- if(build_b){
-  assert(ready_owner_114_b(weapon)==human);
-  putint(weapon,0x28,3);assert(!ready_owner_114_b(weapon));putint(weapon,0x28,2);
-  putint(human,0x10,4);assert(!ready_owner_114_b(weapon));putint(human,0x10,2);
-  putptr(human,0x1398,NULL);assert(!ready_owner_114_b(weapon));putptr(human,0x1398,weapon);
- }
+ DK2ML_Regs ready={.rcx=(uintptr_t)human};
  assert(refresh_idle_hold(human,brain,weapon,1000));
  for(int t=1100;t<=2100;t+=100){
   putint(server,8,t);
@@ -175,25 +169,9 @@ static void test_moving_ready_requests(bool build_b){
  shoot_post(&shoot,NULL);
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
  reset_runtime_holds();
- game_113=game_114_b=false;native_lane=NULL;
+native_lane=NULL;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;
- printf("FFP %s moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).\n",build_b?"114-B":"1.13");
-}
-static uint32_t version_114_b(void){return 114;}
-static void test_radius_114_b(void){
- unsigned char *image=calloc(1,0x7e4aac);assert(image);
- static const unsigned char load[]={0xf3,0x0f,0x10,0x05,0x0e,0x31,0x56,0x00};
- float stock=0.7f;
- memcpy(image+0x7e4aa8,&stock,4);memcpy(image+0x281992,load,sizeof load);
- DK2ML_API fixture={.GetGameVersion=version_114_b};api=&fixture;
- game_image=image;game_113=game_114=game_114_b=true;
- assert(prepare_radius_sites()==1);
- assert(radius_sites[0].address==image+0x281992);
- image[0x281996]^=1;assert(!prepare_radius_sites());image[0x281996]^=1;
- stock=0.9f;memcpy(image+0x7e4aa8,&stock,4);assert(!prepare_radius_sites());
- memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
- game_113=game_114=game_114_b=false;free(image);
- puts("FFP 114-B outlined radius operand: PASS (one runtime site, stock value and displacement guards).");
+ puts("FFP 115 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
 }
 static bool fixture_opaque_wall;
 static int fixture_filter(void *entity,uint32_t flags,void *userdata) {
@@ -215,7 +193,7 @@ static void test_hvt_shot_and_ready(void){
  unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
  server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
  native_lane=fixture_lane;
- game_113=game_114=game_114_b=true;
+
  reset_runtime_holds();
  float health=100, two=2, ten=10;
  memcpy(hvt+0x28,&health,4);memcpy(target+0x28,&health,4);
@@ -227,18 +205,9 @@ static void test_hvt_shot_and_ready(void){
  putptr(server,0x2e8+3*8,hvt);putptr(server,0x2e8+4*8,target);
  putptr(shot,0,target);putint(shot,0x28,2);
 
- DK2ML_Regs think={.rcx=(uintptr_t)brain},ready={.rcx=(uintptr_t)weapon},
+ DK2ML_Regs think={.rcx=(uintptr_t)brain},ready={.rcx=(uintptr_t)human},
   shoot={.rcx=(uintptr_t)human,.rdx=(uintptr_t)shot};
  assert(think_pre(&think,NULL)==DK2ML_CALL_ORIGINAL);
- uint64_t stack[1]={(uintptr_t)game_image+IDLE_CALL_113+5};
- DK2ML_Regs reload={.rcx=(uintptr_t)human,.stack=stack};
- game_114=game_114_b=false;
- assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==(uintptr_t)brain);
- reload.rdx=1;
- assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
- reload.rdx=0;stack[0]++;
- assert(idle_reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL&&reload.scratch[0]==0);
- game_114=game_114_b=true;
  assert(!find_blocker_mode(human,shot,LANE_IDLE));
  for(unsigned captive=0;captive<=2;captive++){
   hvt[0x151e]=captive!=0;
@@ -272,11 +241,11 @@ static void test_hvt_shot_and_ready(void){
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
  shoot_post(&shoot,NULL);
  fixture_opaque_wall=false;
- shot[0x53]=1; /* A manual target retains native behavior. */
+ shot[0x4b]=1; /* A manual target retains native behavior. */
  assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL);
  shoot_post(&shoot,NULL);
  think_post(&think,NULL);
- game_113=game_114=game_114_b=false;
+
  world_slot=NULL;native_raycast=NULL;native_filter_humans=NULL;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;native_lane=NULL;
  puts("HVT shot and readiness: PASS (standing and crouched, surrendered and cuffed, direct and indirect lanes, solid wall, manual).");
@@ -284,7 +253,7 @@ static void test_hvt_shot_and_ready(void){
 static void test_hvt_bullet_filter(void) {
  unsigned char image[1]={0},hit[0x1558]={0},definition[0x400]={0},vtable[16]={0};
  game_image=image;
- putptr(vtable,8,(void *)((uintptr_t)game_image+0x292bd0));
+ putptr(vtable,8,(void *)((uintptr_t)game_image+0x2ce0e0));
  putptr(hit,0,vtable);
  putptr(hit,0x20,definition);
  putint(hit,0x138,1);
@@ -313,31 +282,29 @@ static void test_radius_115(void){
  memcpy(image+0x2a7389,code,sizeof code);
  float stock=.7f;memcpy(image+0x892428,&stock,4);
  DK2ML_API fixture={.GetGameVersion=version_115};api=&fixture;
- game_image=image;game_113=game_115=true;
+ game_image=image;
  assert(prepare_radius_sites()==1&&radius_sites[0].address==image+0x2a7389);
  image[0x2a738d]^=1;assert(!prepare_radius_sites());image[0x2a738d]^=1;
  stock=.9f;memcpy(image+0x892428,&stock,4);assert(!prepare_radius_sites());
  memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
- game_113=game_115=false;free(image);
+free(image);
 }
 int main(void) {
  test_radius_115();
  test_settings_location();
  test_reload_lifetime();
- test_radius_114_b();
  test_hvt_bullet_filter();
  test_hvt_shot_and_ready();
- test_moving_ready_requests(false);
- test_moving_ready_requests(true);
- /* Changed timestamp/size remain compatible; wrong image/architecture do not. */
+ test_moving_ready_requests();
+ /* Exact 115 identity, including the executable timestamp and mapped size. */
  unsigned char image_fixture[4096]={0};fixture_image=image_fixture;
  IMAGE_DOS_HEADER *dos=(void*)image_fixture;dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=128;
  IMAGE_NT_HEADERS64 *nt=(void*)(image_fixture+128);nt->Signature=IMAGE_NT_SIGNATURE;
  nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
- nt->FileHeader.TimeDateStamp=123;nt->OptionalHeader.SizeOfImage=0x2000000;
- DK2ML_API compatibility_api={0};compatibility_api.ResolveSymbol=fixture_resolve;api=&compatibility_api;
+ nt->FileHeader.TimeDateStamp=0x6b212e63;nt->OptionalHeader.SizeOfImage=0x155d000;
+ DK2ML_API compatibility_api={0};compatibility_api.ResolveSymbol=fixture_resolve;compatibility_api.GetGameVersion=version_115;api=&compatibility_api;
  assert(check_game_build());
- nt->FileHeader.TimeDateStamp=987;nt->OptionalHeader.SizeOfImage=0x3000000;assert(check_game_build());
+ nt->FileHeader.TimeDateStamp++;assert(!check_game_build());nt->FileHeader.TimeDateStamp--;
  fixture_wrong_anchor=true;assert(!check_game_build());fixture_wrong_anchor=false;
  nt->FileHeader.Machine=0;assert(!check_game_build());
  nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;nt->Signature=0;assert(!check_game_build());

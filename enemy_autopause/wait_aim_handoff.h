@@ -241,12 +241,11 @@ static void wait_aim_init(void) {
     void *aim=api->ResolveSymbol("Human_Server::CmdAimInDirection");
     void *orientation=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
     void *release=api->ResolveSymbol("ActionWP_Server::DisableGoCode");
-    static const unsigned char fallback_branch[]={0xf6,0x83,0xfc,0x01,0,0,0x14};
     static const unsigned char fallback_115[]={0x41,0xf6,0x86,0xfc,0x01,0,0,0x14};
-    if ((uintptr_t)timer!=wait_pie_image+(wait_pie_115?0x2c2380:0x298b10) || (uintptr_t)owner!=wait_pie_image+(wait_pie_115?0x2bcef0:0x294ad0) ||
-        (uintptr_t)direction!=wait_pie_image+(wait_pie_115?0x205100:0x1e7ba0) || (uintptr_t)aim!=wait_pie_image+(wait_pie_115?0x2dcbe0:0x2aed20) ||
-        (uintptr_t)orientation!=wait_pie_image+(wait_pie_115?0x2d6ff0:0x2a8fe0) || (uintptr_t)release!=wait_pie_image+(wait_pie_115?0x2c2490:0x298c50) ||
-        (wait_pie_115?memcmp((void *)(wait_pie_image+0x2d7773),fallback_115,sizeof fallback_115):memcmp((void *)(wait_pie_image+0x2a97d4),fallback_branch,sizeof fallback_branch)) ||
+    if ((uintptr_t)timer!=wait_pie_image+(0x2c2380) || (uintptr_t)owner!=wait_pie_image+(0x2bcef0) ||
+        (uintptr_t)direction!=wait_pie_image+(0x205100) || (uintptr_t)aim!=wait_pie_image+(0x2dcbe0) ||
+        (uintptr_t)orientation!=wait_pie_image+(0x2d6ff0) || (uintptr_t)release!=wait_pie_image+(0x2c2490) ||
+        (memcmp((void *)(wait_pie_image+0x2d7773),fallback_115,sizeof fallback_115)) ||
         w_clear!=0x50 ||
         api->GetFieldOffset("Human_Server","m_moveFlags")!=WAIT_MOVE_FLAGS ||
         api->GetFieldOffset("Human_Server","m_lookLockOwner")!=WAIT_LOOK_OWNER ||
@@ -272,7 +271,7 @@ static void wait_aim_init(void) {
                    api->EnableHook(orientation)==DK2ML_OK &&
                    api->CreateSafeHook(release,wait_aim_release_pre,wait_aim_release_post,NULL)==DK2ML_OK &&
                    api->EnableHook(release)==DK2ML_OK;
-    api->Log("Wait for Clear: pie aim handoff %s",wait_aim_ready?"ready":"unavailable");
+    if(!wait_aim_ready)api->Log("Wait for Clear: pie aim handoff hook installation failed.");
 }
 #else
 static void wait_aim_init(void) {}

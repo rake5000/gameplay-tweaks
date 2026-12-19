@@ -15,6 +15,17 @@ void gameplay_contact_toggle_notice(const char *message) { (void)message; }
 #include <stdlib.h>
 #include <stdio.h>
 
+static void fixture_projectile_pre(DK2ML_Regs *regs) {
+    uintptr_t grenade=regs->rcx;
+    uint64_t stack[8]={0};
+    grenade_launch_return=0x1234;
+    stack[0]=grenade_launch_return;
+    stack[5]=grenade+0x40;stack[7]=grenade+0x50;
+    DK2ML_Regs native={.rdx=U(grenade,0x28),.stack=stack};
+    projectile_pre(&native,NULL);
+    memcpy(regs->scratch,native.scratch,sizeof regs->scratch);
+}
+
 static uintptr_t human_table[]={0,456}, server_action_table[]={0,789};
 
 static void init_entity_types(uintptr_t human,uintptr_t action) {
@@ -187,13 +198,6 @@ static void test_throw_mode_migration(void) {
 }
 static float test_item_width(void){return 426.0f;}
 static int test_picked_mode;
-static bool test_combo_legacy(const char *label,int *selected,bool (*getter)(void *,int,const char **),void *data,int count,int height){
-    assert(!strcmp(label,"Throw mode###throw_mode")&&count==3&&height==-1);
-    const char *name=NULL;
-    for(int i=0;i<3;i++){assert(getter(data,i,&name));assert(!strcmp(name,throw_modes[i]));}
-    assert(!getter(data,-1,&name)&&!getter(data,3,&name));
-    *selected=test_picked_mode;return true;
-}
 static bool test_combo_array(const char *label,int *selected,const char *const *items,int count,int height){
     assert(!strcmp(label,"Throw mode###throw_mode")&&count==3&&height==-1);
     for(int i=0;i<3;i++)assert(!strcmp(items[i],throw_modes[i]));
@@ -205,7 +209,7 @@ static void test_throw_dropdown(void){
     gt_calc_item_width=NULL;assert(gt_binding_control_width()==250.0f);
     wchar_t dir[MAX_PATH];
     assert(GetTempPathW(MAX_PATH,dir)&&GetTempFileNameW(dir,L"gtd",0,config));
-    throw_combo_legacy=test_combo_legacy;throw_combo_array=NULL;
+    throw_combo_array=test_combo_array;
     enabled=true;throw_mode=THROW_MODE_SMART;
     test_picked_mode=THROW_MODE_STATIONARY;draw_throw_mode();
     assert(throw_mode==THROW_MODE_STATIONARY&&load_throw_mode(config)==THROW_MODE_STATIONARY);
@@ -214,9 +218,9 @@ static void test_throw_dropdown(void){
     enabled=false;test_picked_mode=THROW_MODE_SMART;draw_throw_mode();
     assert(throw_mode==THROW_MODE_MOVING&&load_throw_mode(config)==THROW_MODE_MOVING);
     assert(DeleteFileW(config));config[0]=0;
-    throw_combo_legacy=NULL;throw_combo_array=NULL;
+    throw_combo_array=NULL;
     enabled=true;throw_mode=THROW_MODE_SMART;
-    puts("PASS: throw dropdown choices, both native UI signatures, persistence and disabled gating");
+    puts("PASS: throw dropdown choices, current native UI signature, persistence and disabled gating");
 }
 static void test_throw_settings(void) {
     assert(enabled && throw_mode==THROW_MODE_SMART && !wait_for_detonation && throw_hotkey.key=='F' && throw_hotkey.modifiers==GT_ALT);
@@ -419,7 +423,6 @@ static void test_detached_throw(void) {
     V(command(h,2),0x1c)=V(a,0x150);
     DK2ML_Regs start={.rcx=a},move={.rcx=h},cmd={.rcx=h,.rdx=command(h,2)},release={.rcx=item};
     enabled=true;throw_mode=THROW_MODE_MOVING;wait_for_detonation=false;
-    path_replacement_supported=true;
     grenade_action_pre(&start,NULL);
     U(a,0x188)=1;U(h,0x1218)=5;
     action_post(&start,NULL);
@@ -436,7 +439,6 @@ static void test_detached_throw(void) {
     assert(throw_life(tracked)==LIFE_DETACHED && find_throw(h)==tracked);
     /* Do not accept cancellation, conflicting waypoints, stale items,
        modified grenade commands, additional commands or older builds. */
-    path_replacement_supported=false;assert(!find_throw(h));path_replacement_supported=true;
     U(h,0x1218)=5;assert(!find_throw(h));U(h,0x1218)=7;assert(!find_throw(h));U(h,0x1218)=6;
     U(h,0x1538)=1;assert(!find_throw(h));U(h,0x1538)=0;
     U(h,0x180)=0;assert(!find_throw(h));U(h,0x180)=34;
@@ -464,7 +466,7 @@ static void test_detached_throw(void) {
     movement_post(&move,NULL);
     U(h,0x121c)=5;assert(!find_throw(h));
     assert(U(h,0x1218)==6 && U(a,0x170)==3 && U(a,0x13c)==ACTION_THROW);
-    memset(throws,0,sizeof throws);server_slot=NULL;path_replacement_supported=false;
+    memset(throws,0,sizeof throws);server_slot=NULL;
     free((void *)h);free((void *)a);free((void *)server);free((void *)item);
     puts("PASS: detached native throw after path replacement, release, restore, queue and cancellation guards");
 }
@@ -506,15 +508,15 @@ int main(void) {
     V(h,0x6c)=(Vec3){0};
     V(a,0x144)=(Vec3){0,1,1};
     throw_mode=THROW_MODE_STATIONARY;
-    action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT)); // No walking; skip wait.
+    begin_throw(&action_regs,false);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_NO_MOVEMENT)); // No walking; skip wait.
     throw_mode=THROW_MODE_MOVING;
-    action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && !(action_regs.scratch[3]&START_NO_MOVEMENT) && (action_regs.scratch[3]&START_ANGLED));
+    begin_throw(&action_regs,false);assert(action_regs.scratch[0]==h && !(action_regs.scratch[3]&START_NO_MOVEMENT) && (action_regs.scratch[3]&START_ANGLED));
     assert(throw_geometry(V(a,0x178),V(a,0x144),V(a,0x150))==THROW_ANGLED);
     assert(!throw_exclusion(h,a));
     assert(geometry_exclusion(V(a,0x178),V(a,0x144),V(a,0x150)));
     V(a,0x144)=(Vec3){0,1,0};assert(!throw_exclusion(h,a));
     V(a,0x144)=(Vec3){1,1,0};assert(!throw_exclusion(h,a));
-    U(h,0x1fc)=STAND;action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
+    U(h,0x1fc)=STAND;begin_throw(&action_regs,false);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
     // Modern collision dispatches ActionGrenade after setting the stop bit.
     DK2ML_Regs collision={.rcx=h,.rdx=a};
     grenade_action_pre(&action_regs,NULL);assert(action_regs.scratch[0]==h && (action_regs.scratch[3]&START_STATIONARY) && !(action_regs.scratch[3]&START_NO_MOVEMENT));
@@ -547,8 +549,8 @@ int main(void) {
     uintptr_t clips[]={walk,throw_clip};
     U(client,0x10)=1;P(client,0x178)=manager;
     P(manager,0x6c48)=(uintptr_t)clips;U(manager,0x6c50)=2;
-    P(walk,0)=(uintptr_t)"walk_weaponless";P(walk,0x18)=1;
-    P(throw_clip,0)=(uintptr_t)"grenade_throw_top_right";
+    strcpy((char *)walk,"walk_weaponless");P(walk,0x40)=1;
+    strcpy((char *)throw_clip,"grenade_throw_top_right");
     DK2ML_Regs client_regs={0},blend_regs={0};
     client_regs.rcx=client;blend_regs.rcx=manager;
     strcpy((char *)(client+0x100c),"walk_b");
@@ -557,13 +559,7 @@ int main(void) {
     strcpy((char *)(client+0x100c),"walk_low");
     blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
     blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
-    inline_clip_names=true;clip_mask_offset=0x40;clip_additive_offset=0x78;
-    memset((void *)walk,0,0x80);memset((void *)throw_clip,0,0x80);
-    strcpy((char *)walk,"walk_weaponless");P(walk,0x40)=1;
-    strcpy((char *)throw_clip,"grenade_throw_top_right");
-    blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
-    blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
-    /* Exact native 114-B crouch gait and masked locomotion clip,
+    /* Exact native 1.15 crouch gait and masked locomotion clip,
        observed together with the unmasked grenade clip. */
     strcpy((char *)(client+0x100c),"walk_crouch");
     blend_pre(&blend_regs,NULL);assert(clips[0]==walk); // Mismatched standing clip.
@@ -585,7 +581,7 @@ int main(void) {
     Vec3 origin=V(cmd_regs.rdx,0x10);
     assert(origin.x==2 && origin.y==1.5f && origin.z==0.25f && V(cmd_regs.rdx,0x1c).x==5);
     V(h,0x6c)=(Vec3){3,0.75f,0.5f};V(item,0x40)=origin;V(item,0x50)=V(cmd_regs.rdx,0x1c);
-    release_pre(&release_regs,NULL);release_pre(&release_regs,NULL);
+    fixture_projectile_pre(&release_regs);fixture_projectile_pre(&release_regs);
     assert(V(item,0x40).x==3 && V(item,0x40).y==1.75f &&
            V(item,0x40).z==0.5f && V(item,0x50).x==5);
     assert(grenade_action_pre(&finish_regs,NULL)==DK2ML_SKIP_ORIGINAL && finish_regs.rax==0);
@@ -891,7 +887,7 @@ int main(void) {
     V(h,0x6c)=(Vec3){0};V(item,0x40)=(Vec3){0,1,0};
     V(item,0x50)=(Vec3){20,0,0};
     enabled=false;
-    release_pre(&release_regs,NULL);
+    fixture_projectile_pre(&release_regs);
     Vec3 landing=V(item,0x50);
     float miss=hypotf(landing.x-20.0f,landing.z);
     assert(miss>0.0f && miss<=1.2f && landing.y==0.0f);
@@ -910,11 +906,11 @@ int main(void) {
     assert(V(item,0x50).x==20.0f && V(item,0x50).z==0.0f);
     U(item,0x2c)=5;
     U(cmd_regs.rdx,0x64)=3;
-    release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
+    fixture_projectile_pre(&release_regs);assert(!release_regs.scratch[0]);
     U(cmd_regs.rdx,0x64)=0;V(item,0x40)=(Vec3){0,1,1};
-    release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
+    fixture_projectile_pre(&release_regs);assert(!release_regs.scratch[0]);
     V(item,0x40)=(Vec3){0,1,0};max_miss=0.0f;
-    release_pre(&release_regs,NULL);assert(!release_regs.scratch[0]);
+    fixture_projectile_pre(&release_regs);assert(!release_regs.scratch[0]);
     puts("PASS: removed go code, planned throw geometry, walking snapshot scope, animation blend, release, on-body and preplanned Run with native sprint handoff");
     puts("PASS: linear spread, independent standing spread, target restoration, door and corner exclusions");
 }

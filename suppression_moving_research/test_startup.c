@@ -48,8 +48,8 @@ static void fake_disable(void *a) {
 static void fake_move(void *a){(void)a;}
 static void setup(void) {
     static unsigned char *memory,*server;
-    if(!memory){memory=calloc(1,0x1003ae0);server=calloc(1,0x2e8+12000*8);assert(memory&&server);}
-    image=(uintptr_t)memory;PTR(image,0xff2838)=(uintptr_t)server;
+    if(!memory){memory=calloc(1,globals->server+sizeof(uintptr_t));server=calloc(1,0x2e8+12000*8);assert(memory&&server);}
+    image=(uintptr_t)memory;PTR(image,globals->server)=(uintptr_t)server;
     memset(server,0,0x2e8+12000*8);memset(human,0,sizeof human);memset(action,0,sizeof action);
     memset(next_action,0,sizeof next_action);memset(weapon,0,sizeof weapon);memset(sidearm,0,sizeof sidearm);memset(template,0,sizeof template);
     api=NULL;human_type=0x1234;human_vtable[1]=human_type;
@@ -112,83 +112,60 @@ static void equip_progress_and_cancellation(void) {
     fake_disable(action);collision_post(&collision,NULL);assert(!has_equip((uintptr_t)human,2));
     setup();tick();U32(human,0x1fc)=0x40;tick();assert(disabled==1); /* Sprint is a real cancellation. */
 }
-extern int run_suppression_orientation_bridge(void *actor,uint32_t native_count);
-extern int run_suppression_menu_bridge(void *actor,void *button_template);
-extern int run_suppression_menu_bridge_114_b(void *actor,void *button_template);
 static unsigned button_calls;
 static void *fake_button(void *button_template,void *def,int state,void *entry) {
     assert(button_template && U32(def,0)==SUPPRESSION && state==0);
     assert(U32(entry,8)==SIDEARM_SLOT);
     ++button_calls;return (void *)0x1234;
 }
-static void native_113_policy(void) {
+static void test_suppression_policy(void) {
     setup();tick();
-    assert(suppression_113_should_skip_orientation((uintptr_t)human));
-    assert(run_suppression_orientation_bridge(human,1)==1);
-    enabled=false;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
-    assert(run_suppression_orientation_bridge(human,1)==2);
-    assert(run_suppression_orientation_bridge(human,0)==1);
-    enabled=true;U32(human,0x1fc)=0x40;assert(!suppression_113_should_skip_orientation((uintptr_t)human));
+    DK2ML_Regs orientation={.rcx=(uintptr_t)human};
+    assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+    enabled=false;assert(orientation_pre(&orientation,NULL)==DK2ML_CALL_ORIGINAL);
+    enabled=true;U32(human,0x1fc)=0x40;assert(orientation_pre(&orientation,NULL)==DK2ML_CALL_ORIGINAL);
 
     uintptr_t saved_image=image;
     static unsigned char *mem,*client;
     static unsigned char client_h[0xe00],def[0x10c],gun[0x200];
     static uintptr_t vtable[2];
-    if(!mem){mem=calloc(1,SUPPRESSION_113_COUNT_RVA+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
-    image=(uintptr_t)mem;globals=&globals_113;
+    if(!mem){mem=calloc(1,0x10f4780+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    image=(uintptr_t)mem;
     client_human_type=0x4567;vtable[1]=client_human_type;PTR(client_h,0)=(uintptr_t)vtable;
     PTR(image,globals->client)=(uintptr_t)client;PTR(client,0x2e8+8)=(uintptr_t)client_h;
     U32(client_h,0x10)=1;U32(client_h,0x32c)=1;U32(client_h,0xd80)=SIDEARM_SLOT;
     PTR(client_h,0x430+SIDEARM_SLOT*0x58)=(uintptr_t)gun;
-    PTR(image,SUPPRESSION_113_DEFS_RVA)=(uintptr_t)def;U32(image,SUPPRESSION_113_COUNT_RVA)=1;
+    PTR(image,0x10f4778)=(uintptr_t)def;U32(image,0x10f4780)=1;
     U32(def,0)=SUPPRESSION;U32(def,0x34)=0;create_waypoint_button=fake_button;
     uintptr_t buttons[16]={0};uint32_t count=0;button_calls=0;
-    assert(suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    assert(suppression_append_button((uintptr_t)client_h,1,buttons,&count));
     assert(buttons[0]==0x1234 && count==1 && button_calls==1);
-    count=16;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
-    count=0;all_firearms=false;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
-    all_firearms=true;U32(client_h,0x32c)=0;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
-    U32(client_h,0x32c)=1;PTR(gun,0x198)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
-    PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_113_append_button((uintptr_t)client_h,1,buttons,&count));
+    count=16;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    count=0;all_firearms=false;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    all_firearms=true;U32(client_h,0x32c)=0;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    U32(client_h,0x32c)=1;PTR(gun,0x198)=1;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
     assert(count==0 && button_calls==1);
     U32(def,0x34)=0;
-    assert(run_suppression_menu_bridge(client_h,(void *)1)==1);
-    assert(button_calls==2);
-    all_firearms=false;
-    assert(run_suppression_menu_bridge(client_h,(void *)1)==2);
-    assert(button_calls==2);
-    all_firearms=true;
-    // New B stack and native fallback are independent of the older fixture.
-    game_114_b=true;globals=&globals_114_b;
-    PTR(image,globals->client)=(uintptr_t)client;
-    PTR(image,0x1042b18)=(uintptr_t)def;U32(image,0x1042b20)=1;
-    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==1);
-    assert(button_calls==3);
-    all_firearms=false;
-    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==3);
-    PTR(client_h,0x488)=(uintptr_t)gun;
-    assert(run_suppression_menu_bridge_114_b(client_h,(void*)1)==2);
-    assert(button_calls==3);
-    PTR(client_h,0x488)=0;all_firearms=true;game_114_b=false;
-    image=saved_image;globals=&globals_112;
+    image=saved_image;
 }
-static void native_113_edit_event(void) {
+static void test_edit_event(void) {
     setup();tick();
     uintptr_t a=(uintptr_t)action,h=(uintptr_t)human;
     DK2ML_Regs r={.rcx=a,.r8=0x16};
     editing_action=(uintptr_t)next_action;
-    assert(changed_event_pre_113(&r,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(changed_event_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
     assert(managed(a) && find_command(h,2) && !removed);
-    changed_event_post_113(&r,NULL);
+    changed_event_post(&r,NULL);
     assert(editing_action==(uintptr_t)next_action);
     r.r8=0x15;
-    assert(changed_event_pre_113(&r,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(changed_event_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);
     assert(!managed(a) && !find_command(h,2) && removed==1 && editing_action==a);
     DK2ML_Regs nested={.rcx=(uintptr_t)next_action,.r8=0x16};
-    changed_event_pre_113(&nested,NULL);changed_event_post_113(&nested,NULL);
+    changed_event_pre(&nested,NULL);changed_event_post(&nested,NULL);
     assert(editing_action==a);
     F32(a,0x150)=42;
-    changed_event_post_113(&r,NULL);
+    changed_event_post(&r,NULL);
     assert(editing_action==(uintptr_t)next_action);
     editing_action=0;
     tick();
@@ -196,28 +173,25 @@ static void native_113_edit_event(void) {
     assert(c && created==2 && F32(c,0x10)==42);
     tick();assert(created==2);
 }
-extern int run_suppression_collision_bridge(void *action,void *actor);
-static void native_113_collision_dispatch_test(void) {
-    setup();game_113=true;
-    suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
-    assert(run_suppression_collision_bridge(action,human)==1);
+static void test_collision_dispatch(void) {
+    setup();
+    assert(suppression_collision_dispatch((uintptr_t)action,(uintptr_t)human));
     assert(managed((uintptr_t)action) && find_command((uintptr_t)human,2) && created==1);
     assert(!(U32(human,0x1fc)&1));
     tick();assert(created==1);
 
-    setup();suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
+    setup();
     U32(action,0x168)=SIDEARM_SLOT;PTR(human,0x1398)=(uintptr_t)sidearm;
-    assert(run_suppression_collision_bridge(action,human)==1);
+    assert(suppression_collision_dispatch((uintptr_t)action,(uintptr_t)human));
     assert(U32(find_command((uintptr_t)human,2),0x58)==SIDEARM_SLOT);
 
-    setup();suppression_113_collision_server_slot=(uintptr_t *)(image+globals->server);
+    setup();
     enabled=false;
-    assert(run_suppression_collision_bridge(action,human)==2 && !created);
+    assert(!suppression_collision_dispatch((uintptr_t)action,(uintptr_t)human) && !created);
     enabled=true;U32(action,0x174)=5;
-    assert(run_suppression_collision_bridge(action,human)==2 && !created);
+    assert(!suppression_collision_dispatch((uintptr_t)action,(uintptr_t)human) && !created);
     U32(action,0x174)=0;U32(action,0x13c)=6;
-    assert(run_suppression_collision_bridge(action,human)==2 && !created);
-    game_113=false;
+    assert(!suppression_collision_dispatch((uintptr_t)action,(uintptr_t)human) && !created);
 }
 static unsigned arc_calls;
 static uintptr_t arc_expected_owner,arc_expected_target;
@@ -234,11 +208,11 @@ static void active_arc_rendering(void) {
     static unsigned char actor[0xe00],wp[0x300],target[0x100],gun[0x200],copy[8192];
     static unsigned char *mem,*client;
     static uintptr_t av[2],wv[2];
-    if(!mem){mem=calloc(1,0x1065900);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
-    uintptr_t saved_image=image;const SuppressionGlobals *saved_globals=globals;
+    if(!mem){mem=calloc(1,globals->client+sizeof(uintptr_t));client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    uintptr_t saved_image=image;
     unsigned char *saved_copy=preview_copy;
     void (*saved_function)(void *,void *,void *)=preview_function;
-    image=(uintptr_t)mem;globals=&globals_113;preview_copy=copy;preview_function=fake_arc_preview;
+    image=(uintptr_t)mem;preview_copy=copy;preview_function=fake_arc_preview;
     client_human_type=0x4567;client_action_type=0x5678;av[1]=client_human_type;wv[1]=client_action_type;
     PTR(actor,0)=(uintptr_t)av;PTR(wp,0)=(uintptr_t)wv;
     PTR(image,globals->client)=(uintptr_t)client;
@@ -264,7 +238,7 @@ static void active_arc_rendering(void) {
     U32(wp,0x224)=0;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);
     assert(arc_calls==4 && *(uint8_t *)(wp+0x268)==1 && !active_arcs[2].action);
     U32(wp,0x224)=2;enabled=false;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==4);
-    enabled=true;image=saved_image;globals=saved_globals;preview_copy=saved_copy;preview_function=saved_function;
+    enabled=true;image=saved_image;preview_copy=saved_copy;preview_function=saved_function;
 }
 static void stepped_settings(void) {
     minimum_distance=1.26f;aim_radius=0.15f;suppression_fire_rate=24.6f;
@@ -310,7 +284,7 @@ static void check_fire_rate(uint32_t category,uint32_t name,uint16_t capacity,bo
     assert(U32(weapon,0x38)==(exempt?70u:200u));
 }
 static void machine_gun_rate_exemption(void) {
-    setup();globals=&globals_112;
+    setup();
     mg_exemption_available=true;suppression_fire_rate=5.0f;
     firing_human=(uintptr_t)human;U32(action,0x188)=ACTIVE;
     const char *const categories[]={"lmg","uslmg","opforlmg","gpmg","AfrLMG"};
@@ -420,9 +394,8 @@ static void machine_gun_rate_exemption(void) {
     puts("PASS: 40-round capacity threshold, handheld MG categories, 38 exact rifle IDs, mounted/ordinary exclusions and normal fire unchanged");
 }
 static void area_shot_radius(void) {
-    for(unsigned version=112;version<=114;version++) {
+    {
         setup();
-        game_114=version==114;
         tick();
         uintptr_t h=(uintptr_t)human;
         uintptr_t command=find_command(h,2);
@@ -432,8 +405,8 @@ static void area_shot_radius(void) {
         assert(area_pre(&area,NULL)==DK2ML_CALL_ORIGINAL && firing_human==h);
 
         unsigned char target[0xe0]={0};
-        size_t flag=version==114?0x53:0x4b;
-        size_t other_flag=version==114?0x4b:0x53;
+        size_t flag=0x4b;
+        size_t other_flag=0x53;
         F32(target,0x10)=10.0f;
         F32(target,0x14)=20.0f;
         F32(target,0x38)=0.4f;
@@ -459,30 +432,28 @@ static void area_shot_radius(void) {
         target[flag]=2;
         assert(shot_pre(&shot,NULL)==DK2ML_CALL_ORIGINAL && F32(target,0x38)==0.4f);
     }
-    game_114=false;
     aim_radius=0.2f;
     puts("Native area-shot target: PASS (0.1m and 0.9m, other fields preserved, original radius restored).");
 }
 
-static void shared_114_b_waypoint_edit(void) {
+static void test_shared_waypoint_edit(void) {
     setup();
+    unsigned before_pre=clear_edit_pre_calls,before_post=clear_edit_post_calls;
     uintptr_t waypoint=(uintptr_t)action;
     U32(waypoint,0x13c)=7;
     editing_action=(uintptr_t)next_action;
     DK2ML_Regs regs={.rcx=waypoint};
-    game_114_b=true;
     assert(changed_action_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);
     assert(regs.scratch[0]==(uintptr_t)next_action && regs.scratch[2]==waypoint);
     changed_action_post(&regs,NULL);
     assert(editing_action==(uintptr_t)next_action);
-    assert(clear_edit_pre_calls==1 && clear_edit_post_calls==1);
-    game_114_b=false;
-    regs=(DK2ML_Regs){.rcx=waypoint};
-    changed_action_pre(&regs,NULL);
-    changed_action_post(&regs,NULL);
-    assert(clear_edit_pre_calls==1 && clear_edit_post_calls==1);
+    assert(clear_edit_pre_calls==before_pre+1 && clear_edit_post_calls==before_post+1);
+    regs=(DK2ML_Regs){.rcx=waypoint,.r8=0x16};
+    changed_event_pre(&regs,NULL);
+    changed_event_post(&regs,NULL);
+    assert(clear_edit_pre_calls==before_pre+1 && clear_edit_post_calls==before_post+1);
     editing_action=0;
-    puts("114-B waypoint edits reach both suppression and automatic hold tracking through one hook");
+    puts("115 waypoint edits reach both suppression and automatic hold tracking through one hook");
 }
 
 static void preview_contract_115(void){
@@ -502,8 +473,8 @@ int main(void) {
     area_shot_radius();
     stepped_settings();active_arc_rendering();
     
-    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();native_113_policy();native_113_edit_event();native_113_collision_dispatch_test();
-    shared_114_b_waypoint_edit();
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();test_suppression_policy();test_edit_event();test_collision_dispatch();
+    test_shared_waypoint_edit();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
 }

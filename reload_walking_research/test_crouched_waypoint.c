@@ -2,7 +2,6 @@
 #include <stdbool.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 static bool gameplay_is_115(const DK2ML_API *api) { (void)api; return false; }
-static bool gameplay_is_114_b(const DK2ML_API *api) { (void)api; return true; }
 static bool install_test_hook(const DK2ML_API *api,DK2ML_PreFn pre,DK2ML_PostFn post) {
     (void)api; (void)pre; (void)post; return true;
 }
@@ -79,8 +78,6 @@ int main(void) {
     reload_hotkey.key='K';reload_hotkey.modifiers=GT_CTRL;
     reset_module_settings();
     assert(enabled && reload_hotkey.key=='R' && reload_hotkey.modifiers==GT_ALT);
-    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
-    crouched_waypoint_reloads=true;
     U32(h,0x180)=31;
     assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
     U32(h,0x180)=105;
@@ -99,7 +96,7 @@ int main(void) {
     U32(h,0x121c)=1;
 
     assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
-    /* 114-B DoAction sets STAND immediately before dispatching ActionReload. */
+    /* DK2 1.15 DoAction sets STAND immediately before dispatching ActionReload. */
     __asm__ volatile(".byte 0x83,0x8b,0xfc,0x01,0x00,0x00,0x01" : : "b"(h) : "memory","cc");
     assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==1);
     action_post(&waypoint,NULL);

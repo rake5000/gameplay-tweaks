@@ -187,7 +187,7 @@ static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
 }
 
 static void wait_facing_init(void) {
-    if (!wait_aim_ready || !wait_pie_115) return;
+    if (!wait_aim_ready) return;
     void *update=api->ResolveSymbol("Human_Server::Update");
     if ((uintptr_t)update!=wait_pie_image+0x2d3cc0 ||
         api->GetFieldOffset("Entity_Common","m_forward")!=0x90 ||

@@ -1,5 +1,6 @@
 /* DK2 115, independently guarded inlined menu and collision paths.
  * Evidence: dk2-symbol-checks 459a5a6, gameplay/sites.tsv and instructions.tsv. */
+uintptr_t *suppression_collision_server_slot;
 void *suppression_115_menu_resume,*suppression_115_menu_skip;
 void *suppression_115_collision_resume,*suppression_115_collision_skip;
 extern void suppression_115_menu_bridge(void),suppression_115_collision_bridge(void);
@@ -52,7 +53,7 @@ static bool suppression_install_native_115(void){
     suppression_115_menu_skip=(void*)(image+0x10c11a);
     suppression_115_collision_resume=(void*)(image+0x2ecaf2);
     suppression_115_collision_skip=(void*)(image+0x2eccaf);
-    suppression_113_collision_server_slot=(uintptr_t*)(image+globals->server);
+    suppression_collision_server_slot=(uintptr_t*)(image+globals->server);
     for(unsigned i=0;i<2;i++){
         unsigned char jump[sizeof suppression_collision_original_115];memset(jump,0x90,sizeof jump);
         jump[0]=0xff;jump[1]=0x25;memset(jump+2,0,4);memcpy(jump+6,&sites[i].bridge,8);

@@ -6,16 +6,14 @@
 enum {
     AUTO_WAIT_REQUEST = 0x52570000,
     WAIT_REQUEST_STATE = 0x4c, /* sActionWP::state, serialized as a VarInt */
-    WAIT_CREATE_EVENT_RETURN = 0x2ac5b8,
-    WAIT_REPLACE_ACTIVE_RETURN = 0x2bd03e,
-    WAIT_STANDING_COLLISION_RETURN = 0x2a87d5,
+    WAIT_CREATE_EVENT_RETURN = 0x2da685,
+    WAIT_STANDING_COLLISION_RETURN = 0x2d633c,
     WAIT_ENTITY_LIMIT = 12000
 };
 
 #if defined(GAMEPLAY_SUITE_BUILD)
 #include "contact_115_patch.h"
 static uintptr_t wait_pie_image;
-static bool wait_pie_115;
 uintptr_t wait_replace_resume_115,wait_replace_skip_115;
 extern void wait_replace_115_bridge(void);
 static bool wait_pie_ready;
@@ -64,7 +62,7 @@ static void **wait_action_list(void *human, int minimum) {
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     (void)user;
     regs->scratch[0]=0;
-    if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+(wait_pie_115?0x2da685:WAIT_CREATE_EVENT_RETURN) ||
+    if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_CREATE_EVENT_RETURN ||
         (uint8_t)regs->r9 || (uint8_t)regs->stack[5]) return DK2ML_CALL_ORIGINAL;
     void *action=(void *)(uintptr_t)regs->r8;
     if (!action || AT(int,action,w_atype)!=w_wait) return DK2ML_CALL_ORIGINAL;
@@ -108,16 +106,6 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
     }
 }
 
-static int wait_keep_pie_pre(DK2ML_Regs *regs, void *user) {
-    (void)user;
-    void *human=(void *)(uintptr_t)regs->rcx;
-    if (!wait_creating || human!=wait_creating || (int)regs->rdx!=0 ||
-        regs->stack[0]!=wait_pie_image+WAIT_REPLACE_ACTIVE_RETURN)
-        return DK2ML_CALL_ORIGINAL;
-    void **items=wait_action_list(human,1);
-    if (!items || !wait_active_action(items[0])) return DK2ML_CALL_ORIGINAL;
-    return DK2ML_SKIP_ORIGINAL;
-}
 
 bool wait_keep_active_115(void *human) {
     if(!wait_pie_ready||!wait_creating||human!=wait_creating)return false;
@@ -146,7 +134,7 @@ static int wait_collision_pre(DK2ML_Regs *regs, void *user) {
     void *route=(unsigned char *)human+w_route;
     int cursor=AT(int,route,w_index);
     int count=AT(int,route,w_points+w_count);
-    bool terminal=cursor>=count && regs->stack[0]==wait_pie_image+(wait_pie_115?0x2d633c:WAIT_STANDING_COLLISION_RETURN);
+    bool terminal=cursor>=count && regs->stack[0]==wait_pie_image+WAIT_STANDING_COLLISION_RETURN;
     // At rest the native caller only checks the first item. The next hold
     // can now become first if that item is a pie with no pending go-code.
     if (wait_active_pie(items[0]) && AT(int,items[0],w_action+w_code)==w_no_code &&
@@ -189,29 +177,23 @@ static void wait_collision_post(DK2ML_Regs *regs, void *user) {
 }
 
 static void wait_pie_init(void) {
-    wait_pie_115=gameplay_is_115(api);
-    if (!wait_pie_115&&!gameplay_is_114_b(api)) return;
-    wait_pie_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(wait_pie_115?0x19ed10:0x187f60);
+    if(!gameplay_is_115(api))return;
+    wait_pie_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19ed10);
     void *create=api->ResolveSymbol("Human_Server::OnPlayerRequestedWaypointCreation");
     void *collision=api->ResolveSymbol("Human_Server::OnActionWaypointCollision");
     void *trigger=api->ResolveSymbol("ActionWP_Server::Trigger");
-    void *delete_index=(void *)(wait_pie_image+0x2bdfe0);
-    static const unsigned char replace_call[]={0xe8,0xa2,0x0f,0,0};
-    static const unsigned char delete_entry[]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10};
     w_flags=api->GetFieldOffset("sActionWP","flags");
     static const unsigned char replace_115[]={0x48,0x8b,0x87,0x30,0x15,0,0};
     static const unsigned char join_115[]={0x33,0xf6,0xeb,0x32};
     static const unsigned char create_call_115[]={0xe8,0xfb,0x03,0x01,0};
     static const unsigned char collision_call_115[]={0xe8,0xc4,0x5e,0x01,0};
-    if ((uintptr_t)create!=wait_pie_image+(wait_pie_115?0x2eaa80:0x2bce20) ||
-        (uintptr_t)collision!=wait_pie_image+(wait_pie_115?0x2ec200:0x2be4a0) ||
-        (uintptr_t)trigger!=wait_pie_image+(wait_pie_115?0x2bcf40:0x294b20) ||
-        (wait_pie_115 ? (memcmp((void *)(wait_pie_image+0x2ead9e),replace_115,sizeof replace_115) ||
+    if ((uintptr_t)create!=wait_pie_image+(0x2eaa80) ||
+        (uintptr_t)collision!=wait_pie_image+(0x2ec200) ||
+        (uintptr_t)trigger!=wait_pie_image+(0x2bcf40) ||
+        ((memcmp((void *)(wait_pie_image+0x2ead9e),replace_115,sizeof replace_115) ||
          memcmp((void *)(wait_pie_image+0x2eae0d),join_115,sizeof join_115) ||
          memcmp((void *)(wait_pie_image+0x2da680),create_call_115,sizeof create_call_115) ||
-         memcmp((void *)(wait_pie_image+0x2d6337),collision_call_115,sizeof collision_call_115)) :
-         (memcmp((void *)(wait_pie_image+0x2bd039),replace_call,sizeof replace_call) ||
-         memcmp(delete_index,delete_entry,sizeof delete_entry))) ||
+         memcmp((void *)(wait_pie_image+0x2d6337),collision_call_115,sizeof collision_call_115))) ||
         api->GetFieldOffset("sActionWP","state")!=WAIT_REQUEST_STATE ||
         w_action_size!=0x54 || w_flags!=0x34 || w_action!=0x13c ||
         w_actions!=0x1528 || w_list!=8 || w_count!=0x10 ||
@@ -222,18 +204,16 @@ static void wait_pie_init(void) {
     }
     wait_trigger=(void (*)(void *))trigger;
     wait_pie_ready=
-        (wait_pie_115 || (api->CreateSafeHook(delete_index,wait_keep_pie_pre,NULL,NULL)==DK2ML_OK &&
-        api->EnableHook(delete_index)==DK2ML_OK)) &&
         api->CreateSafeHook(collision,wait_collision_pre,wait_collision_post,NULL)==DK2ML_OK &&
         api->EnableHook(collision)==DK2ML_OK &&
         api->CreateSafeHook(create,wait_create_pre,wait_create_post,NULL)==DK2ML_OK &&
         api->EnableHook(create)==DK2ML_OK;
-    if(wait_pie_ready&&wait_pie_115){
+    if(wait_pie_ready){
         wait_replace_resume_115=wait_pie_image+0x2eada5;
         wait_replace_skip_115=wait_pie_image+0x2eae0d;
         wait_pie_ready=contact_patch_115(wait_pie_image+0x2ead9e,replace_115,wait_replace_115_bridge);
     }
-    api->Log("Wait for Clear: %s independent holds %s",wait_pie_115?"115":"114-B",wait_pie_ready?"ready":"unavailable");
+    if(!wait_pie_ready)api->Log("Wait for Clear: independent hold hook installation failed.");
 }
 #else
 static const bool wait_pie_ready=false;

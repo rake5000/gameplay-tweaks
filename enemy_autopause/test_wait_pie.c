@@ -13,7 +13,6 @@ typedef struct {float x,y,z;} ContactPoint;
 #define GAMEPLAY_SUITE_BUILD 1
 static const DK2ML_API *api;
 static bool gameplay_is_115(const DK2ML_API *loader) { (void)loader; return false; }
-static bool gameplay_is_114_b(const DK2ML_API *loader) { (void)loader; return false; }
 static int off_id=0x10,off_origin=0x6c,off_health=0x28,off_time=0;
 static int w_action=0x13c,w_actions=0x1528,w_route=0x148,w_points=0x28;
 static int w_list=8,w_count=0x10,w_index=0x14;
@@ -63,10 +62,7 @@ static void request(int code, bool automatic) {
     assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
     assert(AT(int,action,WAIT_REQUEST_STATE)==(automatic ? 0 : 31));
 
-    DK2ML_Regs deletion=args(WAIT_REPLACE_ACTIVE_RETURN,NULL);
-    assert(wait_keep_pie_pre(&deletion,NULL)==(automatic ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL));
-    deletion.stack[0]++;
-    assert(wait_keep_pie_pre(&deletion,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(wait_keep_active_115(human)==(automatic&&wait_active_action(items[0])));
 
     AT(int,hold,w_action+w_code)=code;
     layout(hold,pie,8,8);
@@ -317,17 +313,13 @@ static void test_clear_holds(void) {
     assert(!clear_is_unedited_automatic(markers[4]));
     assert(InterlockedCompareExchangePointer(&wait_auto_actions[54],NULL,NULL)==markers[4]);
 
-    DK2ML_Regs update=args(CLEAR_UPDATE_RETURN,NULL);
-    update.rcx=(uintptr_t)server;
     clear_holds_queue(server,false);
     // A different server must not consume or execute a queued request.
-    update.rcx=(uintptr_t)&update;
-    assert(clear_holds_server_pre(&update,NULL)==DK2ML_CALL_ORIGINAL);
+    clear_holds_post_poll_115(&server_time+1);
     assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
-    update.rcx=(uintptr_t)server;
     clear_holds_queue(server,false);
     clear_holds_reset();
-    clear_holds_server_pre(&update,NULL);
+    clear_holds_post_poll_115(server);
     assert(!clear_holds_confirm(server));
 
     int stale=wait_creation_tag();
@@ -342,11 +334,7 @@ static void test_clear_holds(void) {
     assert(wait_create_pre(&create,NULL)==DK2ML_SKIP_ORIGINAL);
     assert(AT(int,action,WAIT_REQUEST_STATE)==0);
 
-    update.stack[0]=clear_image+CLEAR_UPDATE_RETURN+1;
-    clear_holds_server_pre(&update,NULL);
-    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
-    update.stack[0]--;
-    clear_holds_server_pre(&update,NULL);
+    clear_holds_post_poll_115(server);
     assert(clear_holds_confirm(server) && !clear_holds_confirm(server));
     assert(AT(int,units[0],w_actions+w_count)==5);
     const unsigned remaining[]={1,3,4,5,6};
@@ -363,7 +351,7 @@ static void test_clear_holds(void) {
     waypoints[0][5]=markers[2];
     AT(int,units[0],w_actions+w_count)=6;
     clear_holds_queue(server,false);
-    clear_holds_server_pre(&update,NULL);
+    clear_holds_post_poll_115(server);
     assert(clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==5);
     // Restore automatic Wait for Clear and a go-code alongside manual ones.
     AT(int,units[0],w_actions+w_count)=7;
@@ -372,12 +360,12 @@ static void test_clear_holds(void) {
     InterlockedExchangePointer(&wait_auto_actions[52],markers[2]);
     int generation=wait_creation_tag();
     clear_holds_queue(server,true);
-    clear_holds_server_pre(&update,NULL);
+    clear_holds_post_poll_115(server);
     assert(clear_holds_confirm(server)==2 && wait_creation_tag()==generation);
     assert(AT(int,units[0],w_actions+w_count)==6 && waypoints[0][5]==markers[0]);
     assert(AT(int,markers[0],w_action+w_code)==5);
     clear_holds_queue(server,false);
-    clear_holds_server_pre(&update,NULL);
+    clear_holds_post_poll_115(server);
     assert(clear_holds_confirm(server)==1 && AT(int,units[0],w_actions+w_count)==5);
     puts("automatic-only clear preserves manual and edited holds, including changes back to the original code");
     puts("automatic-only clear checks ownership, pause independence, payload preservation and request cancellation");

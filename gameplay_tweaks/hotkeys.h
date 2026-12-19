@@ -58,7 +58,6 @@ static inline void gt_hotkey_changed(const DK2ML_Option *option,void *user) {
 }
 typedef struct {float x,y;} GT_HotkeyVec;
 static bool (*gt_button_plain)(const char*,const GT_HotkeyVec*);
-static bool (*gt_button_ex)(const char*,const GT_HotkeyVec*,int);
 static void (*gt_text)(const char*,...);
 static void (*gt_same_line)(float,float);
 static void (*gt_align_text)(void);
@@ -71,12 +70,11 @@ static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
                                          const char *key_label,const char *mods_label) {
     h->ui_api=api;
     gt_button_plain=(void*)api->ResolveSymbol("ImGui::Button");
-    gt_button_ex=gt_button_plain?NULL:(void*)api->ResolveSymbol("ImGui::ButtonEx");
     gt_text=(void*)api->ResolveSymbol("ImGui::Text");
     gt_same_line=(void*)api->ResolveSymbol("ImGui::SameLine");
     gt_align_text=(void*)api->ResolveSymbol("ImGui::AlignTextToFramePadding");
     gt_calc_item_width=(void*)api->ResolveSymbol("ImGui::CalcItemWidth");
-    if((!gt_button_plain&&!gt_button_ex)||!gt_text||!gt_same_line)
+    if(!gt_button_plain||!gt_text||!gt_same_line)
         api->Log("Gameplay Tweaks: in-mission hotkey controls unavailable; use Modloader settings.");
     static const char *const modifiers[]={"None","Ctrl","Shift","Ctrl+Shift",
         "Alt","Ctrl+Alt","Shift+Alt","Ctrl+Shift+Alt","Disabled"};
@@ -170,7 +168,7 @@ static inline void gt_capture_scan(GT_Hotkey *h) {
     }
 }
 static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char *id,float offset_em) {
-    if(!h->ui_api||(!gt_button_plain&&!gt_button_ex)||!gt_text||!gt_same_line)return;
+    if(!h->ui_api||!gt_button_plain||!gt_text||!gt_same_line)return;
     gt_capture_check(h,h->ui_api->IsGameFocused()!=0,h->ui_api->IsGameMenuOpen()!=0,
         (GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0);
     h->draw_serial=h->frame_serial;
@@ -189,10 +187,10 @@ static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char 
     (void)offset_em;
     const float clear_width=60.0f,gap=6.0f;
     const GT_HotkeyVec size={gt_binding_control_width()-clear_width-gap,0},clear_size={clear_width,0};
-    bool clicked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+    bool clicked=gt_button_plain(button,&size);
     gt_same_line(0,gap);
     char clear_label[160];snprintf(clear_label,sizeof clear_label,"Clear###%s_clear",id);
-    bool cleared=gt_button_plain?gt_button_plain(clear_label,&clear_size):gt_button_ex(clear_label,&clear_size,0);
+    bool cleared=gt_button_plain(clear_label,&clear_size);
     if(cleared)gt_hotkey_clear(h);
     gt_same_line(0,-1);
     if(gt_align_text)gt_align_text();

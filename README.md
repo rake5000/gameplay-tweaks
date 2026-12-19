@@ -1,6 +1,10 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.17-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.18-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.18-dev
+
+- Retired pre-1.15 code paths and reduced routine startup logging.
 
 ## Version 0.5.17-dev
 
@@ -51,8 +55,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 
 ## Compatibility
 
-- Package targets Door Kickers 2 1.15 (NPC movement validated); previous package validated on 114-B with Modloader 2.0.2 (API v3).
-- The source contains separate native bindings for 112, 113, 114-A, 114-B and 115. Some improvements require 114-B; older game builds may reject the package metadata.
+- Requires Door Kickers 2 1.15 and DK2 Modloader 2.0.3 (API v3).
 - Multiplayer compatibility has not been tested. Features requiring a local authoritative server may only operate on the host.
 - Settings are available in the Modloader manager. QOL Tweaks 0.4.0 exposes the six focused tabs through the shared Rake5000 settings window.
 - If using QOL Tweaks, update both together: FOV preview fading is now exclusively provided by QOL Tweaks. Gameplay Tweaks can also run independently.
@@ -63,13 +66,13 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 | Feature | Description |
 | --- | --- |
 | Friendly Fire Prevention | Prevents friendly-fire obstructions and protects HVTs from trooper bullets. Configurable safe-to-shoot radius and clearance. |
-| Solid Characters | Configurable collision, slow phasing, friendly solid core and engagement protection with a retreat exception; relative movement preserves shared formation speed (114-B). |
-| Reload While Moving | Alt+R toggle. Troopers can reload while walking; sprinting slows to walking during reloads and resumes afterward. On 114-B, moving reloads preserve intentional crouching and restore standing after temporary automatic crouching. |
-| Moving Throws | Alt+F toggle; Stationary, Moving or Smart mode (default Smart; native trajectory validation on 114-B). Configurable detonation waiting (off by default while enabled), and independent distance-based throw spread. |
+| Solid Characters | Configurable collision, slow phasing, friendly solid core and engagement protection with a retreat exception; relative movement preserves shared formation speed. |
+| Reload While Moving | Alt+R toggle. Troopers can reload while walking; sprinting slows to walking during reloads and resumes afterward. Moving reloads preserve intentional crouching and restore standing after temporary automatic crouching. |
+| Moving Throws | Alt+F toggle; Stationary, Moving or Smart mode (default Smart, with native trajectory validation). Configurable detonation waiting (off by default while enabled), and independent distance-based throw spread. |
 | Moving Suppression | Suppress an area while walking until the next action waypoint. Another suppression waypoint retargets. Supports primary and secondary firearms. |
 | Increased Suppression | Adjustable global near-miss suppression and suppressive-fire buildup, affecting both sides independently of Moving Suppression. |
 | Pause On Contact | Automatically pause on newly detected enemy contacts, with configurable feedback, adaptive camera framing and zoom, and automatic Wait for Clear coordination. |
-| Clear Automatic Holds | Alt+V clears automatic Wait for Clear and go-codes; Shift+Alt+V clears automatic go-codes only (114-B). Manual orders remain. |
+| Clear Automatic Holds | Alt+V clears automatic Wait for Clear and go-codes; Shift+Alt+V clears automatic go-codes only. Manual orders remain. |
 | Pie Targeting | Extend native pie tracking to visible civilians, VIPs and HVTs. FOV preview fading is a separate QOL Tweaks feature. |
 | NPC Control | Control eligible HVTs, civilians and freed hostages; configurable ownership range and troops-list visibility. Cuffed control is permanent; uncuffed control requires qualifying operator sight. |
 
@@ -85,7 +88,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 | Near-miss suppression | 4 | 1-10 |
 | Suppressive-fire buildup | 50/sec | 25-100/sec, 5/sec steps |
 
-The firing limit applies only to managed suppression, not normal fire. On 114-B, recognized handheld machine guns with magazine capacity of at least 40 rounds bypass the cap; mounted weapons and smaller magazines are not exempt. Slower guns retain their natural firing rate. The radius controls the aiming area, not the suppression-effect radius. The two global intensity controls have their own Increased Suppression section. Existing valid saved settings are preserved.
+The firing limit applies only to managed suppression, not normal fire. Recognized handheld machine guns with magazine capacity of at least 40 rounds bypass the cap; mounted weapons and smaller magazines are not exempt. Slower guns retain their natural firing rate. The radius controls the aiming area, not the suppression-effect radius. The two global intensity controls have their own Increased Suppression section. Existing valid saved settings are preserved.
 
 ## NPC Control defaults
 

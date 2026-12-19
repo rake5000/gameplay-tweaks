@@ -10,11 +10,10 @@
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "../gameplay_tweaks/waypoint_movement.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.3","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Moving Suppression","0.8.3","Rake5000","",115);
 __declspec(dllexport) const char *DESCRIPTION="Walking area fire until the next action waypoint. Another suppression waypoint retargets. Toggle under Rake5000 Gameplay Tweaks / Suppression.";
 static const DK2ML_API *api;
 static uintptr_t image,human_type,client_human_type,client_action_type,client_wall_type;
-static bool game_113,game_114,game_114_b,game_115;
 static bool mg_exemption_available;
 static bool enabled=true;
 static bool all_firearms=true,previous_all_firearms=true;
@@ -62,12 +61,8 @@ static _Thread_local uintptr_t drag_human;
 typedef struct SuppressionGlobals {
     uintptr_t client,server,library,rate,highlight_radius;
 } SuppressionGlobals;
-static const SuppressionGlobals globals_112={0xff0ea8,0xff2838,OBJECT_LIBRARY_RVA,SUPPRESSION_RATE_RVA,0xff2570};
-static const SuppressionGlobals globals_113={0x105d3f0,0x105f398,0x105ebd8,0x105ebf0,0x105ec04};
-static const SuppressionGlobals globals_114={0x105d400,0x105f3b8,0x105ebf8,0x105ec10,0x105ec24};
-static const SuppressionGlobals globals_114_b={0x1039c60,0x103bc18,0x103b458,0x103b470,0x103b484};
 static const SuppressionGlobals globals_115={0x10ec2b0,0x10ee298,0x10edac8,0x10edae0,0x10edaf4};
-static const SuppressionGlobals *globals=&globals_112;
+static const SuppressionGlobals *const globals=&globals_115;
 typedef struct MenuScope {
     struct MenuScope *previous;
     uintptr_t action,button_template,buttons,count;
@@ -75,11 +70,9 @@ typedef struct MenuScope {
     bool suppression_seen;
 } MenuScope;
 static _Thread_local MenuScope *menu_scope;
-#include "preview_code.h"
-#include "preview_code_113.h"
-#include "preview_code_114.h"
-#include "preview_code_114_b.h"
+typedef struct PreviewReloc {uint32_t displacement,end,target_rva;} PreviewReloc;
 #include "preview_code_115.h"
+#define PREVIEW_UNWIND_OFFSET (4096+512)
 static unsigned char *preview_copy;
 static void (*preview_function)(void *,void *,void *);
 
@@ -106,15 +99,15 @@ static void normalize_settings(void) {
    No shared game constant or installed EXE byte is changed. Code is RX and
    the distance floats live in a separate RW page. */
 static bool create_preview_copy(void) {
-    const unsigned char *original=game_115?preview_original_115:game_114_b?preview_original_114_b:game_113?(game_114?preview_original_114:preview_original_113):preview_original;
-    const unsigned char *unwind=game_115?preview_unwind_115:game_114_b?preview_unwind_114_b:game_113?(game_114?preview_unwind_114:preview_unwind_113):preview_unwind;
-    const PreviewReloc *relocs=game_115?preview_relocs_115:game_114_b?preview_relocs_114_b:game_113?(game_114?preview_relocs_114:preview_relocs_113):preview_relocs;
-    const RUNTIME_FUNCTION *runtime=game_115?preview_runtime_115:game_114_b?preview_runtime_114_b:game_113?(game_114?preview_runtime_114:preview_runtime_113):preview_runtime;
-    size_t code_size=game_115?PREVIEW_SIZE_115:game_114_b?PREVIEW_SIZE_114_b:game_113?(game_114?PREVIEW_SIZE_114:PREVIEW_SIZE_113):PREVIEW_SIZE;
-    size_t unwind_size=game_115?sizeof preview_unwind_115:game_114_b?sizeof preview_unwind_114_b:game_113?(game_114?sizeof preview_unwind_114:sizeof preview_unwind_113):sizeof preview_unwind;
-    size_t reloc_count=game_115?sizeof preview_relocs_115/sizeof *relocs:game_114_b?sizeof preview_relocs_114_b/sizeof *relocs:game_113?(game_114?sizeof preview_relocs_114/sizeof *relocs:sizeof preview_relocs_113/sizeof *relocs):sizeof preview_relocs/sizeof *relocs;
-    size_t runtime_count=game_115?sizeof preview_runtime_115/sizeof *runtime:game_114_b?sizeof preview_runtime_114_b/sizeof *runtime:game_113?(game_114?sizeof preview_runtime_114/sizeof *runtime:sizeof preview_runtime_113/sizeof *runtime):sizeof preview_runtime/sizeof *runtime;
-    if(memcmp((void *)(image+(game_115?PREVIEW_RVA_115:game_114_b?PREVIEW_RVA_114_b:game_113?(game_114?PREVIEW_RVA_114:PREVIEW_RVA_113):PREVIEW_RVA)),original,code_size))return false;
+    const unsigned char *original=preview_original_115;
+    const unsigned char *unwind=preview_unwind_115;
+    const PreviewReloc *relocs=preview_relocs_115;
+    const RUNTIME_FUNCTION *runtime=preview_runtime_115;
+    size_t code_size=PREVIEW_SIZE_115;
+    size_t unwind_size=sizeof preview_unwind_115;
+    size_t reloc_count=sizeof preview_relocs_115/sizeof *relocs;
+    size_t runtime_count=sizeof preview_runtime_115/sizeof *runtime;
+    if(memcmp((void *)(image+(PREVIEW_RVA_115)),original,code_size))return false;
     uintptr_t anchor=image&~(uintptr_t)0xffff;
     for(unsigned i=0;i<1024 && !preview_copy;++i) {
         uintptr_t distance=0x2000000+(uintptr_t)i*0x10000;
@@ -195,23 +188,6 @@ static bool native_suppression(uintptr_t t) {
 /* Native UI offers suppression only for the primary's suppressArea flag.
    Keep its actual button/serialization, select the equipped firearm, and add
    the missing entry after native utility generation. Never mutate templates. */
-static int utility_pre(DK2ML_Regs *r,void *user) {
-    (void)user;r->scratch[0]=0;
-    if(!enabled || !all_firearms || !r->rcx || !r->stack)return DK2ML_CALL_ORIGINAL;
-    uintptr_t h=client_entity(U32(r->rcx,0x220));
-    if(!h || !PTR(h,0) || PTR(PTR(h,0),8)!=client_human_type || !U32(h,0x32c))return DK2ML_CALL_ORIGINAL;
-    /* Native suppression accepts no target or a wall target. */
-    if(r->rdx && (!PTR(r->rdx,0) || PTR(PTR(r->rdx,0),8)!=client_wall_type))return DK2ML_CALL_ORIGINAL;
-    uint32_t slot=U32(h,0xd80);
-    if(slot!=PRIMARY_SLOT && slot!=SIDEARM_SLOT)return DK2ML_CALL_ORIGINAL;
-    uintptr_t t=PTR(h,0x430+(uintptr_t)slot*0x58);
-    if(!t || U32(t,0x20)!=0 || PTR(t,0x198))return DK2ML_CALL_ORIGINAL;
-    MenuScope *scope=calloc(1,sizeof *scope);if(!scope)return DK2ML_CALL_ORIGINAL;
-    scope->previous=menu_scope;scope->action=r->rcx;scope->slot=slot;
-    scope->button_template=DK2ML_Arg(r,4);scope->buttons=DK2ML_Arg(r,5);scope->count=DK2ML_Arg(r,6);
-    if(!scope->button_template || !scope->buttons || !scope->count){free(scope);return DK2ML_CALL_ORIGINAL;}
-    r->scratch[0]=(uintptr_t)scope;menu_scope=scope;return DK2ML_CALL_ORIGINAL;
-}
 static int button_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;
     if(menu_scope && r->rdx && U32(r->rdx,0)==SUPPRESSION && r->r9) {
@@ -222,24 +198,6 @@ static int button_pre(DK2ML_Regs *r,void *user) {
 }
 static void button_post(DK2ML_Regs *r,void *user) {
     (void)user;if(r->scratch[0])U32(r->scratch[0],8)=(uint32_t)r->scratch[1];
-}
-static void utility_post(DK2ML_Regs *r,void *user) {
-    (void)user;MenuScope *scope=(void *)(uintptr_t)r->scratch[0];if(!scope)return;
-    if(!scope->suppression_seen && U32(scope->count,0)<16) {
-        uintptr_t defs=PTR(image,UTILITY_DEFS_RVA);uint32_t n=U32(image,UTILITY_COUNT_RVA);
-        /* Large mod lists add hundreds of definitions. Bound traversal without
-           rejecting a valid list just because its total count is large. */
-        if(defs)for(uint32_t i=0;i<n && i<4096;++i) {
-            uintptr_t def=defs+(uintptr_t)i*0x10c;
-            if(U32(def,0)==SUPPRESSION && U32(def,0x34)==0) {
-                unsigned char entry[0x18]={0};U32(entry,8)=scope->slot;
-                uintptr_t button=(uintptr_t)create_waypoint_button((void *)scope->button_template,(void *)def,0,entry);
-                if(button){PTR(scope->buttons,(uintptr_t)U32(scope->count,0)*8)=button;U32(scope->count,0)++;}
-                break;
-            }
-        }
-    }
-    menu_scope=scope->previous;free(scope);
 }
 /* Active suppression shares the moving origin used by active look actions.
    Future plan points retain their original waypoint origin. */
@@ -629,7 +587,7 @@ static void area_post(DK2ML_Regs *r,void *user) {
 static int shot_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;uintptr_t t=r->rdx;
     if(!enabled || !firing_human || r->rcx!=firing_human || !t || PTR(t,0)!=0 ||
-       !(*(uint8_t *)(t+(game_114?0x53:0x4b))&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
+       !(*(uint8_t *)(t+(0x4b))&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=t;r->scratch[1]=U32(t,0x38);F32(t,0x38)=aim_radius;
     return DK2ML_CALL_ORIGINAL;
 }
@@ -737,14 +695,7 @@ static int orientation_pre(DK2ML_Regs *r,void *user) {
 }
 /* Build 113's menu and path-facing routines were inlined. The bridges operate
    only at the two guarded native sites, and leave all other paths untouched. */
-#define SUPPRESSION_113_DEFS_RVA 0x1065888u
-#define SUPPRESSION_113_COUNT_RVA 0x1065890u
-bool suppression_113_should_skip_orientation(uintptr_t h) {
-    if(!h)return false;
-    DK2ML_Regs regs={.rcx=h};
-    return orientation_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL;
-}
-bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr_t *buttons,uint32_t *count) {
+bool suppression_append_button(uintptr_t h,uintptr_t button_template,uintptr_t *buttons,uint32_t *count) {
     if(!enabled || !all_firearms || !h || !button_template || !buttons || !count ||
        *count>=16 || !PTR(h,0) || PTR(PTR(h,0),8)!=client_human_type ||
        !U32(h,0x32c) || client_entity(U32(h,0x10))!=h)return false;
@@ -752,8 +703,8 @@ bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr
     if(slot!=PRIMARY_SLOT && slot!=SIDEARM_SLOT)return false;
     uintptr_t weapon=PTR(h,0x430+(uintptr_t)slot*0x58);
     if(!weapon || U32(weapon,0x20)!=0 || PTR(weapon,0x198))return false;
-    uintptr_t defs=PTR(image,game_115?0x10f4778:game_114_b?0x1042b18:game_114?0x10658a8:SUPPRESSION_113_DEFS_RVA);
-    uint32_t n=U32(image,game_115?0x10f4780:game_114_b?0x1042b20:game_114?0x10658b0:SUPPRESSION_113_COUNT_RVA);
+    uintptr_t defs=PTR(image,0x10f4778);
+    uint32_t n=U32(image,0x10f4780);
     if(!defs)return false;
     for(uint32_t i=0;i<n && i<4096;++i) {
         uintptr_t def=defs+(uintptr_t)i*0x10c;
@@ -770,14 +721,12 @@ bool suppression_113_append_button(uintptr_t h,uintptr_t button_template,uintptr
    action-table dispatch. Reuse the same pre-hook before those effects.
    The bridge resumes the original block on rejection and skips only the
    inlined dispatch on acceptance, preserving native collision continuation. */
-bool suppression_113_collision_dispatch(uintptr_t a,uintptr_t h) {
+bool suppression_collision_dispatch(uintptr_t a,uintptr_t h) {
     if(!a || !h || U32(a,0x13c)!=SUPPRESSION)return false;
     if(owner(a)!=h)return false;
     DK2ML_Regs regs={.rcx=a};
     return action_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL;
 }
-#include "native_113.h"
-#include "native_114_b.h"
 #include "native_115.h"
 #ifdef GAMEPLAY_SUITE_BUILD
 void gameplay_clear_code_edit_pre(DK2ML_Regs *regs);
@@ -786,7 +735,7 @@ void gameplay_clear_code_edit_post(DK2ML_Regs *regs);
 static int changed_action_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;
 #ifdef GAMEPLAY_SUITE_BUILD
-    if(game_114_b||game_115)gameplay_clear_code_edit_pre(r);
+    gameplay_clear_code_edit_pre(r);
 #endif
     r->scratch[0]=editing_action;
     if(managed(a)) {
@@ -799,18 +748,18 @@ static int changed_action_pre(DK2ML_Regs *r,void *user) {
 static void changed_action_post(DK2ML_Regs *r,void *user) {
     (void)user;editing_action=r->scratch[0];
 #ifdef GAMEPLAY_SUITE_BUILD
-    if(game_114_b||game_115)gameplay_clear_code_edit_post(r);
+    gameplay_clear_code_edit_post(r);
 #endif
 }
 /* 1.12 Net_ReceiveEvent tail-calls OnClientChangedAction for event 0x15;
    in 1.13 the same handler is inlined in Net_ReceiveEvent. Scope the legacy
    restart logic to that event only, before native serialization copies state. */
-static int changed_event_pre_113(DK2ML_Regs *r,void *user) {
+static int changed_event_pre(DK2ML_Regs *r,void *user) {
     r->scratch[1]=(uint32_t)r->r8==0x15 && r->rcx;
     if(r->scratch[1])return changed_action_pre(r,user);
     return DK2ML_CALL_ORIGINAL;
 }
-static void changed_event_post_113(DK2ML_Regs *r,void *user) {
+static void changed_event_post(DK2ML_Regs *r,void *user) {
     if(r->scratch[1])changed_action_post(r,user);
 }
 static void cancel_all_managed(void) {
@@ -886,21 +835,17 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
-    unsigned version=api->GetGameVersion();
-    if(version!=112 && version!=113 && version!=114 && version!=115)return 1;
-    game_113=version>=113;game_114=version==114;game_114_b=gameplay_is_114_b(api);game_115=version==115;
-    if(game_115&&!gameplay_is_115(api))return 1;
-    globals=game_115?&globals_115:game_114_b?&globals_114_b:game_114?&globals_114:game_113?&globals_113:&globals_112;
+    if(!gameplay_is_115(api))return 1;
     /* Use the inspected 114-B and 115 category/hash layouts. Preserve
        the existing limiter if the field lookup or build guard fails. */
-    mg_exemption_available=(game_114_b||game_115) &&
+    mg_exemption_available=
         api->GetFieldOffset("Equipment_Template","category")==0x60 &&
         api->GetFieldOffset("Equipment","m_pTemplate")==0x20 &&
         api->GetFieldOffset("Firearm","m_magSizeBullets")==0x4a;
-    api->Log("Moving Suppression: machine gun exemption=%s",mg_exemption_available?"ready":"unavailable");
+    if(!mg_exemption_available)api->Log("Moving Suppression: machine gun exemption unavailable.");
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera)return 1;
-    image=camera-(game_113?(game_115?0x19ed10:game_114_b?0x187f60:game_114?0x1924d0:0x1920e0):0x187f70);
+    image=camera-((0x19ed10));
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     client_human_type=(uintptr_t)api->ResolveSymbol("Human_Client::GetType");
     client_action_type=(uintptr_t)api->ResolveSymbol("ActionWP_Client::GetType");
@@ -912,8 +857,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetEnumValue("eEquipmentState","FIREARM_STATE_RELOADING_TO_READIED",&reload_finish_state)!=DK2ML_OK ||
        raising_state!=4 || reload_finish_state!=11 ||
        primary_slot!=PRIMARY_SLOT || sidearm_slot!=SIDEARM_SLOT ||
-       client_wall_type!=image+(game_113?(game_115?0xd10e0:game_114_b?0xc46c0:game_114?0xc98c0:0xc9450):CLIENT_WALL_TYPE_RVA))return 1;
-    if(human_type!=image+(game_113?(game_115?0x2ce0e0:game_114_b?0x2a2320:game_114?0x2b7f70:0x2b77d0):0x292bd0) ||
+       client_wall_type!=image+((0xd10e0)))return 1;
+    if(human_type!=image+((0x2ce0e0)) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
@@ -949,14 +894,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     disable_action=(void *)api->ResolveSymbol("ActionWP_Server::Disable");
     move_origin=(void *)api->ResolveSymbol("ActionWP_Server::MoveToOwnerOrigin");
     create_waypoint_button=(void *)api->ResolveSymbol("CreateWaypointUIButton");
-    if((uintptr_t)create_command!=image+(game_113?(game_115?0x2dce60:game_114_b?0x2af080:game_114?0x2c7670:0x2c6ed0):0x29f910) || (uintptr_t)create_priority_command!=image+(game_113?(game_115?0x2dd0c0:game_114_b?0x2af270:game_114?0x2c78c0:0x2c7120):0x29fb30) ||
-       (uintptr_t)process_equip!=image+(game_113?(game_115?0x2df310:game_114_b?0x2b1090:game_114?0x2c9ac0:0x2c9320):0x2a1910) || (uintptr_t)remove_command!=image+(game_113?(game_115?0x2ed8a0:game_114_b?0x2bf790:game_114?0x2d7120:0x2d6970):0x2b0220) ||
-       (uintptr_t)process_area!=image+(game_113?(game_115?0x2e0db0:game_114_b?0x2b2c30:game_114?0x2cb370:0x2cabd0):0x2a34c0) || (uintptr_t)disable_action!=image+(game_113?(game_115?0x2bd2e0:game_114_b?0x294dd0:game_114?0x2a76f0:0x2a6f50):0x285680) ||
-       (uintptr_t)move_origin!=image+(game_113?(game_115?0x2c2280:game_114_b?0x2989c0:game_114?0x2acfb0:0x2ac810):0x289680) || (uintptr_t)aim_in_direction!=image+(game_113?(game_115?0x2dcbe0:game_114_b?0x2aed20:game_114?0x2c71b0:0x2c6a10):0x29f610) ||
-       !imgui_checkbox || !imgui_text || (uintptr_t)create_waypoint_button!=image+(game_113?(game_115?0x10b800:game_114_b?0xfb020:game_114?0x109820:0x1092f0):0xfb4b0) ||
-       client_human_type!=image+(game_113?(game_115?0xb2c90:game_114_b?0xaa3b0:game_114?0xaade0:0xaa980):0xab830) || client_action_type!=image+(game_113?(game_115?0x9bfe0:game_114_b?0x97740:game_114?0x93840:0x933e0):0x98050))return 1;
-    if(game_114_b&&!suppression_validate_114_b())return 1;
-    if(game_115&&!suppression_validate_115())return 1;
+    if((uintptr_t)create_command!=image+((0x2dce60)) || (uintptr_t)create_priority_command!=image+((0x2dd0c0)) ||
+       (uintptr_t)process_equip!=image+((0x2df310)) || (uintptr_t)remove_command!=image+((0x2ed8a0)) ||
+       (uintptr_t)process_area!=image+((0x2e0db0)) || (uintptr_t)disable_action!=image+((0x2bd2e0)) ||
+       (uintptr_t)move_origin!=image+((0x2c2280)) || (uintptr_t)aim_in_direction!=image+((0x2dcbe0)) ||
+       !imgui_checkbox || !imgui_text || (uintptr_t)create_waypoint_button!=image+((0x10b800)) ||
+       client_human_type!=image+((0xb2c90)) || client_action_type!=image+((0x9bfe0)))return 1;
+
+    if(!suppression_validate_115())return 1;
     const wchar_t *dir=api->GetConfigDir();
     if(dir && wcslen(dir)+13<MAX_PATH) {
         swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
@@ -1001,29 +946,26 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     if(api->PublishInterface("Rake5000.Settings.MovingSuppression",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
     if(!create_preview_copy())return 1;
-    if(!hook("ActionWP_Server::DoAction",(game_113?(game_115?0x2bd460:game_114_b?0x294f60:game_114?0x2a7870:0x2a70d0):0x285840),action_pre,NULL) ||
-       !hook("ActionWP_Server::Disable",(game_113?(game_115?0x2bd2e0:game_114_b?0x294dd0:game_114?0x2a76f0:0x2a6f50):0x285680),disable_pre,NULL) ||
-       !hook("ActionWP_Server::ActionSuppressionEnd",(game_113?(game_115?0x2bea90:game_114_b?0x295f00:game_114?0x2a9390:0x2a8bf0):0x286910),end_pre,NULL) ||
-       !hook("Human_Server::OnActionWaypointCollision",(game_113?(game_115?0x2ec200:game_114_b?0x2be4a0:game_114?0x2d5a80:0x2d52d0):0x2aee70),collision_pre,collision_post) ||
-       ((!game_113||game_114_b||game_115) && !hook("Human_Server::UpdateOrientationOnWaypoints",game_115?0x2d6ff0:game_114_b?0x2a8fe0:0x299380,orientation_pre,NULL)) ||
-       !hook("Human_Server::ProcessCmdAreaSuppression",(game_113?(game_115?0x2e0db0:game_114_b?0x2b2c30:game_114?0x2cb370:0x2cabd0):0x2a34c0),area_pre,area_post) ||
-       !hook("AI::Human_TryShootingFirearm",(game_113?(game_115?0x2a8990:game_114_b?0x2832b0:game_114?0x290ec0:0x290730):0x272be0),shot_pre,shot_post) ||
-       !hook("Firearm::Fire",(game_113?(game_115?0x2fe2f0:game_114_b?0x2ce180:game_114?0x2e6b50:0x2e63a0):0x2bddc0),fire_rate_pre,fire_rate_post) ||
-       !hook("AI::sFirearmTarget::ResetAttackSequence",(game_113?(game_115?0x2a82d0:game_114_b?0x282b20:game_114?0x290b90:0x290400):0x272430),sequence_pre,sequence_post) ||
-       (!game_113 && !hook("FillUtilityOptions",0xfb7a0,utility_pre,utility_post)) ||
-       !hook("CreateWaypointUIButton",(game_113?(game_115?0x10b800:game_114_b?0xfb020:game_114?0x109820:0x1092f0):0xfb4b0),button_pre,button_post) ||
-       !hook("ObjectLibrary::MergeGameplaySettings",(game_113?(game_115?0x26da60:game_114_b?0x249f80:game_114?0x25a780:0x25a2d0):0x23faa0),NULL,gameplay_settings_post) ||
-       !hook("sActionWP::GetLookAtDir",(game_113?(game_115?0x205100:game_114_b?0x1e7ba0:game_114?0x1f5c00:0x1f5430):0x1e2a00),look_direction_pre,NULL) ||
-       !hook("GameInput::Button1_Drag",(game_113?(game_115?0x142320:game_114_b?0x131330:game_114?0x139aa0:0x139980):0x132c00),drag_pre,drag_post) ||
-       !hook("Human_Client::StartPathEdit",(game_113?(game_115?0xc1510:game_114_b?0xb7870:game_114?0xb91e0:0xb8d70):0xb9860),path_edit_pre,NULL) ||
-       !hook("ActionWP_Client::UpdateSuppressionTrajectory",(game_113?(game_115?0xa4c00:game_114_b?0x9ee10:game_114?0x9c320:0x9bec0):0x9ffd0),preview_pre,NULL) ||
-       (game_113 && !hook("ActionWP_Client::Update",game_115?0x9f2f0:game_114_b?0x9a0d0:game_114?0x96750:0x962f0,arc_update_pre,arc_update_post)) ||
-       !hook("ActionWP_Client::GetSuppressiveFireConeAngle",(game_113?(game_115?0xa5f70:game_114_b?0x9fdc0:game_114?0x9d450:0x9cff0):0xa0fc0),cone_pre,NULL) ||
-       !hook("ActionWP_Client::UpdateGrenadeHighlight",(game_113?(game_115?0xa5270:game_114_b?0x9f430:game_114?0x9c940:0x9c4e0):0xa0610),highlight_pre,highlight_post) ||
-       !(game_113&&!game_114_b?hook("ActionWP_Server::Net_ReceiveEvent",game_115?0x2bc390:game_114?0x2a6850:0x2a60b0,changed_event_pre_113,changed_event_post_113):
-          hook("ActionWP_Server::OnClientChangedAction",game_114_b?0x294790:0x285000,changed_action_pre,changed_action_post)))return 1;
-    if(game_115 ? !suppression_install_native_115() : game_114_b ? !suppression_install_native_114_b() : (game_113&&!suppression_install_native_113()))return 1;
+    if(!hook("ActionWP_Server::DoAction",((0x2bd460)),action_pre,NULL) ||
+       !hook("ActionWP_Server::Disable",((0x2bd2e0)),disable_pre,NULL) ||
+       !hook("ActionWP_Server::ActionSuppressionEnd",((0x2bea90)),end_pre,NULL) ||
+       !hook("Human_Server::OnActionWaypointCollision",((0x2ec200)),collision_pre,collision_post) ||
+       ( !hook("Human_Server::UpdateOrientationOnWaypoints",0x2d6ff0,orientation_pre,NULL)) ||
+       !hook("Human_Server::ProcessCmdAreaSuppression",((0x2e0db0)),area_pre,area_post) ||
+       !hook("AI::Human_TryShootingFirearm",((0x2a8990)),shot_pre,shot_post) ||
+       !hook("Firearm::Fire",((0x2fe2f0)),fire_rate_pre,fire_rate_post) ||
+       !hook("AI::sFirearmTarget::ResetAttackSequence",((0x2a82d0)),sequence_pre,sequence_post) ||
+       !hook("CreateWaypointUIButton",((0x10b800)),button_pre,button_post) ||
+       !hook("ObjectLibrary::MergeGameplaySettings",((0x26da60)),NULL,gameplay_settings_post) ||
+       !hook("sActionWP::GetLookAtDir",((0x205100)),look_direction_pre,NULL) ||
+       !hook("GameInput::Button1_Drag",((0x142320)),drag_pre,drag_post) ||
+       !hook("Human_Client::StartPathEdit",((0xc1510)),path_edit_pre,NULL) ||
+       !hook("ActionWP_Client::UpdateSuppressionTrajectory",((0xa4c00)),preview_pre,NULL) ||
+       (!hook("ActionWP_Client::Update",0x9f2f0,arc_update_pre,arc_update_post)) ||
+       !hook("ActionWP_Client::GetSuppressiveFireConeAngle",((0xa5f70)),cone_pre,NULL) ||
+       !hook("ActionWP_Client::UpdateGrenadeHighlight",((0xa5270)),highlight_pre,highlight_post) ||
+       !hook("ActionWP_Server::Net_ReceiveEvent",0x2bc390,changed_event_pre,changed_event_post))return 1;
+    if(!suppression_install_native_115())return 1;
     apply_intensity();
-    api->Log("Moving Suppression 0.8.3 ready; enabled=%u; all firearms=%u; target range=%.2f-%.0fm, aim radius=%.2fm; near miss=%.1f, area suppression=%.1f/sec; fire-rate cap=%.1f rounds/sec (0=unlimited)",enabled,all_firearms,minimum_distance,maximum_distance,aim_radius,near_miss_suppression,area_suppression_rate,suppression_fire_rate);
     return 0;
 }

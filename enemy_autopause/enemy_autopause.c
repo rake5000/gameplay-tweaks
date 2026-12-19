@@ -14,7 +14,7 @@
 #include "sdk/include/rake_settings_api.h"
 #include "sdk/include/rake_settings_heading.h"
 
-DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "", 112);
+DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "",115);
 static ResumeGuard resume_guard;
 static const float resume_lockout_min=0.0f,resume_lockout_max=CONTACT_DELAY_MAX,resume_lockout_default=CONTACT_DELAY_DEFAULT;
 static float resume_lockout_seconds=CONTACT_DELAY_DEFAULT;
@@ -38,7 +38,6 @@ static float coord_teammate_m=CONTACT_TRAVEL_DEFAULT;
 static int coord_code=CONTACT_CODE_DEFAULT;
 static const char *coord_names[]={"Alpha","Bravo","Charlie","Delta"};
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
-static bool (*imgui_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
 static bool (*imgui_combo_array)(const char *,int *,const char *const *,int,int);
 static int64_t coord_float_type,coord_int_type=-1,coord_no_input;
 static int coord_radius_ticks=30,coord_extra_ticks=3,coord_teammate_ticks=3;
@@ -61,10 +60,7 @@ static void (*move_to_point)(void *,const ContactPoint *);
 static bool (*imgui_begin)(const char *,bool *,int);
 static bool (*imgui_checkbox)(const char *,bool *);
 #include "notice_position_115.h"
-static bool notice_center_115;
 static void **imgui_context;
-static int off_current_window,off_window_size;
-static void (*imgui_set_position)(void *,const NoticeVec *,int);
 static void (*imgui_end)(void);
 static void (*imgui_text)(const char *,...);
 static int off_time,off_template,off_health,off_id,off_hidden,off_surrendered;
@@ -135,13 +131,6 @@ static void wait_changed(void) {
     if(!wait_enabled)wait_count=0;
     save();notification_until=GetTickCount64()+2000;notification_is_contact=false;
     snprintf(notification,sizeof notification,"Automatic Wait for clear: %s",wait_enabled?"ON":"OFF");
-    api->Log("Automatic Wait for clear: %s",wait_enabled?"ON":"OFF");
-}
-static bool coordination_item(void *data,int index,const char **out) {
-    (void)data;if(index<0 || index>=4)return false;*out=coord_names[index];return true;
-}
-static bool framing_item(void *data,int index,const char **out){
-    (void)data;if(index<0||index>=FRAME_MODE_COUNT)return false;*out=framing_names[index];return true;
 }
 static float coordination_read(const wchar_t *key,float fallback,float low,float high) {
     wchar_t value[40];GetPrivateProfileStringW(L"AutoPause",key,L"",value,40,settings);
@@ -179,9 +168,7 @@ static void draw_module_settings(void) {
     if(imgui_checkbox("Show contact text notification",&text_enabled))save();
     if(imgui_checkbox("Pan camera to spotted enemy",&pan_enabled))save();
     if(pan_enabled){
-        bool mode_changed=imgui_combo_array
-            ? imgui_combo_array("Camera framing mode",&framing_mode,framing_names,FRAME_MODE_COUNT,-1)
-            : imgui_combo_legacy("Camera framing mode",&framing_mode,framing_item,NULL,FRAME_MODE_COUNT,-1);
+        bool mode_changed=imgui_combo_array("Camera framing mode",&framing_mode,framing_names,FRAME_MODE_COUNT,-1);
         if(mode_changed)save();
         if(framing_mode!=FRAME_ENEMY_ONLY && imgui_checkbox("Allow automatic zoom out",&auto_zoom_out))save();
     }
@@ -196,9 +183,7 @@ static void draw_module_settings(void) {
     if(imgui_checkbox("Coordinate nearby teammates with go codes",&coord_enabled))save();
     draw_distance("Nearby teammate radius",&coord_radius_ticks,5,300,&coord_radius);
     const char *coordination_label="Coordination go code";
-    bool code_changed=imgui_combo_array
-        ? imgui_combo_array(coordination_label,&coord_code,coord_names,4,-1)
-        : imgui_combo_legacy(coordination_label,&coord_code,coordination_item,NULL,4,-1);
+    bool code_changed=imgui_combo_array(coordination_label,&coord_code,coord_names,4,-1);
     if(code_changed)save();
     draw_distance("Spotter travel beyond Wait for clear",&coord_extra_ticks,1,10,&coord_extra);
     draw_distance("Nearby teammate travel distance",&coord_teammate_ticks,0,10,&coord_teammate_m);
@@ -229,7 +214,6 @@ static void changed(const DK2ML_Option *option,void *user) {
         if(!enabled)resume_guard=(ResumeGuard){0};
         baseline=true; notification_until=GetTickCount64()+2000;notification_is_contact=false;
         snprintf(notification,sizeof notification,"Pause On Contact: %s",enabled?"ON":"OFF");
-        api->Log("Pause On Contact: %s",enabled?"ON":"OFF");
     }
 }
 static bool camera_points(void *client,ContactPoint enemy,ContactPoint *target,ContactPoint *ground) {
@@ -243,8 +227,7 @@ static bool camera_points(void *client,ContactPoint enemy,ContactPoint *target,C
  * existing TOC 114-B native layout. Unsupported layouts retain legacy pan. */
 static void init_native_framing(void){
 #ifdef GAMEPLAY_SUITE_BUILD
-    bool v115=gameplay_is_115(api);
-    if(!v115&&!gameplay_is_114_b(api))return;
+    if(!gameplay_is_115(api))return;
     off_projection=api->GetFieldOffset("Camera","m_matProjection");
     off_near_plane=api->GetFieldOffset("Camera","m_nearPlane");
     off_bounds=api->GetFieldOffset("Camera","m_bounds");
@@ -256,25 +239,24 @@ static void init_native_framing(void){
     off_beauty_angles=api->GetFieldOffset("Camera","m_beautyAngles");
     /* Exact 114-B PDB and disassembly: Matrix::ToRotation is pure matrix
        construction. The native camera calls it before its view multiplication. */
-    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(v115?0x19ed10:0x187f60);
-    void *rotation=api->ResolveSymbol(v115?"?ToRotation@Matrix@@QEAAXMMM@Z":"?ToRotation@Matrix@@QEAAXQEBM@Z");
-    static const unsigned char head[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x08,0x57,0x48,0x81,0xec,0x80,0x00,0x00,0x00};
+    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19ed10);
+    void *rotation=api->ResolveSymbol("?ToRotation@Matrix@@QEAAXMMM@Z");
     static const unsigned char head115[]={0x40,0x53,0x48,0x81,0xec,0x80,0,0,0,0x0f,0x29,0x74,0x24,0x70,0x48,0x8b,0xd9};
     unsigned char actual_head[sizeof head115];SIZE_T got=0;
-    size_t head_size=v115?sizeof head115:sizeof head;
-    bool rotation_ok=(uintptr_t)rotation==image+(v115?0x256a20:0x233ec0)&&
+    size_t head_size=sizeof head115;
+    bool rotation_ok=(uintptr_t)rotation==image+(0x256a20)&&
         ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,head_size,&got)&&
-        got==head_size&&!memcmp(actual_head,v115?head115:head,head_size);
-    native_stock_rotation_115=v115&&rotation_ok?(StockRotation115)rotation:NULL;
-    native_stock_rotation=rotation_ok?(v115?rotate_stock_115:(StockRotation)rotation):NULL;
+        got==head_size&&!memcmp(actual_head,head115,head_size);
+    native_stock_rotation_115=rotation_ok?(StockRotation115)rotation:NULL;
+    native_stock_rotation=rotation_ok?(rotate_stock_115):NULL;
     native_frame_supported=api->GetTypeSize("Camera")==376&&off_camera==0x107294&&
         off_view==48&&off_eye==24&&off_projection==180&&off_bounds==120&&
         off_beauty==252&&off_freelook==0x107594&&
         off_near_plane==148&&off_base_pos==12&&off_min_height==112&&
         off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
-        (uintptr_t)move_to_point==image+(v115?0x1b91b0:0x1a1aa0)&&
+        (uintptr_t)move_to_point==image+(0x1b91b0)&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
-    api->Log("Pause On Contact: native adaptive framing %s",native_frame_supported?"ready":"unavailable; legacy pan retained");
+    if(!native_frame_supported)api->Log("Pause On Contact: native adaptive framing unavailable; basic camera pan retained.");
 #endif
 }
 static FramePoint native_point(ContactPoint p){return (FramePoint){p.x,p.y,p.z};}
@@ -403,24 +385,10 @@ static void frame(const DK2ML_Event *event,void *user) {
     if(pause_pressed){enabled=!enabled;changed(NULL,NULL);}
     if(wait_pressed){wait_enabled=!wait_enabled;wait_changed();}
     if (focused && GetTickCount64()<notification_until && (!notification_is_contact || text_enabled)) {
-        if(notice_center_115) {
-            /* Begin consumes NextWindowData even when it returns false.
-               Do not consume another window's pending request. */
-            if(notice_position_115(imgui_context?*imgui_context:NULL)) {
-                bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
-                if(shown)imgui_text("%s",notification);
-                imgui_end();
-            }
-        } else {
+        /* Begin consumes NextWindowData even when it returns false.
+           Do not consume another window's pending request. */
+        if(notice_position_115(imgui_context?*imgui_context:NULL)) {
             bool shown=imgui_begin("Pause On Contact###pause_on_contact_notice",NULL,(int)notice_flags);
-            void *context=imgui_set_position&&imgui_context?*imgui_context:NULL;
-            void *window=context&&off_current_window>=0&&off_window_size>=0?AT(void *,context,off_current_window):NULL;
-            RECT area;
-            if(window && GetClientRect(api->GetGameWindow(),&area)) {
-                NoticeVec size=AT(NoticeVec,window,off_window_size);
-                NoticeVec position={(area.right-area.left-size.x)*0.5f,(area.bottom-area.top-size.y)*0.5f};
-                imgui_set_position(window,&position,0);
-            }
             if(shown)imgui_text("%s",notification);
             imgui_end();
         }
@@ -519,7 +487,7 @@ static bool enumeration(int64_t *out,const char *type,const char *name) {
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
-    if (api->apiVersion<3) return 1;
+    if(!api||api->apiVersion<3||!gameplay_is_115(api))return 1;
     server_slot=api->ResolveSymbol("g_pGameServer");
     human_list=api->ResolveSymbol("Human_Client::typeList");
     toggle_pause=(void (*)(void))api->ResolveSymbol("GameClient::TogglePlayPause");
@@ -528,25 +496,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
-    bool modern=api->GetGameVersion()>=113;
-    imgui_combo_array=modern?(void *)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z"):NULL;
-    imgui_combo_legacy=modern?NULL:(void *)api->ResolveSymbol("ImGui::Combo");
-    /* 114-B retains the callback overload; verify exact mapped identity and
-       the observed entry before using its undecorated name. */
-#ifdef GAMEPLAY_SUITE_BUILD
-    if(gameplay_is_114_b(api)) {
-        uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x187f60;
-        void *combo=api->ResolveSymbol("ImGui::Combo");
-        static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
-        unsigned char actual[sizeof head]; SIZE_T count=0;
-        if((uintptr_t)combo!=base+0x3161b0 ||
-           !ReadProcessMemory(GetCurrentProcess(),combo,actual,sizeof actual,&count) ||
-           count!=sizeof actual || memcmp(actual,head,sizeof head))return 2;
-        imgui_combo_array=NULL;
-        imgui_combo_legacy=(void*)combo;
-    }
-#endif
-    if(!imgui_slider || (!imgui_combo_array&&!imgui_combo_legacy) ||
+    imgui_combo_array=(void *)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z");
+    if(!imgui_slider || !imgui_combo_array ||
        api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&coord_float_type)!=DK2ML_OK)return 2;
     if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_S32",&coord_int_type)!=DK2ML_OK){
         coord_int_type=-1;
@@ -555,20 +506,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->GetEnumValue("ImGuiSliderFlags_","ImGuiSliderFlags_NoInput",&coord_no_input)!=DK2ML_OK)
         coord_no_input=0;
     imgui_context=api->ResolveSymbol("GImGui");
-    imgui_set_position=NULL;
-#ifdef GAMEPLAY_SUITE_BUILD
-    notice_center_115=imgui_context && gameplay_is_115(api);
-#endif
-    if(api->GetGameVersion()!=115) {
-        imgui_set_position=(void (*)(void *,const NoticeVec *,int))api->ResolveSymbol("ImGui::SetWindowPos");
-        off_current_window=api->GetFieldOffset("ImGuiContext","CurrentWindow");
-        off_window_size=api->GetFieldOffset("ImGuiWindow","Size");
-        if(!imgui_context || !imgui_set_position || off_current_window<0 || off_window_size<0)return 2;
-    } else if(notice_center_115) {
-        api->Log("Pause On Contact: DK2 1.15 native notification centering ready.");
-    } else {
-        api->Log("Pause On Contact: native notification centering unavailable; default ImGui placement retained.");
-    }
+    if(!imgui_context)return 2;
     imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
     if (!server_slot || !human_list || !toggle_pause || !is_paused || !move_to_point || !imgui_begin || !imgui_checkbox || !imgui_end || !imgui_text) return 2;
@@ -693,8 +631,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if (api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK ||
         api->Subscribe(DK2ML_EVENT_MAP_LOADED,map_loaded,NULL)!=DK2ML_OK) return 6;
     partial_spotter_supported=partial_native_init();
-    api->Log("Pause On Contact: partial-contact observer binding %s",partial_spotter_supported?"ready":"unavailable; ordinary lookup retained");
-    api->Log("Pause On Contact ready v0.4.4 by Rake5000; %.1fs contact resume lockout; auto-pause %s; configurable hotkeys; sound=%d text=%d pan=%d",
-             resume_lockout_seconds,enabled?"ON":"OFF",sound_enabled,text_enabled,pan_enabled);
+    if(!partial_spotter_supported)api->Log("Pause On Contact: partial-contact observer unavailable; ordinary spotting retained.");
     return 0;
 }

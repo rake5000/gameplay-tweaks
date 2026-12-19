@@ -88,8 +88,6 @@ int main(void) {
     /* Existing queue and swept geometry contracts remain callable. */
     TrafficHold hold={0};
     assert(traffic_priority(&hold,p(0,0),p(.4f,0),1,0,1,0,1)==-1);
-    Position obstacle=p(0,0);
-    assert(!segment_clear_radius(p(-1,0),p(1,0),&obstacle,1,.3));
     puts("Solid Characters: radii, full/soft contact, engagement, independent retreat, core, separation, leader and path prediction passed.");
     return 0;
 }

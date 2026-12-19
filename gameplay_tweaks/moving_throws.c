@@ -45,14 +45,12 @@ static void (*refresh_waypoint_visuals)(void *);
 extern bool gameplay_hvt_local_session(void);
 extern uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type);
 static uintptr_t grenade_launch_return;
-static bool inline_clip_names;
-static int clip_mask_offset=0x18, clip_additive_offset=0x50;
+static const int clip_mask_offset=0x40, clip_additive_offset=0x78;
 static uintptr_t grenade_target_type;
 static uintptr_t human_type, action_server_type;
 static bool (*checkbox)(const char *,bool *);
 static void (*throw_begin_disabled)(bool),(*throw_end_disabled)(void);
 static bool (*throw_combo_array)(const char *,int *,const char *const *,int,int);
-static bool (*throw_combo_legacy)(const char *,int *,bool (*)(void *,int,const char **),void *,int,int);
 static bool (*slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static int float_type;
 static float precise_distance=3.0f, max_miss=1.2f;
@@ -63,7 +61,6 @@ static int throw_mode=THROW_MODE_SMART;
 static const char *const throw_modes[]={"Stationary","Moving","Smart"};
 bool gameplay_smart_budget_available;
 static bool smart_native_available;
-static bool path_replacement_supported,throw_115;
 static bool wait_for_detonation=false;
 static GT_Hotkey throw_hotkey={.key='F',.modifiers=GT_ALT,.default_key='F',.default_modifiers=GT_ALT};
 extern void gameplay_contact_toggle_notice(const char *message);
@@ -107,7 +104,7 @@ typedef enum ThrowLife {
    stationary-start, plain-route handoff, with one appended command. Never
    read the retired action or take ownership of the appended command. */
 static bool detached_throw(const Throw *t) {
-    if(!path_replacement_supported || !t->stationary_start || !t->movement_allowed ||
+    if(!t->stationary_start || !t->movement_allowed ||
        t->slot>=27) return false;
     uintptr_t h=t->human;
     uint32_t head=U(h,0x121c), tail=U(h,0x1218), phase=head-t->first_command;
@@ -339,10 +336,6 @@ static int begin_throw(DK2ML_Regs *r,bool collision_start) {
     return DK2ML_CALL_ORIGINAL;
 }
 
-static int action_pre(DK2ML_Regs *r,void *user) {
-    (void)user;
-    return begin_throw(r,false);
-}
 
 static void action_post(DK2ML_Regs *r,void *user) {
     (void)user;
@@ -564,8 +557,8 @@ static int blend_pre(DK2ML_Regs *r,void *user) {
     if(!walk || !throw_clip || !P(walk,clip_mask_offset) || P(throw_clip,clip_mask_offset) ||
        *(const uint8_t *)(walk+clip_additive_offset) || *(const uint8_t *)(throw_clip+clip_additive_offset))
         return DK2ML_CALL_ORIGINAL;
-    const char *walk_name=(const char *)(inline_clip_names?walk:P(walk,0));
-    const char *throw_name=(const char *)(inline_clip_names?throw_clip:P(throw_clip,0));
+    const char *walk_name=(const char *)walk;
+    const char *throw_name=(const char *)throw_clip;
     /* 114-B uses walk_crouch and a masked crouch_walk_weaponless clip
        during native crouched throws. Apply the same scoped blend ordering
        only to that exact observed pair; retain the mask/additive guards. */
@@ -709,9 +702,9 @@ static bool smart_bind(void) {
     smart_step=(SmartStepFn)api->ResolveSymbol("Ballistics::UpdateMovement");
     smart_common_slot=api->ResolveSymbol("g_pGameCommon");
     int size=api->GetTypeSize("ProjectileParams");
-    bool ok=(uintptr_t)smart_velocity==image+(throw_115?0x206ed0:0x1e98b0) &&
-        (uintptr_t)smart_step==image+(throw_115?0x2073d0:0x1e9d10) &&
-        (uintptr_t)smart_common_slot==image+(throw_115?0x10ed428:0x103add0) &&
+    bool ok=(uintptr_t)smart_velocity==image+(0x206ed0) &&
+        (uintptr_t)smart_step==image+(0x2073d0) &&
+        (uintptr_t)smart_common_slot==image+(0x10ed428) &&
         api->GetFieldOffset("EqpGrenade_Template","projectileParams")==0x108 &&
         api->GetFieldOffset("GameCommon","m_pCollisionWorld")==0x10 &&
         api->GetFieldOffset("Entity_Common","m_collisionEntityIndex")==0x2c &&
@@ -952,12 +945,6 @@ static void release_for_item(DK2ML_Regs *r,uintptr_t item,bool allow_spread) {
     if(allow_spread && !angled) apply_spread(r,item,moving);
 }
 
-static int release_pre(DK2ML_Regs *r,void *user) {
-    (void)user;
-    r->scratch[0]=0;
-    release_for_item(r,r->rcx,U(r->rcx,0x2c)==5);
-    return DK2ML_CALL_ORIGINAL;
-}
 
 static int projectile_pre(DK2ML_Regs *r,void *user) {
     (void)user;
@@ -1134,24 +1121,17 @@ void gameplay_moving_throws_reset(void) {
     changed(NULL,NULL);spread_changed(NULL,NULL);
 }
 
-static bool throw_mode_item(void *data,int index,const char **out) {
-    (void)data;
-    if(index<0||index>=3)return false;
-    *out=throw_modes[index];return true;
-}
 static void draw_throw_mode(void) {
     int selected=throw_mode;
     bool picked=false;
     const char *label="Throw mode###throw_mode";
     if(throw_combo_array)
         picked=throw_combo_array(label,&selected,throw_modes,3,-1);
-    else if(throw_combo_legacy)
-        picked=throw_combo_legacy(label,&selected,throw_mode_item,NULL,3,-1);
-    else if(gt_text&&gt_same_line&&(gt_button_plain||gt_button_ex)) {
+    else if(gt_text&&gt_same_line&&gt_button_plain) {
         /* Retain a working selector on builds with no compatible Combo. */
         char button[80];snprintf(button,sizeof button,"%s###throw_mode",throw_modes[throw_mode]);
         const GT_HotkeyVec size={gt_binding_control_width(),0};
-        picked=gt_button_plain?gt_button_plain(button,&size):gt_button_ex(button,&size,0);
+        picked=gt_button_plain(button,&size);
         if(picked)selected=(throw_mode+1)%3;
         gt_same_line(0,-1);
         if(gt_align_text)gt_align_text();
@@ -1190,33 +1170,12 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
            api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK && api->EnableHook(p)==DK2ML_OK;
 }
 
-static bool hook_release(bool modern,unsigned version,bool v114b) {
-    if(version==115) {
-        uintptr_t update=(uintptr_t)api->ResolveSymbol("Grenade::Update");
-        static const unsigned char launch[]={0x48,0x89,0x74,0x24,0x20,0xe8,0xe6,0xab,0,0};
-        if(update!=image+0x300670||memcmp((void *)(image+0x300720),launch,sizeof launch))return false;
-        grenade_launch_return=image+0x30072a;
-        return hook("GameServer::CreateProjectile",0x30b310,projectile_pre,release_post);
-    }
-    if(v114b) {
-        uintptr_t update=(uintptr_t)api->ResolveSymbol("Grenade::Update");
-        uintptr_t release=(uintptr_t)api->ResolveSymbol("Grenade::Throw");
-        /* The outlined release keeps the same projectile argument contract.
-           Verify the state-5 dispatch and launch call before capturing its return. */
-        const unsigned char dispatch[]={0x83,0xf8,0x05,0x75,0x08,0x48,0x8b,0xcb,0xe8,0x3b,0,0,0};
-        const unsigned char launch[]={0x48,0x89,0x7c,0x24,0x20,0xe8,0x61,0x90,0,0};
-        if(update!=image+0x2d00e0 || release!=image+0x2d0150 ||
-           memcmp((const void *)(update+0x28),dispatch,sizeof dispatch) ||
-           memcmp((const void *)(release+0x85),launch,sizeof launch))return false;
-        grenade_launch_return=release+0x8f;
-        return hook("GameServer::CreateProjectile",0x2d9240,projectile_pre,release_post);
-    }
-    if(!modern) return hook("Grenade::Throw",0x2bfd70,release_pre,release_post);
+static bool hook_release(void) {
     uintptr_t update=(uintptr_t)api->ResolveSymbol("Grenade::Update");
-    const unsigned char launch[]={0x48,0x89,0x7c,0x24,0x20,0xe8,0x2c,0xab,0x00,0x00};
-    if(update!=image+(version==114?0x2e8ea0:0x2e86f0) || memcmp((const void *)(update+0xba),launch,sizeof launch)) return false;
-    grenade_launch_return=update+0xc4;
-    return hook("GameServer::CreateProjectile",version==114?0x2f3a90:0x2f32e0,projectile_pre,release_post);
+    static const unsigned char launch[]={0x48,0x89,0x74,0x24,0x20,0xe8,0xe6,0xab,0,0};
+    if(update!=image+0x300670||memcmp((void *)(image+0x300720),launch,sizeof launch))return false;
+    grenade_launch_return=image+0x30072a;
+    return hook("GameServer::CreateProjectile",0x30b310,projectile_pre,release_post);
 }
 int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     const wchar_t *dir=loader->GetConfigDir();
@@ -1237,7 +1196,7 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     if(!gt_hotkey_add_options(loader,&throw_hotkey,"Moving Throws toggle key","Moving Throws modifiers"))return 1;
     option.type=DK2ML_OPTION_CHOICE;option.choices=throw_modes;option.choiceCount=3;
     option.label="Throw mode";option.value=&throw_mode;
-    option.tooltip="Applies to regular and angled throws. Smart checks native trajectories on 114-B and 115 and stops before obstructions; unsupported builds fall back to stationary. Moving allows unrestricted movement.";
+    option.tooltip="Applies to regular and angled throws. Smart checks native trajectories on DK2 1.15 and stops before obstructions; unavailable trajectory checks fall back to stationary. Moving allows unrestricted movement.";
     if(loader->AddOption(&option)!=DK2ML_OK) return 1;
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Wait for detonation (when enabled)";option.value=&wait_for_detonation;
@@ -1264,36 +1223,17 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
 
 int gameplay_moving_throws_init(const DK2ML_API *loader) {
     api=loader;
-    unsigned version=api->GetGameVersion();
-    if(version!=112 && version!=113 && version!=114 && version!=115) return 1;
-    bool modern=version>=113;
-    bool v114b=gameplay_is_114_b(api);
-    throw_115=gameplay_is_115(api);
-    if(version==115&&!throw_115)return 1;
-    path_replacement_supported=v114b||throw_115;
+    if(!gameplay_is_115(api))return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-(throw_115?0x19ed10:modern?(v114b?0x187f60:version==114?0x1924d0:0x1920e0):0x187f70);
+    image=camera-(0x19ed10);
     server_slot=api->ResolveSymbol("g_pGameServer");
     checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     slider=(void *)api->ResolveSymbol("ImGui::SliderScalar");
     throw_begin_disabled=(void*)api->ResolveSymbol("ImGui::BeginDisabled");
     throw_end_disabled=(void*)api->ResolveSymbol("ImGui::EndDisabled");
-    throw_combo_array=NULL;throw_combo_legacy=NULL;
-    if(v114b) {
-        /* Match the callback overload already verified by Pause On Contact. */
-        void *combo=api->ResolveSymbol("ImGui::Combo");
-        static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56};
-        unsigned char actual[sizeof head];SIZE_T count=0;
-        if((uintptr_t)combo==image+0x3161b0&&
-           ReadProcessMemory(GetCurrentProcess(),combo,actual,sizeof actual,&count)&&
-           count==sizeof actual&&!memcmp(actual,head,sizeof head))
-            throw_combo_legacy=(void*)combo;
-    }else if(modern)
-        throw_combo_array=(void*)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z");
-    else
-        throw_combo_legacy=(void*)api->ResolveSymbol("ImGui::Combo");
-    if(api->Log&&!throw_combo_array&&!throw_combo_legacy)
+    throw_combo_array=(void*)api->ResolveSymbol("?Combo@ImGui@@YA_NPEBDPEAHQEBQEBDHH@Z");
+    if(api->Log&&!throw_combo_array)
         api->Log("Moving Throws: compatible dropdown unavailable; using cycling selector.");
     int64_t slider_type=0;
     if(api->GetEnumValue("ImGuiDataType_","ImGuiDataType_Float",&slider_type)!=DK2ML_OK) return 1;
@@ -1302,9 +1242,9 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
     human_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     action_server_type=(uintptr_t)api->ResolveSymbol("ActionWP_Server::GetType");
     if(!checkbox || !slider || !grenade_target_type || !human_type || !action_server_type ||
-       ((v114b||throw_115)&&(grenade_target_type!=image+(throw_115?0x2c9cc0:0x29e280)||human_type!=image+(throw_115?0x2ce0e0:0x2a2320)||
-                action_server_type!=image+(throw_115?0x2bba40:0x293770))) ||
-       (uintptr_t)server_slot!=image+(throw_115?0x10ee298:modern?(v114b?0x103bc18:version==114?0x105f3b8:0x105f398):0xff2838) ||
+       ((grenade_target_type!=image+(0x2c9cc0)||human_type!=image+(0x2ce0e0)||
+                action_server_type!=image+(0x2bba40))) ||
+       (uintptr_t)server_slot!=image+(0x10ee298) ||
        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_inventory")!=0x12c0 ||
        api->GetFieldOffset("Human_Server","m_commandsQueue")!=0x310 ||
@@ -1320,16 +1260,16 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
        crouch>0 && crouch<=INT32_MAX && crouch!=1 && crouch!=ACTION_SPRINT &&
        crouch!=11 && crouch!=ACTION_THROW)
         crouch_toggle_action=(uint32_t)crouch;
-    if(v114b||throw_115) {
+    {
         int64_t click_event=0;
         run_client_slot=(const uintptr_t *)api->ResolveSymbol("g_pGameClient");
         run_potential_slot=(const uintptr_t *)api->ResolveSymbol("ActionWP_Client::s_potential");
         run_waypoint_type=(uintptr_t)api->ResolveSymbol("ActionWP_Client::GetType");
         refresh_waypoint_visuals=(void *)api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
-        if((uintptr_t)run_client_slot!=image+(throw_115?0x10ec2b0:0x1039c60) ||
-           (uintptr_t)run_potential_slot!=image+(throw_115?0x10bf590:0x100cf58) ||
-           run_waypoint_type!=image+(throw_115?0x9bfe0:0x97740) ||
-           (uintptr_t)refresh_waypoint_visuals!=image+(throw_115?0xa1840:0x9c430) ||
+        if((uintptr_t)run_client_slot!=image+(0x10ec2b0) ||
+           (uintptr_t)run_potential_slot!=image+(0x10bf590) ||
+           run_waypoint_type!=image+(0x9bfe0) ||
+           (uintptr_t)refresh_waypoint_visuals!=image+(0xa1840) ||
            api->GetFieldOffset("GUI::Item","m_userData")!=848 ||
            api->GetFieldOffset("GUI::sUserData","id")!=8 ||
            api->GetFieldOffset("GUI::sEventParams","owner")!=0 ||
@@ -1342,31 +1282,27 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
            api->GetFieldOffset("sActionWP","wpIndex")!=0x48 ||
            api->GetEnumValue("GUI::Events::eEventType","GUI_GAME_WAYPOINT_CLICKED",&click_event)!=DK2ML_OK ||
            click_event!=81 ||
-           !hook("GameGUI::WaypointMenu_OnEvent",throw_115?0xf57e0:0xe4c30,defer_body_run_pre,NULL)) return 1;
+           !hook("GameGUI::WaypointMenu_OnEvent",0xf57e0,defer_body_run_pre,NULL)) return 1;
     }
-    smart_native_available=(v114b||throw_115) && smart_bind();
-    if(api->Log)api->Log("Smart Throws: native trajectory=%s shared budget=%s",
-        smart_native_available?"ready":"unavailable",gameplay_smart_budget_available?"ready":"unavailable");
-    inline_clip_names=modern;
-    clip_mask_offset=modern?0x40:0x18;
-    clip_additive_offset=modern?0x78:0x50;
-    if(modern &&
+    smart_native_available=smart_bind();
+    if(!smart_native_available||!gameplay_smart_budget_available)
+        api->Log("Smart Throws: native trajectory or shared movement budget unavailable.");
+    if(
        (api->GetFieldOffset("Entity_Client","m_pAnimManager")!=0x178 ||
         api->GetFieldOffset("Human_Client","m_prevAnims")!=0x100c ||
         api->GetFieldOffset("KHM::CAnimationManager","m_lRunningAnimations")!=0x6c40 ||
         api->GetFieldOffset("KHM::sRunningAnimation","name")!=0 ||
         api->GetFieldOffset("KHM::sRunningAnimation","pMask")!=clip_mask_offset ||
         api->GetFieldOffset("KHM::sRunningAnimation","bAdditive")!=clip_additive_offset)) return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",throw_115?0x2ec200:modern?(v114b?0x2be4a0:version==114?0x2d5a80:0x2d52d0):0x2aee70,collision_pre,collision_post) ||
-       (!modern && !hook("ActionWP_Server::DoAction",0x285840,action_pre,action_post)) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",0x2ec200,collision_pre,collision_post) ||
        !gameplay_hook_waypoint_movement(api,movement_pre,movement_post) ||
-       !hook("Human_Server::Net_SerializeStateWrite",throw_115?0x2d1d50:modern?(v114b?0x2a53d0:version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,movement_post) ||
-       !hook("Human_Server::ProcessCmdGrenadeThrow",throw_115?0x2e17e0:modern?(v114b?0x2b35b0:version==114?0x2cbec0:0x2cb710):0x2a3d10,throw_command_pre,NULL) ||
-       !hook_release(modern,version,v114b) ||
-       !hook("ActionWP_Server::ActionGrenade",throw_115?0x2bdc60:modern?(v114b?0x2956d0:version==114?0x2a8070:0x2a78d0):0x286010,
-             modern?grenade_action_pre:finish_pre,modern?action_post:NULL) ||
-       !hook("Human_Client::Update",throw_115?0xb76b0:modern?(v114b?0xaf0e0:version==114?0xaee80:0xaea10):0xb08a0,client_update_pre,client_update_post) ||
-       !hook("KHM::CAnimationManager::UpdateAnimation",throw_115?0x243240:modern?(v114b?0x224dc0:version==114?0x230d40:0x230570):0x21cb40,blend_pre,blend_post) ||
+       !hook("Human_Server::Net_SerializeStateWrite",0x2d1d50,snapshot_pre,movement_post) ||
+       !hook("Human_Server::ProcessCmdGrenadeThrow",0x2e17e0,throw_command_pre,NULL) ||
+       !hook_release() ||
+       !hook("ActionWP_Server::ActionGrenade",0x2bdc60,
+             grenade_action_pre,action_post) ||
+       !hook("Human_Client::Update",0xb76b0,client_update_pre,client_update_post) ||
+       !hook("KHM::CAnimationManager::UpdateAnimation",0x243240,blend_pre,blend_post) ||
        api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset,NULL)!=DK2ML_OK ||
        api->Subscribe(DK2ML_EVENT_FRAME,throw_toggle_frame,NULL)!=DK2ML_OK) return 1;
     return 0;

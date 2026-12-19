@@ -5,8 +5,8 @@
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
-DK2ML_PLUGIN_MANIFEST(3, "Reload While Moving", "0.1.8", "Rake5000", "", 112);
-__declspec(dllexport) const char *DESCRIPTION = "Standing troops keep moving during magazine reloads; crouch walking is supported at planned reload waypoints on 114-B. Running is limited to walking until the reload finishes.";
+DK2ML_PLUGIN_MANIFEST(3, "Reload While Moving", "0.1.8", "Rake5000", "",115);
+__declspec(dllexport) const char *DESCRIPTION = "Standing troops keep moving during magazine reloads; crouch walking is supported at planned reload waypoints on DK2 1.15. Running is limited to walking until the reload finishes.";
 static const DK2ML_API *api;
 static uintptr_t image;
 static uintptr_t human_get_type;
@@ -18,13 +18,9 @@ static bool enabled = true;
 static GT_Hotkey reload_hotkey={.key='R',.modifiers=GT_ALT,.default_key='R',.default_modifiers=GT_ALT};
 extern void gameplay_contact_toggle_notice(const char *message);
 #endif
-static bool crouched_waypoint_reloads;
 static wchar_t config[MAX_PATH];
 static bool (*imgui_checkbox)(const char *,bool *);
 static void (*imgui_text)(const char *,...);
-typedef struct {float x,y;} RwmVec2;
-static bool (*imgui_button_ex)(const char *,const RwmVec2 *,int);
-static bool (*imgui_button)(const char *,const RwmVec2 *);
 static char recovery_message[144];
 static bool (*process_reload)(void *, void *);
 /* 114-B ActionReload/ActionReloadEnd call this exact native stance queue. */
@@ -188,7 +184,7 @@ static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
 }
 static bool crouch_walking_at_reload(uintptr_t h,uintptr_t a) {
-    if(!crouched_waypoint_reloads || !eligible_magazine(h) ||
+    if(!eligible_magazine(h) ||
        (U32(h,0x1fc)&0x60)!=0x20 || (U32(a,0x170)&3)!=2 ||
        !has_route_to_walk(h)) return false;
     uintptr_t actions=PTR(h,0x1530);
@@ -340,7 +336,7 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
     }
     /* State 2 has already queued and performed the temporary crouch.
        Adopt its active reload only if we can preserve native restoration. */
-    bool temporary_crouch=crouched_waypoint_reloads && U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD;
+    bool temporary_crouch=U32(a,0x188)==NATIVE_TEMP_CROUCH_RELOAD;
     FacingWatch *w=NULL;
     if(temporary_crouch &&
        (!crouch_walking || !queue_crouch || !(w=watch_facing(h)))) {
@@ -465,36 +461,19 @@ static bool hook(const char *name,uintptr_t rva,DK2ML_PreFn pre,DK2ML_PostFn pos
 }
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
-    unsigned version=api->GetGameVersion();
-#ifdef INSTALL_WAYPOINT_MOVEMENT
-    if(version!=112 && version!=113 && version!=114 && version!=115)return 1;
-    bool v115=gameplay_is_115(api);
-    if(version==115&&!v115)return 1;
-#else
-    if(version!=112)return 1;
-    bool v115=false;
-#endif
-    bool modern=version>=113;
-#ifdef INSTALL_WAYPOINT_MOVEMENT
-    bool v114b=gameplay_is_114_b(api);
-#else
-    bool v114b=false;
-#endif
-    crouched_waypoint_reloads=v114b||v115;
+    if(!gameplay_is_115(api))return 1;
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_text=(void (*)(const char *,...))api->ResolveSymbol("ImGui::Text");
-    imgui_button=modern&&!v114b?(void *)api->ResolveSymbol("ImGui::Button"):NULL;
-    imgui_button_ex=modern&&!v114b?NULL:(void *)api->ResolveSymbol("ImGui::ButtonEx");
-    if(!imgui_checkbox||!imgui_text||(!imgui_button&&!imgui_button_ex))return 1;
+    if(!imgui_checkbox||!imgui_text)return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-(v115?0x19ed10:modern?(v114b?0x187f60:version==114?0x1924d0:0x1920e0):0x187f70);
+    image=camera-(0x19ed10);
     human_get_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     server_slot=api->ResolveSymbol("g_pGameServer");
     input_slot=api->ResolveSymbol("g_pGameInput");
-    if(human_get_type!=image+(v115?0x2ce0e0:modern?(v114b?0x2a2320:version==114?0x2b7f70:0x2b77d0):0x292bd0) ||
-       (uintptr_t)server_slot!=image+(v115?0x10ee298:modern?(v114b?0x103bc18:version==114?0x105f3b8:0x105f398):0xff2838) ||
-       (uintptr_t)input_slot!=image+(v115?0x10c1d40:modern?(v114b?0x100f700:version==114?0x1032ea0:0x1032e90):0xfe8a68)) return 1;
+    if(human_get_type!=image+(0x2ce0e0) ||
+       (uintptr_t)server_slot!=image+(0x10ee298) ||
+       (uintptr_t)input_slot!=image+(0x10c1d40)) return 1;
     if(api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_humanType")!=0x138 ||
@@ -510,12 +489,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetFieldOffset("Firearm","m_shootsBullets")!=0x47 ||
        api->GetFieldOffset("Firearm","m_isCurrentlyCyclicReloading")!=0x44) return 1;
     process_reload=(void *)api->ResolveSymbol("Human_Server::ProcessCmdFirearmReload");
-    if((uintptr_t)process_reload!=image+(v115?0x2de950:modern?(v114b?0x2b0760:version==114?0x2c90f0:0x2c8950):0x2a0f90)) return 1;
-    /* Verified in archived exact 114-B: ActionReload+0x99 and
-       ActionReloadEnd+0x7e pass human in RCX, false in EDX to 0x2af710.
-       The existing exact-build gate covers this native entry. */
-    queue_crouch=v114b?(void *)(image+0x2af710):NULL;
-    if(v115) {
+    if((uintptr_t)process_reload!=image+(0x2de950)) return 1;
+    {
         void *target=api->ResolveSymbol("Human_Server::CmdQueueCrouch");
         static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x08,0x57,0x44,0x8b,0x81,0x18,0x12,0,0};
         static const struct {uintptr_t site;unsigned char bytes[5];} calls[]={
@@ -536,7 +511,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     DK2ML_Option o={0};o.structSize=sizeof(o);o.type=DK2ML_OPTION_HEADER;o.label=RWM_SETTINGS_TITLE;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
-    o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip=crouched_waypoint_reloads?"Keep troopers moving during magazine reloads, including crouch-walking at planned reload waypoints. Sprinting slows to walking. Reloads with go codes behave normally.":"Keep standing troopers moving during magazine reloads. Sprinting slows to walking. Reloads with go codes behave normally.";o.value=&enabled;o.onChange=changed;
+    o.type=DK2ML_OPTION_BOOL;o.label=RWM_RELOAD_LABEL;o.tooltip="Keep troopers moving during magazine reloads, including crouch-walking at planned reload waypoints. Sprinting slows to walking. Reloads with go codes behave normally.";o.value=&enabled;o.onChange=changed;
     if(api->AddOption(&o)!=DK2ML_OK) return 1;
 #ifdef RWM_GAMEPLAY_HOTKEY
     gt_hotkey_init(&reload_hotkey,config,L"Plugin",L"ToggleKey",L"ToggleModifiers");
@@ -544,18 +519,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->Subscribe(DK2ML_EVENT_FRAME,reload_toggle_frame,NULL)!=DK2ML_OK)return 1;
 #endif
     if(api->PublishInterface("Rake5000.Settings.ReloadWhileMoving",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",v115?0x2ec200:modern?(v114b?0x2be4a0:version==114?0x2d5a80:0x2d52d0):0x2aee70,collision_pre,collision_post) ||
-       !hook("ActionWP_Server::DoAction",v115?0x2bd460:modern?(v114b?0x294f60:version==114?0x2a7870:0x2a70d0):0x285840,action_pre,action_post) ||
-       !hook("ActionWP_Server::ActionReload",v115?0x2c1750:modern?(v114b?0x298000:version==114?0x2ac450:0x2abcb0):0x288a00,reload_pre,NULL) ||
-       !hook("ActionWP_Server::ActionReloadEnd",v115?0x2c1a20:modern?(v114b?0x2981e0:version==114?0x2ac720:0x2abf80):0x288d60,end_pre,NULL) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",0x2ec200,collision_pre,collision_post) ||
+       !hook("ActionWP_Server::DoAction",0x2bd460,action_pre,action_post) ||
+       !hook("ActionWP_Server::ActionReload",0x2c1750,reload_pre,NULL) ||
+       !hook("ActionWP_Server::ActionReloadEnd",0x2c1a20,end_pre,NULL) ||
 #ifdef INSTALL_WAYPOINT_MOVEMENT
        !INSTALL_WAYPOINT_MOVEMENT(api,move_pre,move_post) ||
 #else
        !hook("Human_Server::UpdateWaypointsMove",0x298580,move_pre,move_post) ||
 #endif
-       !hook("Human_Server::ProcessCmdSprinting",v115?0x2e4370:modern?(v114b?0x2b61f0:version==114?0x2ce770:0x2cdfc0):0x2a6bd0,sprint_pre,NULL) ||
-       !hook("Human_Server::Net_SerializeStateWrite",v115?0x2d1d50:modern?(v114b?0x2a53d0:version==114?0x2bca40:0x2bc2a0):0x2956a0,snapshot_pre,snapshot_post)) return 1;
+       !hook("Human_Server::ProcessCmdSprinting",0x2e4370,sprint_pre,NULL) ||
+       !hook("Human_Server::Net_SerializeStateWrite",0x2d1d50,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
-    api->Log("Reload While Moving 0.1.8 ready; enabled=%u",enabled);
     return 0;
 }

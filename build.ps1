@@ -17,8 +17,8 @@ $sources=@(
  'gameplay_tweaks/solid.c','gameplay_tweaks/reload.c','gameplay_tweaks/moving_throws.c',
  'gameplay_tweaks/suppression.c','gameplay_tweaks/contact.c','enemy_autopause/contact_115_bridge.s','hvt_control/gates_asm.s',
  'pie_targets/pie_targets.c','pie_targets/bridge.s',
- 'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s',
- 'suppression_moving_research/native_113_bridge.s'
+ 'gameplay_tweaks/waypoint_movement.c',
+ 'suppression_moving_research/native_115_bridge.s'
 ) | ForEach-Object {Join-Path $root $_}
 Invoke-Zig (@('cc','-shared','-target','x86_64-windows-gnu','-O2','-Wall','-Wextra','-Werror')+
  $sources+@('-o',(Join-Path $build 'Rake5000GameplayTweaks.dll'),'-luser32','-lwinmm','-lgdi32'))
@@ -40,13 +40,11 @@ if($RunTests){
     Invoke-SuiteTest 'test_wait_pie' @('enemy_autopause/test_wait_pie.c','enemy_autopause/contact_115_bridge.s')
     Invoke-SuiteTest 'test_contact_settings' @('enemy_autopause/test_contact_settings.c')
     Invoke-SuiteTest 'test_notice_position_115' @('enemy_autopause/test_notice_position_115.c')
-    Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_113_bridge.s','suppression_moving_research/test_native_113_bridge.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
-    Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s','gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s')
+    Invoke-SuiteTest 'test_suppression_startup' @('suppression_moving_research/test_startup.c','suppression_moving_research/native_115_bridge.s','gameplay_tweaks/waypoint_movement.c')
+    Invoke-SuiteTest 'test_pie_targets' @('pie_targets/test_pie_targets.c','pie_targets/bridge.s','pie_targets/test_bridge.s','pie_targets/native_predicate.s','gameplay_tweaks/waypoint_movement.c')
     Invoke-SuiteTest 'test_moving_throws' @('gameplay_tweaks/test_moving_throws.c',
-        'gameplay_tweaks/waypoint_movement.c','gameplay_tweaks/waypoint_movement_bridge.s') @('-luser32')
-    Invoke-SuiteTest 'test_waypoint_movement' @('gameplay_tweaks/test_waypoint_movement.c',
-        'gameplay_tweaks/test_waypoint_movement_bridge.s','gameplay_tweaks/waypoint_movement.c',
-        'gameplay_tweaks/waypoint_movement_bridge.s')
+        'gameplay_tweaks/waypoint_movement.c') @('-luser32')
+    Invoke-SuiteTest 'test_waypoint_movement' @('gameplay_tweaks/test_waypoint_movement.c','gameplay_tweaks/waypoint_movement.c')
     Invoke-SuiteTest 'test_hvt' @('hvt_control/test_hvt.c','hvt_control/gates_asm.s','hvt_control/test_stubs.s',
         'hvt_control/native_owner_fixture.s','hvt_control/native_hold_fixture.s','hvt_control/native_path_capacity_fixture.s',
         'hvt_control/native_surrender_fixture.s','hvt_control/native_rescue_fixture.s') @('-luser32')
