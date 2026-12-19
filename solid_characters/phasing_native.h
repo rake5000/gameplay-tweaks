@@ -238,15 +238,23 @@ static bool phase_native_init(void) {
         phase_is_moving=(bool (*)(const void *))moving;
     else phase_is_moving=NULL;
     if(!phase_is_moving)api->Log("Solid Characters: peer movement unavailable; stationary-peer fallback active.");
-    // Optional: if the command gate is not verified, keep the old hard core.
-    void *standing=api->ResolveSymbol("Human_Server::CmdMovementIsStanding");
+    // Use the standing predicate called by this exact 1.15 movement routine.
+    // The verified call and entry make this independent of name lookup.
+    const uintptr_t stand_call=base+0x2d6381,standing=base+0x2dcca0;
+    static const unsigned char stand_call115[]={0xe8,0x1a,0x69,0x00,0x00};
     static const unsigned char stand115[]={0x8b,0x81,0xfc,0x01,0x00,0x00,0x44,0x8b,0xc0,0x8b,0x91,0x3c,0x01,0x00,0x00};
     phase_cmd_is_standing=NULL;
-    if((uintptr_t)standing==base+(0x2dcca0)&&
-       api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED&&
-       phase_read(standing,bytes,sizeof stand115)&&!memcmp(bytes,stand115,sizeof stand115))
+    if(api->GetFieldOffset("Human_Server","m_moveSpeed")!=PH_MOVE_SPEED)
+        api->Log("Solid Characters: moving-core disabled (move-speed layout mismatch).");
+    else if(!phase_read((void*)stand_call,bytes,sizeof stand_call115)||
+            memcmp(bytes,stand_call115,sizeof stand_call115))
+        api->Log("Solid Characters: moving-core disabled (standing call mismatch).");
+    else if(!phase_read((void*)standing,bytes,sizeof stand115)||memcmp(bytes,stand115,sizeof stand115))
+        api->Log("Solid Characters: moving-core disabled (standing entry mismatch).");
+    else {
         phase_cmd_is_standing=(bool (*)(const void *))standing;
-    if(!phase_cmd_is_standing)api->Log("Solid Characters: moving-core pass-through unavailable; existing core rules retained.");
+        api->Log("Solid Characters: moving-core pass-through binding ready.");
+    }
     phase_return=base+(0x2d63cd);
 #ifdef GT_SMART_THROW_BUDGET
     gameplay_smart_budget_available=api->CreateSafeHook(advance,shared_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
