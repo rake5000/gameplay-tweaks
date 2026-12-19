@@ -177,7 +177,7 @@ static const R5K_ResettableSettingsModule settings_module={
  {sizeof(R5K_ResettableSettingsModule),"Solid Characters",draw_module_settings},reset_module_settings
 };
 static float solid_friendly_spacing(void) {
-    return enabled&&phasing_available?2.0f*friendly_core_radius:-1.0f;
+    return enabled?2.0f*friendly_core_radius:-1.0f;
 }
 static const struct {
     uint32_t struct_size;

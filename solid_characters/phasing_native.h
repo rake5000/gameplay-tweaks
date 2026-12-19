@@ -2,7 +2,7 @@
    AdvanceAlongPath's xmm2 is the native distance budget, BEFORE the function
    advances its index or wait state. Only the human movement caller is scaled;
    recursive AdvanceAlongPath calls and other callers retain native arguments. */
-static bool phasing_available,protect_engaging=true;
+static bool protect_engaging=true;
 static float friendly_core_radius=.10f,phasing_speed=50;
 static const float core_min=0,phase_min=25,phase_max=75;
 static uintptr_t phase_return;
@@ -118,7 +118,7 @@ static bool phase_peer_end(const unsigned char *h,Position origin,int dt,float b
    combine by minimum speed, never by multiplying for each overlapping actor. */
 static int phase_budget_pre(DK2ML_Regs *r,void *user) {
     (void)user;
-    if(!enabled||!phasing_available||!r->stack||r->stack[0]!=phase_return)return DK2ML_CALL_ORIGINAL;
+    if(!enabled||!r->stack||r->stack[0]!=phase_return)return DK2ML_CALL_ORIGINAL;
     const unsigned char *self=(const unsigned char *)(uintptr_t)r->rbx;
     const unsigned char *wp=(const unsigned char *)(uintptr_t)r->rcx;
     const Position *from=(const Position *)(uintptr_t)r->rdx;

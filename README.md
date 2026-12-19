@@ -1,10 +1,11 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.23-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.24-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.23-dev
+## Version 0.5.24-dev
 
 - Two moving friendly troopers can pass through each other's solid core at half the configured squeeze speed. Standing teammates and engagement protection retain their existing behavior. The standing check uses the same verified game call as native movement.
+- Restored the squeeze slowdown that was bypassed after the 1.15 migration.
 
 ## Version 0.5.19
 
