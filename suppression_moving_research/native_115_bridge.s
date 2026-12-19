@@ -74,3 +74,21 @@ suppression_115_collision_bridge:
 .Lcollision_115_skip:
     suppression_restore
     jmp *suppression_115_collision_skip(%rip)
+
+# Both native highlight radii are live in XMM7/XMM9 at this join. The C
+# callback returns zero when this is not the local suppression preview.
+.globl suppression_115_highlight_bridge
+suppression_115_highlight_bridge:
+    suppression_save
+    mov %r14,%rcx
+    call suppression_preview_radius
+    movd %xmm0,%eax
+    test %eax,%eax
+    jz .Lhighlight_native
+    movss %xmm0,%xmm7
+    movss %xmm0,%xmm9
+.Lhighlight_native:
+    suppression_restore
+    mov 0x250(%r14),%r15d
+    movss 0x258(%r14),%xmm11
+    jmp *suppression_115_highlight_resume(%rip)

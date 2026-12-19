@@ -47,7 +47,7 @@ static void (*imgui_text)(const char *,...);
 static bool (*imgui_slider)(const char *,int,void *,const void *,const void *,const char *,int);
 static int float_type,int_type;
 static _Thread_local uintptr_t editing_action;
-static _Thread_local uintptr_t firing_human,preview_action;
+static _Thread_local uintptr_t firing_human;
 static _Thread_local uintptr_t drag_human;
 #define U32(p,o) (*(uint32_t *)((uintptr_t)(p)+(o)))
 #define PTR(p,o) (*(uintptr_t *)((uintptr_t)(p)+(o)))
@@ -59,9 +59,9 @@ static _Thread_local uintptr_t drag_human;
 #define SUPPRESSION 17u
 #include "weapon_bindings.h"
 typedef struct SuppressionGlobals {
-    uintptr_t client,server,library,rate,highlight_radius;
+    uintptr_t client,server,library,rate;
 } SuppressionGlobals;
-static const SuppressionGlobals globals_115={0x10ec2b0,0x10ee298,0x10edac8,0x10edae0,0x10edaf4};
+static const SuppressionGlobals globals_115={0x10ec2b0,0x10ee298,0x10edac8,0x10edae0};
 static const SuppressionGlobals *const globals=&globals_115;
 typedef struct MenuScope {
     struct MenuScope *previous;
@@ -222,9 +222,8 @@ static int preview_pre(DK2ML_Regs *r,void *user) {
     (void)user;
     if(!preview_function || !preview_eligible(r->rcx))return DK2ML_CALL_ORIGINAL;
     *(float *)(preview_copy+4096)=minimum_distance;
-    uintptr_t previous=preview_action;preview_action=r->rcx;
     preview_function((void *)r->rcx,(void *)r->rdx,(void *)r->r8);
-    preview_action=previous;return DK2ML_SKIP_ORIGINAL;
+    return DK2ML_SKIP_ORIGINAL;
 }
 /* Build 113's client update inlines the trajectory generator and only
    runs it on m_grenadeTrajectoryDirty. For an active suppression waypoint
@@ -291,12 +290,11 @@ static void arc_update_post(DK2ML_Regs *r,void *user) {
        Placement minimum must not move an already placed target. */
     uint32_t x=U32(a,0x6c),z=U32(a,0x74);
     float previous_min=F32(preview_copy,4096);
-    uintptr_t previous_action=preview_action;
     float position[3]={0},direction[3]={0};
     F32(a,0x6c)=now.x;F32(a,0x74)=now.z;
-    F32(preview_copy,4096)=0.0f;preview_action=a;
+    F32(preview_copy,4096)=0.0f;
     preview_function((void *)a,position,direction);
-    preview_action=previous_action;F32(preview_copy,4096)=previous_min;
+    F32(preview_copy,4096)=previous_min;
     U32(a,0x6c)=x;U32(a,0x74)=z;
     *old=now;
 }
@@ -310,16 +308,10 @@ static int cone_pre(DK2ML_Regs *r,void *user) {
     float ratio=distance>0?fminf(aim_radius/distance,1.0f):1.0f;
     DK2ML_SetResultFloat(r,asinf(ratio)*114.591552734375f);return DK2ML_SKIP_ORIGINAL;
 }
-/* This temporary radius is read only by the native UI highlight call. Actual
-   suppression-effect calculations keep the game's original global radius. */
-static int highlight_pre(DK2ML_Regs *r,void *user) {
-    (void)user;r->scratch[0]=0;
-    if(preview_action!=r->rcx || !preview_eligible(r->rcx))return DK2ML_CALL_ORIGINAL;
-    r->scratch[0]=image+globals->highlight_radius;r->scratch[1]=U32(image,globals->highlight_radius);
-    F32(image,globals->highlight_radius)=aim_radius;return DK2ML_CALL_ORIGINAL;
-}
-static void highlight_post(DK2ML_Regs *r,void *user) {
-    (void)user;if(r->scratch[0])U32(r->scratch[0],0)=(uint32_t)r->scratch[1];
+/* Both native circle radii have been selected at the 1.15 bridge site.
+   Override the two render registers only while drawing our local preview. */
+float suppression_preview_radius(uintptr_t action) {
+    return preview_eligible(action) ? aim_radius : 0.0f;
 }
 static void refresh_previews(void) {
     uintptr_t client=PTR(image,globals->client);if(!client)return;
@@ -582,12 +574,12 @@ static void area_post(DK2ML_Regs *r,void *user) {
 }
 /* state.radius is passed into the real firearm spread calculation. Restrict
    the override to the local target object of our native area-fire invocation;
-   restore it before returning to the command. The 1.14 area command sets
-   the area-fire flag at +0x53; 1.12/1.13 use +0x4b. */
+   restore it before returning to the command. DK2 1.15 sets bit 1 at
+   target+0x53 before calling Human_TryShootingFirearm. */
 static int shot_pre(DK2ML_Regs *r,void *user) {
     (void)user;r->scratch[0]=0;uintptr_t t=r->rdx;
     if(!enabled || !firing_human || r->rcx!=firing_human || !t || PTR(t,0)!=0 ||
-       !(*(uint8_t *)(t+(0x4b))&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
+       !(*(uint8_t *)(t+0x53)&2) || U32(t,0x28)!=2)return DK2ML_CALL_ORIGINAL;
     r->scratch[0]=t;r->scratch[1]=U32(t,0x38);F32(t,0x38)=aim_radius;
     return DK2ML_CALL_ORIGINAL;
 }
@@ -963,7 +955,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !hook("ActionWP_Client::UpdateSuppressionTrajectory",((0xa4c00)),preview_pre,NULL) ||
        (!hook("ActionWP_Client::Update",0x9f2f0,arc_update_pre,arc_update_post)) ||
        !hook("ActionWP_Client::GetSuppressiveFireConeAngle",((0xa5f70)),cone_pre,NULL) ||
-       !hook("ActionWP_Client::UpdateGrenadeHighlight",((0xa5270)),highlight_pre,highlight_post) ||
        !hook("ActionWP_Server::Net_ReceiveEvent",0x2bc390,changed_event_pre,changed_event_post))return 1;
     if(!suppression_install_native_115())return 1;
     apply_intensity();

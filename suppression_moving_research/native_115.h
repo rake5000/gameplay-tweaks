@@ -3,14 +3,22 @@
 uintptr_t *suppression_collision_server_slot;
 void *suppression_115_menu_resume,*suppression_115_menu_skip;
 void *suppression_115_collision_resume,*suppression_115_collision_skip;
+void *suppression_115_highlight_resume;
+extern void suppression_115_highlight_bridge(void);
 extern void suppression_115_menu_bridge(void),suppression_115_collision_bridge(void);
 static const unsigned char suppression_menu_original_115[]={0x4d,0x8b,0x97,0x88,4,0,0,0x4d,0x85,0xd2,0x0f,0x84,0x49,2,0,0};
 static const unsigned char suppression_collision_original_115[]={0x8b,0x8f,0x6c,1,0,0,0x48,0x8b,0x05,0xae,0x17,0xe0,0,0x48,0x8b,0x9c,0xc8,0xe8,2,0,0};
+static const unsigned char suppression_highlight_original_115[]={
+    0x45,0x8b,0xbe,0x50,2,0,0, 0xf3,0x45,0x0f,0x10,0x9e,0x58,2,0,0
+};
+static const unsigned char suppression_shot_flag_115[]={0x80,0x4d,0x93,0x02};
+static const unsigned char suppression_shot_call_115[]={0x48,0x8d,0x54,0x24,0x40,0x48,0x8b,0xcb,0xe8,0xde,0x73,0xfc,0xff};
 static bool suppression_validate_115(void){
     static const struct {const char *name;uintptr_t rva;} symbols[]={
         {"g_pGameClient",0x10ec2b0},{"g_pGameServer",0x10ee298},
         {"g_pObjectLibrary",0x10edac8},{"g_suppressiveFireSuppressionPerSecond",0x10edae0},
-        {"g_suppresiveFireRadius",0x10edaf4},{"s_actionWPResources",0x10f4770},
+        {"s_actionWPResources",0x10f4770},
+        {"ActionWP_Client::UpdateGrenadeHighlight",0xa5270},
         {"FillUtilityOptions",0x10ba80},{"GameGUI::OpenWaypointMenu",0x10d7c0},
         {"Human_Server::UpdateOrientationOnWaypoints",0x2d6ff0},{"Human_Server::Update",0x2d3cc0},
         {"ActionWP_Server::Trigger",0x2bcf40},{"ActionWP_Server::DoAction",0x2bd460},
@@ -25,7 +33,10 @@ static bool suppression_validate_115(void){
     static const unsigned char trigger[]={0x48,0x8b,0xcf,0xe8,0x7b,4,0xfd,0xff};
     static const unsigned char join[]={0x49,0x8b,0xcd,0x41,0xc6,0x85,0xc4,2,0,0,1};
     static const unsigned char event[]={0x41,0x83,0xe8,0x15,0x0f,0x84,0xa5,0,0,0};
-    return !memcmp((void*)(image+0x10bc58),local,sizeof local)&&
+    return !memcmp((void*)(image+0x2e13c6),suppression_shot_flag_115,sizeof suppression_shot_flag_115)&&
+        !memcmp((void*)(image+0x2e15a5),suppression_shot_call_115,sizeof suppression_shot_call_115)&&
+        !memcmp((void*)(image+0xa541b),suppression_highlight_original_115,sizeof suppression_highlight_original_115)&&
+        !memcmp((void*)(image+0x10bc58),local,sizeof local)&&
         !memcmp((void*)(image+0x10beba),restore,sizeof restore)&&
         !memcmp((void*)(image+0x10bec1),suppression_menu_original_115,sizeof suppression_menu_original_115)&&
         !memcmp((void*)(image+0x10c11a),tail,sizeof tail)&&
@@ -39,13 +50,15 @@ static bool suppression_install_native_115(void){
     struct Site {uintptr_t address;const unsigned char *original;size_t length;void (*bridge)(void);DWORD protection;};
     struct Site sites[]={
         {image+0x10bec1,suppression_menu_original_115,sizeof suppression_menu_original_115,suppression_115_menu_bridge,0},
-        {image+0x2ecadd,suppression_collision_original_115,sizeof suppression_collision_original_115,suppression_115_collision_bridge,0}
+        {image+0x2ecadd,suppression_collision_original_115,sizeof suppression_collision_original_115,suppression_115_collision_bridge,0},
+        {image+0xa541b,suppression_highlight_original_115,sizeof suppression_highlight_original_115,suppression_115_highlight_bridge,0}
     };
+    const unsigned count=sizeof sites/sizeof *sites;
     unsigned protected=0;DWORD ignored;
-    for(unsigned i=0;i<2;i++)if(memcmp((void*)sites[i].address,sites[i].original,sites[i].length))return false;
-    for(;protected<2;protected++)
+    for(unsigned i=0;i<count;i++)if(memcmp((void*)sites[i].address,sites[i].original,sites[i].length))return false;
+    for(;protected<count;protected++)
         if(!VirtualProtect((void*)sites[protected].address,sites[protected].length,PAGE_EXECUTE_READWRITE,&sites[protected].protection))break;
-    if(protected!=2){
+    if(protected!=count){
         while(protected){--protected;VirtualProtect((void*)sites[protected].address,sites[protected].length,sites[protected].protection,&ignored);}
         return false;
     }
@@ -53,13 +66,14 @@ static bool suppression_install_native_115(void){
     suppression_115_menu_skip=(void*)(image+0x10c11a);
     suppression_115_collision_resume=(void*)(image+0x2ecaf2);
     suppression_115_collision_skip=(void*)(image+0x2eccaf);
+    suppression_115_highlight_resume=(void*)(image+0xa542b);
     suppression_collision_server_slot=(uintptr_t*)(image+globals->server);
-    for(unsigned i=0;i<2;i++){
+    for(unsigned i=0;i<count;i++){
         unsigned char jump[sizeof suppression_collision_original_115];memset(jump,0x90,sizeof jump);
         jump[0]=0xff;jump[1]=0x25;memset(jump+2,0,4);memcpy(jump+6,&sites[i].bridge,8);
         memcpy((void*)sites[i].address,jump,sites[i].length);
     }
-    for(unsigned i=0;i<2;i++){
+    for(unsigned i=0;i<count;i++){
         VirtualProtect((void*)sites[i].address,sites[i].length,sites[i].protection,&ignored);
         FlushInstructionCache(GetCurrentProcess(),(void*)sites[i].address,sites[i].length);
     }

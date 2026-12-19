@@ -197,12 +197,57 @@ static unsigned arc_calls;
 static uintptr_t arc_expected_owner,arc_expected_target;
 static void fake_arc_preview(void *ap,void *out1,void *out2) {
     uintptr_t a=(uintptr_t)ap;
-    assert(out1 && out2 && preview_action==a);
+    assert(out1 && out2);
     assert(F32(a,0x6c)==F32(arc_expected_owner,0x6c));
     assert(F32(a,0x74)==F32(arc_expected_owner,0x74));
     assert(PTR(a,0x248)==arc_expected_target && F32(preview_copy,4096)==0.0f);
     assert(F32(arc_expected_target,0x6c)==12.0f);
     ++arc_calls;
+}
+typedef struct HighlightResult {
+    float outer,inner;
+    uint32_t previous_geometry;
+    float position;
+} HighlightResult;
+extern void test_highlight_bridge(uintptr_t action,HighlightResult *result);
+extern void test_highlight_resume(void);
+
+static void preview_circle(uintptr_t waypoint,uintptr_t actor) {
+    float saved_radius=aim_radius;
+    suppression_115_highlight_resume=(void*)test_highlight_resume;
+    U32(waypoint,0x250)=UINT32_MAX;
+    F32(waypoint,0x258)=7.5f;
+    for(unsigned setting=1;setting<=9;setting+=8){
+        aim_radius=setting/10.0f;
+        HighlightResult native_inputs[]={
+            {.outer=0.2f,.inner=0.2f}, /* Native default/fallback. */
+            {.outer=0.65f,.inner=0.35f} /* Weapon-specific radii. */
+        };
+        for(unsigned i=0;i<sizeof native_inputs/sizeof *native_inputs;i++){
+            HighlightResult result=native_inputs[i];
+            test_highlight_bridge(waypoint,&result);
+            assert(result.outer==aim_radius && result.inner==aim_radius);
+            assert(result.previous_geometry==UINT32_MAX && result.position==7.5f);
+        }
+    }
+
+    HighlightResult foreign={.outer=0.2f,.inner=0.35f};
+    U32(actor,0x32c)=0;
+    test_highlight_bridge(waypoint,&foreign);
+    assert(foreign.outer==0.2f && foreign.inner==0.35f);
+    U32(actor,0x32c)=1;
+    enabled=false;
+    test_highlight_bridge(waypoint,&foreign);
+    assert(foreign.outer==0.2f && foreign.inner==0.35f);
+    enabled=true;
+    U32(waypoint,0x1f0)=0;
+    test_highlight_bridge(waypoint,&foreign);
+    assert(foreign.outer==0.2f && foreign.inner==0.35f);
+    U32(waypoint,0x1f0)=SUPPRESSION;
+
+    suppression_115_highlight_resume=NULL;
+    aim_radius=saved_radius;
+    puts("PASS: native preview bridge overrides default and weapon-specific radii only for local suppression previews");
 }
 static void active_arc_rendering(void) {
     static unsigned char actor[0xe00],wp[0x300],target[0x100],gun[0x200],copy[8192];
@@ -229,7 +274,7 @@ static void active_arc_rendering(void) {
     DK2ML_Regs regs={.rcx=(uintptr_t)wp};
     assert(arc_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL);arc_update_post(&regs,NULL);
     assert(arc_calls==1 && F32(wp,0x6c)==2 && F32(wp,0x74)==4);
-    assert(F32(wp,0x204)==12 && F32(wp,0x20c)==20 && F32(copy,4096)==1 && !preview_action);
+    assert(F32(wp,0x204)==12 && F32(wp,0x20c)==20 && F32(copy,4096)==1);
     arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==1);
     F32(actor,0x6c)=4;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==2);
     *(uint8_t *)(wp+0x268)=1;arc_update_pre(&regs,NULL);
@@ -238,7 +283,8 @@ static void active_arc_rendering(void) {
     U32(wp,0x224)=0;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);
     assert(arc_calls==4 && *(uint8_t *)(wp+0x268)==1 && !active_arcs[2].action);
     U32(wp,0x224)=2;enabled=false;arc_update_pre(&regs,NULL);arc_update_post(&regs,NULL);assert(arc_calls==4);
-    enabled=true;image=saved_image;preview_copy=saved_copy;preview_function=saved_function;
+    enabled=true;preview_circle((uintptr_t)wp,(uintptr_t)actor);
+    image=saved_image;preview_copy=saved_copy;preview_function=saved_function;
 }
 static void stepped_settings(void) {
     minimum_distance=1.26f;aim_radius=0.15f;suppression_fire_rate=24.6f;
@@ -405,8 +451,9 @@ static void area_shot_radius(void) {
         assert(area_pre(&area,NULL)==DK2ML_CALL_ORIGINAL && firing_human==h);
 
         unsigned char target[0xe0]={0};
-        size_t flag=0x4b;
-        size_t other_flag=0x53;
+        /* ProcessCmdAreaSuppression sets +0x53 before the native shooting call.
+           The legacy offset by itself must leave spread untouched. */
+        const size_t flag=0x53,other_flag=0x4b;
         F32(target,0x10)=10.0f;
         F32(target,0x14)=20.0f;
         F32(target,0x38)=0.4f;
