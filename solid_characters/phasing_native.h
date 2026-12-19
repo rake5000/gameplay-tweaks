@@ -210,7 +210,7 @@ static bool phase_native_init(void) {
     phase_humans=api->ResolveSymbol("Human_Server::typeList");
     static const unsigned char entry115[]={0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x70,0x8b,0x41,0x24};
     static const unsigned char call115[]={0xe8,0xd3,0x0d,0xfc,0xff};
-    unsigned char bytes[16];
+    unsigned char bytes[sizeof entry115];
     size_t entry_size=sizeof entry115;
     struct {const char *type,*field;int offset;} fields[]={
         {"Human_Server","m_isControlable",PH_CONTROL},{"Human_Server","m_pBrain",PH_BRAIN},
@@ -238,21 +238,21 @@ static bool phase_native_init(void) {
         phase_is_moving=(bool (*)(const void *))moving;
     else phase_is_moving=NULL;
     if(!phase_is_moving)api->Log("Solid Characters: peer movement unavailable; stationary-peer fallback active.");
-    // Use the standing predicate called by this exact 1.15 movement routine.
-    // The verified call and entry make this independent of name lookup.
-    const uintptr_t stand_call=base+0x2d6381,standing=base+0x2dcca0;
+    // Call the same standing check as the verified 1.15 movement routine.
+    // Its exact rel32 call establishes the target and calling convention.
+    // Do not require a stock callee entry: a live detour is valid here.
+    const uintptr_t stand_call=base+0x2d6381;
     static const unsigned char stand_call115[]={0xe8,0x1a,0x69,0x00,0x00};
-    static const unsigned char stand115[]={0x8b,0x81,0xfc,0x01,0x00,0x00,0x44,0x8b,0xc0,0x8b,0x91,0x3c,0x01,0x00,0x00};
     phase_cmd_is_standing=NULL;
     if(api->GetFieldOffset("Human_Server","m_moveSpeed")!=PH_MOVE_SPEED)
         api->Log("Solid Characters: moving-core disabled (move-speed layout mismatch).");
     else if(!phase_read((void*)stand_call,bytes,sizeof stand_call115)||
             memcmp(bytes,stand_call115,sizeof stand_call115))
         api->Log("Solid Characters: moving-core disabled (standing call mismatch).");
-    else if(!phase_read((void*)standing,bytes,sizeof stand115)||memcmp(bytes,stand115,sizeof stand115))
-        api->Log("Solid Characters: moving-core disabled (standing entry mismatch).");
     else {
-        phase_cmd_is_standing=(bool (*)(const void *))standing;
+        int32_t rel;
+        memcpy(&rel,bytes+1,sizeof rel);
+        phase_cmd_is_standing=(bool (*)(const void *))(stand_call+sizeof stand_call115+(intptr_t)rel);
         api->Log("Solid Characters: moving-core pass-through binding ready.");
     }
     phase_return=base+(0x2d63cd);
