@@ -176,6 +176,13 @@ static void reset_module_settings(void){
 static const R5K_ResettableSettingsModule settings_module={
  {sizeof(R5K_ResettableSettingsModule),"Solid Characters",draw_module_settings},reset_module_settings
 };
+static float solid_friendly_spacing(void) {
+    return enabled&&phasing_available?2.0f*friendly_core_radius:-1.0f;
+}
+static const struct {
+    uint32_t struct_size;
+    float (*friendly_spacing)(void);
+} solid_spacing_api={sizeof solid_spacing_api,solid_friendly_spacing};
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info) {
     (void)info;api=loader;
     if(!api||api->apiVersion<3)return 1;
@@ -237,6 +244,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.type=DK2ML_OPTION_HEADER;option.label="Solid Characters";
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     if(api->PublishInterface("Rake5000.Settings.SolidCharacters",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 3;
+    if(api->PublishInterface("Rake5000.SolidCharacters.Spacing",1,&solid_spacing_api)!=DK2ML_OK)
+        api->Log("Solid Characters: spacing interface unavailable.");
     option.type=DK2ML_OPTION_BOOL;option.label="Solid Characters";
     option.tooltip="Reduce unrealistic character overlap while allowing characters to squeeze past each other.";
     option.value=&enabled;option.onChange=changed;

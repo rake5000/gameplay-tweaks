@@ -46,7 +46,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.19-dev","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.20-dev","Rake5000","",115);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
