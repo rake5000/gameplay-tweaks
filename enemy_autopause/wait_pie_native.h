@@ -8,6 +8,7 @@ enum {
     WAIT_REQUEST_STATE = 0x4c, /* sActionWP::state, serialized as a VarInt */
     WAIT_CREATE_EVENT_RETURN = 0x2da685,
     WAIT_STANDING_COLLISION_RETURN = 0x2d633c,
+    WAIT_ACTION_EDIT_READ_RETURN = 0x2bc4c7,
     WAIT_ENTITY_LIMIT = 12000
 };
 
@@ -121,6 +122,35 @@ static bool wait_is_unedited_automatic(void *waypoint) {
            !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
 }
 
+static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    regs->scratch[0]=0;
+    // The edit receiver decodes a temporary sActionWP. RSI holds the
+    // existing server waypoint at this call, before native replacement.
+    if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN ||
+        !regs->rsi || !regs->rcx) return DK2ML_CALL_ORIGINAL;
+    void *waypoint=(void *)(uintptr_t)regs->rsi;
+    unsigned char *current=(unsigned char *)waypoint+w_action;
+    if (AT(int,current,w_atype)==w_wait && AT(int,current,w_code)==w_waitcode &&
+        wait_is_unedited_automatic(waypoint)) {
+        regs->scratch[0]=(uintptr_t)current;
+        regs->scratch[1]=regs->rcx;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void wait_action_edit_read_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    const void *current=(const void *)(uintptr_t)regs->scratch[0];
+    if (!current) return;
+    void *incoming=(void *)(uintptr_t)regs->scratch[1];
+    int type=AT(int,incoming,w_atype);
+    // A look edit can carry the hidden Wait for Clear code over to the
+    // new pie. Keep the synthetic wait and its runtime state intact.
+    if (type>=4 && type<=6 && AT(int,incoming,w_code)==w_waitcode)
+        memcpy(incoming,current,w_action_size);
+}
+
 static bool wait_is_automatic(void *entity) {
     if (!entity || AT(int,entity,w_action+w_atype)!=w_wait ||
         AT(int,entity,w_action+w_code)==w_no_code ||
@@ -195,13 +225,18 @@ static void wait_pie_init(void) {
     static const unsigned char join_115[]={0x33,0xf6,0xeb,0x32};
     static const unsigned char create_call_115[]={0xe8,0xfb,0x03,0x01,0};
     static const unsigned char collision_call_115[]={0xe8,0xc4,0x5e,0x01,0};
+    static const unsigned char edit_read_call_115[]={0xe8,0x59,0x84,0xf4,0xff};
+    static const unsigned char edit_read_entry_115[]={0x40,0x53,0x56,0x57,0x41,0x56,0x48,0x83,0xec,0x28};
+    void *edit_read=(void *)(wait_pie_image+0x204920);
     if ((uintptr_t)create!=wait_pie_image+(0x2eaa80) ||
         (uintptr_t)collision!=wait_pie_image+(0x2ec200) ||
         (uintptr_t)trigger!=wait_pie_image+(0x2bcf40) ||
         ((memcmp((void *)(wait_pie_image+0x2ead9e),replace_115,sizeof replace_115) ||
          memcmp((void *)(wait_pie_image+0x2eae0d),join_115,sizeof join_115) ||
          memcmp((void *)(wait_pie_image+0x2da680),create_call_115,sizeof create_call_115) ||
-         memcmp((void *)(wait_pie_image+0x2d6337),collision_call_115,sizeof collision_call_115))) ||
+         memcmp((void *)(wait_pie_image+0x2d6337),collision_call_115,sizeof collision_call_115) ||
+         memcmp((void *)(wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN-5),edit_read_call_115,sizeof edit_read_call_115) ||
+         memcmp(edit_read,edit_read_entry_115,sizeof edit_read_entry_115))) ||
         api->GetFieldOffset("sActionWP","state")!=WAIT_REQUEST_STATE ||
         w_action_size!=0x54 || w_flags!=0x34 || w_action!=0x13c ||
         w_actions!=0x1528 || w_list!=8 || w_count!=0x10 ||
@@ -215,7 +250,9 @@ static void wait_pie_init(void) {
         api->CreateSafeHook(collision,wait_collision_pre,wait_collision_post,NULL)==DK2ML_OK &&
         api->EnableHook(collision)==DK2ML_OK &&
         api->CreateSafeHook(create,wait_create_pre,wait_create_post,NULL)==DK2ML_OK &&
-        api->EnableHook(create)==DK2ML_OK;
+        api->EnableHook(create)==DK2ML_OK &&
+        api->CreateSafeHook(edit_read,wait_action_edit_read_pre,wait_action_edit_read_post,NULL)==DK2ML_OK &&
+        api->EnableHook(edit_read)==DK2ML_OK;
     if(wait_pie_ready){
         wait_replace_resume_115=wait_pie_image+0x2eada5;
         wait_replace_skip_115=wait_pie_image+0x2eae0d;

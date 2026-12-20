@@ -407,6 +407,56 @@ static void test_clear_holds(void) {
 
 }
 
+static void test_automatic_wait_look_edit(void) {
+    _Alignas(8) unsigned char edit[0x54];
+    unsigned char *current=hold+w_action;
+    AT(int,current,w_atype)=7;
+    AT(int,current,w_code)=5;
+    AT(unsigned,current,w_flags)=2;
+    AT(int16_t,current,w_clear)=484;
+    layout(hold,pie,39,39);
+    uint32_t id=AT(uint32_t,hold,off_id);
+    InterlockedExchangePointer(&wait_auto_actions[id],hold);
+    InterlockedExchange(&wait_manual_code_edits[id],0);
+
+    DK2ML_Regs read=args(WAIT_ACTION_EDIT_READ_RETURN,NULL);
+    read.rcx=(uintptr_t)edit;
+    read.rsi=(uintptr_t)hold;
+    memcpy(edit,current,sizeof edit);
+    wait_action_edit_read_pre(&read,NULL);
+    AT(int,edit,w_atype)=6;
+    AT(ContactPoint,edit,8)=((ContactPoint){3.608f,0,4.947f});
+    AT(unsigned,edit,w_flags)=0;
+    wait_action_edit_read_post(&read,NULL);
+    assert(!memcmp(edit,current,sizeof edit));
+    assert(items[0]==hold && items[1]==pie && AT(int,pie,w_action+w_atype)==6);
+
+    wait_action_edit_read_pre(&read,NULL);
+    AT(int,edit,w_code)=0;
+    wait_action_edit_read_post(&read,NULL);
+    assert(AT(int,edit,w_code)==0);
+
+    InterlockedExchange(&wait_manual_code_edits[id],1);
+    wait_action_edit_read_pre(&read,NULL);
+    AT(int,edit,w_atype)=6;
+    AT(int,edit,w_code)=5;
+    wait_action_edit_read_post(&read,NULL);
+    assert(AT(int,edit,w_atype)==6);
+
+    InterlockedExchange(&wait_manual_code_edits[id],0);
+    stack[0]++;
+    wait_action_edit_read_pre(&read,NULL);
+    wait_action_edit_read_post(&read,NULL);
+    assert(AT(int,edit,w_atype)==6);
+
+    stack[0]--;
+    InterlockedExchangePointer(&wait_auto_actions[id],NULL);
+    wait_action_edit_read_pre(&read,NULL);
+    wait_action_edit_read_post(&read,NULL);
+    assert(AT(int,edit,w_atype)==6);
+    puts("automatic Wait for Clear rejects a pie rewrite with the inherited wait code");
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -471,5 +521,6 @@ int main(void) {
     test_wait_aim_completion();
     test_wait_aim_sync_release();
     test_clear_holds();
+    test_automatic_wait_look_edit();
     return 0;
 }
