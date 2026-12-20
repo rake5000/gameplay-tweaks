@@ -30,7 +30,60 @@ static bool wait_facing_ready;
 static unsigned wait_facing_lines;
 static WaitFacingState wait_facing_states[WAIT_ENTITY_LIMIT];
 
+enum {
+    WAIT_CLIENT_TYPE=0x1f0, WAIT_CLIENT_LOOK=0x1f8, WAIT_CLIENT_OWNER=0x220,
+    WAIT_CLIENT_FLAGS=0x224, WAIT_CLIENT_CODE=0x228, WAIT_CLIENT_ORIGIN=0x22c,
+    WAIT_CLIENT_LOOK_VISUAL=0x270
+};
+typedef struct {
+    void *waypoint,*visual;
+    int type,code;
+    unsigned flags;
+    uint32_t owner;
+    ContactPoint origin,look;
+} WaitClientPie;
+static WaitClientPie wait_client_pies[WAIT_ENTITY_LIMIT];
+static unsigned wait_client_pie_lines;
+
+static void wait_client_pie_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *waypoint=(void *)(uintptr_t)regs->scratch[0];
+    if (!waypoint || wait_client_pie_lines>=WAIT_FACING_LIMIT) return;
+    uint32_t id=AT(uint32_t,waypoint,off_id);
+    if (!id || id>=WAIT_ENTITY_LIMIT) return;
+    WaitClientPie *last=&wait_client_pies[id];
+    int type=AT(int,waypoint,WAIT_CLIENT_TYPE);
+    bool pie=type>=4 && type<=6;
+    if (!pie && last->waypoint!=waypoint) return;
+    WaitClientPie next={
+        .waypoint=waypoint,.visual=AT(void *,waypoint,WAIT_CLIENT_LOOK_VISUAL),
+        .type=type,.code=AT(int,waypoint,WAIT_CLIENT_CODE),
+        .flags=AT(unsigned,waypoint,WAIT_CLIENT_FLAGS),
+        .owner=AT(uint32_t,waypoint,WAIT_CLIENT_OWNER),
+        .origin=AT(ContactPoint,waypoint,WAIT_CLIENT_ORIGIN),
+        .look=AT(ContactPoint,waypoint,WAIT_CLIENT_LOOK)
+    };
+    if (last->waypoint==waypoint && last->visual==next.visual &&
+        last->type==type && last->code==next.code && last->flags==next.flags &&
+        last->owner==next.owner && !memcmp(&last->origin,&next.origin,sizeof next.origin) &&
+        !memcmp(&last->look,&next.look,sizeof next.look)) return;
+    *last=pie?next:(WaitClientPie){0};
+    ++wait_client_pie_lines;
+    api->Log("PIE-VISUAL owner=%u action=%u type=%d code=%d flags=%x visual=%u origin=(%.3f,%.3f) look=(%.3f,%.3f)",
+             next.owner,id,type,next.code,next.flags,next.visual!=NULL,
+             next.origin.x,next.origin.z,next.look.x,next.look.z);
+    if (wait_client_pie_lines==WAIT_FACING_LIMIT) api->Log("PIE-VISUAL map record limit reached (600)");
+}
+
+static int wait_client_pie_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    regs->scratch[0]=regs->rcx;
+    return DK2ML_CALL_ORIGINAL;
+}
+
 static void wait_facing_reset(void) {
+    wait_client_pie_lines=0;
+    memset(wait_client_pies,0,sizeof wait_client_pies);
     if (!wait_facing_ready) return;
     wait_facing_lines=0;
     memset(wait_facing_states,0,sizeof wait_facing_states);
@@ -200,6 +253,17 @@ static void wait_facing_init(void) {
                       api->EnableHook(update)==DK2ML_OK;
     if (wait_facing_ready) wait_aim_observer=wait_facing_orientation;
     api->Log("WAIT-FACING 115 diagnostics %s",wait_facing_ready?"ready":"unavailable");
+
+    void *visuals=api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
+    bool client_ready=(uintptr_t)visuals==wait_pie_image+0xa1840 &&
+        api->GetFieldOffset("ActionWP_Client","m_action")==WAIT_CLIENT_TYPE;
+    if (client_ready) {
+        static const unsigned char entry[]={0x48,0x8b,0xc4,0x53,0x55,0x56,0x57,0x41,0x54};
+        client_ready=!memcmp(visuals,entry,sizeof entry) &&
+            api->CreateSafeHook(visuals,wait_client_pie_pre,wait_client_pie_post,NULL)==DK2ML_OK &&
+            api->EnableHook(visuals)==DK2ML_OK;
+    }
+    api->Log("PIE-VISUAL 115 diagnostics %s",client_ready?"ready":"unavailable");
 }
 #else
 static void wait_facing_reset(void) {}
