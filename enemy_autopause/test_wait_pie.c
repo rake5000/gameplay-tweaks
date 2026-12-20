@@ -300,17 +300,17 @@ static void test_clear_holds(void) {
     gameplay_clear_code_edit_pre(&edit);
     gameplay_clear_code_edit_post(&edit); // An unchanged or rejected edit.
     assert(edit.scratch[0]==123 && edit.scratch[1]==456);
-    assert(clear_is_unedited_automatic(markers[2]));
+    assert(wait_is_unedited_automatic(markers[2]));
     edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
     gameplay_clear_code_edit_pre(&edit);
     AT(int,markers[4],w_action+w_code)=1;
     gameplay_clear_code_edit_post(&edit);
-    assert(!clear_is_unedited_automatic(markers[4]));
+    assert(!wait_is_unedited_automatic(markers[4]));
     edit=(DK2ML_Regs){.rcx=(uintptr_t)markers[4]};
     gameplay_clear_code_edit_pre(&edit);
     AT(int,markers[4],w_action+w_code)=4; // Changing back stays manual.
     gameplay_clear_code_edit_post(&edit);
-    assert(!clear_is_unedited_automatic(markers[4]));
+    assert(!wait_is_unedited_automatic(markers[4]));
     assert(InterlockedCompareExchangePointer(&wait_auto_actions[54],NULL,NULL)==markers[4]);
 
     clear_holds_queue(server,false);
@@ -392,7 +392,7 @@ int main(void) {
     layout(pie,queued,8,8);
     InterlockedExchange(&wait_manual_code_edits[45],1);
     request(5,true);
-    assert(clear_is_unedited_automatic(hold));
+    assert(wait_is_unedited_automatic(hold));
     assert(items[0]==hold && items[1]==pie && items[2]==queued);
 
     AT(int,pie,w_action+w_code)=3;

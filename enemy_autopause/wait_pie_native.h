@@ -113,6 +113,14 @@ bool wait_keep_active_115(void *human) {
     return items&&wait_active_action(items[0]);
 }
 
+// Track player edits separately so the pie-aim hooks retain their origin record.
+static bool wait_is_unedited_automatic(void *waypoint) {
+    uint32_t id=AT(uint32_t,waypoint,off_id);
+    return id<WAIT_ENTITY_LIMIT &&
+           InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==waypoint &&
+           !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
+}
+
 static bool wait_is_automatic(void *entity) {
     if (!entity || AT(int,entity,w_action+w_atype)!=w_wait ||
         AT(int,entity,w_action+w_code)==w_no_code ||
@@ -217,6 +225,7 @@ static void wait_pie_init(void) {
 }
 #else
 static const bool wait_pie_ready=false;
+static bool wait_is_unedited_automatic(void *waypoint) { (void)waypoint; return false; }
 static int wait_creation_tag(void) { return 0; }
 static void wait_pie_reset(void) {}
 static void wait_pie_init(void) {}

@@ -47,20 +47,12 @@ static void clear_holds_queue(void *server,bool gocodes_only) {
     ReleaseSRWLockExclusive(&clear_lock);
 }
 
-// Track player edits separately so the pie-aim hooks retain their origin record.
-static bool clear_is_unedited_automatic(void *waypoint) {
-    uint32_t id=AT(uint32_t,waypoint,off_id);
-    return id<WAIT_ENTITY_LIMIT &&
-           InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==waypoint &&
-           !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
-}
-
 // Moving Suppression owns the native hook and uses scratch[0] and [1].
 void gameplay_clear_code_edit_pre(DK2ML_Regs *regs) {
     regs->scratch[2]=regs->scratch[3]=0;
     if(!clear_holds_ready||!regs->rcx)return;
     void *waypoint=(void *)(uintptr_t)regs->rcx;
-    if(clear_is_unedited_automatic(waypoint)) {
+    if(wait_is_unedited_automatic(waypoint)) {
         regs->scratch[2]=regs->rcx;
         regs->scratch[3]=(uint32_t)AT(int,waypoint,w_action+w_code);
     }
@@ -69,7 +61,7 @@ void gameplay_clear_code_edit_pre(DK2ML_Regs *regs) {
 void gameplay_clear_code_edit_post(DK2ML_Regs *regs) {
     void *waypoint=(void *)(uintptr_t)regs->scratch[2];
     if(waypoint && AT(int,waypoint,w_action+w_code)!=(int)regs->scratch[3] &&
-       clear_is_unedited_automatic(waypoint)) {
+       wait_is_unedited_automatic(waypoint)) {
         uint32_t id=AT(uint32_t,waypoint,off_id);
         InterlockedExchange(&wait_manual_code_edits[id],1);
     }
@@ -85,7 +77,7 @@ static void clear_holds_for_owner(void *human,uint32_t id,bool gocodes_only) {
     // same array and teardown releases their movement gate.
     for(int i=count-1;i>=0;i--) {
         void *waypoint=items[i];
-        if(!waypoint || !clear_is_unedited_automatic(waypoint))continue;
+        if(!waypoint || !wait_is_unedited_automatic(waypoint))continue;
         void *action=(unsigned char *)waypoint+w_action;
         if(AT(uint32_t,action,w_ownerid)!=id || AT(int,action,w_atype)!=w_wait)continue;
         int code=AT(int,action,w_code);

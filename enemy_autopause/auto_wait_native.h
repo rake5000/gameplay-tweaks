@@ -98,12 +98,15 @@ static bool coordination_present(void *human,ContactPoint current,const ContactP
     if(count<0 || count>4096 || (count && !items))return false;
     const double radius=fmax(0.30,travel);
     double wanted;
-    if(!wait_route_distance(current,points,total,next,proposed,&wanted))return false;
+    bool have_distance=wait_route_distance(current,points,total,next,proposed,&wanted);
     for(int i=0;i<count;i++) {
         void *object=items[i];if(!object || AT(bool,object,w_triggered))continue;
         void *action=(unsigned char *)object+w_action;
         if(AT(int,action,w_atype)!=w_wait || AT(int,action,w_code)!=w_codes[coord_code] ||
            AT(uint32_t,action,w_ownerid)!=AT(uint32_t,human,off_id))continue;
+        // Reuse a pending automatic hold anywhere on the route during this regroup.
+        if(wait_is_unedited_automatic(object))return true;
+        if(!have_distance)continue;
         WaitPlacement existing={AT(ContactPoint,action,w_origin),AT(int,action,w_wpindex)};double at;
         if(wait_existing_distance(current,points,total,next,existing,&at) && at>after &&
            fabs(at-wanted)<=radius+0.00001)return true;
