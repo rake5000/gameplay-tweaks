@@ -443,6 +443,51 @@ static void cancel_command(uintptr_t h,uint32_t id) {
 static bool fixed_target(uintptr_t a) {
     return isfinite(F32(a,0x150)) && isfinite(F32(a,0x154)) && isfinite(F32(a,0x158));
 }
+
+#ifdef GAMEPLAY_SUITE_BUILD
+static bool suppression_trace_enabled;
+static unsigned suppression_trace_lines;
+typedef struct {
+    uintptr_t action;
+    uint32_t id,state;
+} SuppressionTraceState;
+static SuppressionTraceState suppression_trace_states[12000];
+
+void gameplay_suppression_trace_enable(void) {
+    suppression_trace_enabled=true;
+}
+
+static void suppression_trace(const char *event,uintptr_t h,uintptr_t a,uintptr_t caller) {
+    if(!suppression_trace_enabled || suppression_trace_lines>=400 || !h)return;
+    uintptr_t item=PTR(h,0x1398),head=first_action(h);
+    uint32_t action_id=U32(a,0x10);
+    ++suppression_trace_lines;
+    api->Log("SUPPRESSION-TRACE %s owner=%u action=%u first=%u/%u code=%u state=%u movement=%x command=%u caller=%llx",
+             event,U32(h,0x10),action_id,head?U32(head,0x10):0,head?U32(head,0x13c):0,
+             U32(a,0x174),item?U32(item,0x2c):UINT32_MAX,U32(h,0x1fc),
+             find_command(h,action_id)!=0,(unsigned long long)(caller>=image?caller-image:0));
+}
+
+static void suppression_trace_reload(uintptr_t h,uintptr_t a,uintptr_t item) {
+    uint32_t id=U32(h,0x10);
+    if(!suppression_trace_enabled || id>=12000)return;
+    SuppressionTraceState *last=&suppression_trace_states[id];
+    uint32_t action_id=U32(a,0x10),state=U32(item,0x2c);
+    bool was_reloading=last->action==a && last->id==action_id &&
+        (last->state==8 || last->state==10 || last->state==11);
+    bool reloading=state==8 || state==10 || state==11;
+    *last=(SuppressionTraceState){a,action_id,state};
+    if(reloading!=was_reloading)suppression_trace(reloading?"reload-start":"reload-finish",h,a,0);
+}
+#else
+static void suppression_trace(const char *event,uintptr_t h,uintptr_t a,uintptr_t caller) {
+    (void)event;(void)h;(void)a;(void)caller;
+}
+static void suppression_trace_reload(uintptr_t h,uintptr_t a,uintptr_t item) {
+    (void)h;(void)a;(void)item;
+}
+#endif
+
 /* Use the original native command callback and firearm state machine, but do
    not queue CmdSuppressArea's movement, posture, view-lock or weapon swaps. */
 static int action_pre(DK2ML_Regs *r,void *user) {
@@ -456,6 +501,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     if(stage!=0 && stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
     if(!enabled || !walking_actor(h) || U32(a,0x174) || first_action(h)!=a || !fixed_target(a)) {
         if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        suppression_trace("cancel-action-context",h,a,0);
         disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t selected=U32(a,0x168);
@@ -463,6 +509,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     uintptr_t item=PTR(h,0x12c0+(uintptr_t)selected*8);
     if((selected==SIDEARM_SLOT && !all_firearms) || !firearm(item)) {
         if(stage!=ACTIVE)return DK2ML_CALL_ORIGINAL;
+        suppression_trace("cancel-weapon-eligibility",h,a,0);
         disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t id=U32(a,0x10);
@@ -474,6 +521,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     move_origin((void *)a);
     uintptr_t command=find_command(h,id);
     if(command && (PTR(h,0x1398)!=item || U32(item,0x2c)<3)) {
+        suppression_trace("cancel-weapon-change",h,a,0);
         disable_action((void *)a);return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t n=U32(h,0x1218)-U32(h,0x121c);
@@ -486,6 +534,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
         return DK2ML_SKIP_ORIGINAL;
     }
     uint32_t state=U32(item,0x2c);
+    suppression_trace_reload(h,a,item);
     if(state>11)return DK2ML_SKIP_ORIGINAL;
     if(state==8 || state==10 || state==11) {
         return DK2ML_SKIP_ORIGINAL;
@@ -504,6 +553,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
    ongoing action as a look action. Restore its real type before end dispatch. */
 static int disable_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t a=r->rcx;
+    if(managed(a))suppression_trace("disable",owner(a),a,r->stack?r->stack[0]:0);
     if(managed(a) && U32(a,0x13c)==6)U32(a,0x13c)=SUPPRESSION;
     return DK2ML_CALL_ORIGINAL;
 }
@@ -512,6 +562,7 @@ static int end_pre(DK2ML_Regs *r,void *user) {
     if(stage!=ACTIVE && stage!=LEGACY_STOP && a!=editing_action)return DK2ML_CALL_ORIGINAL;
     uintptr_t h=owner(a);
     if(h && stage==ACTIVE) {
+        suppression_trace("end",h,a,r->stack?r->stack[0]:0);
         cancel_command(h,U32(a,0x10));
     }
     /* This plugin never acquires native view/aim locks. Do not clear another
