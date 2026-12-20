@@ -445,6 +445,14 @@ static bool fixed_target(uintptr_t a) {
 }
 
 #ifdef GAMEPLAY_SUITE_BUILD
+bool gameplay_active_suppression_target(const void *human,float target[3]) {
+    uintptr_t action=first_action((uintptr_t)human);
+    if(!action || U32(action,0x13c)!=SUPPRESSION || (U32(action,0x170)&3)!=2 ||
+       U32(action,0x174))return false;
+    memcpy(target,(const void *)(action+0x150),3*sizeof *target);
+    return true;
+}
+
 static bool suppression_trace_enabled;
 static unsigned suppression_trace_lines;
 typedef struct {

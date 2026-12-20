@@ -514,7 +514,24 @@ static void preview_contract_115(void){
         assert(preview_relocs_115[i].end<=PREVIEW_SIZE_115);
     }
 }
+static void active_suppression_engagement(void) {
+    setup();
+    float target[3];
+    assert(gameplay_active_suppression_target(human,target));
+    assert(target[0]==10 && target[2]==20);
+    U32(action,0x174)=1;
+    assert(!gameplay_active_suppression_target(human,target));
+    U32(action,0x174)=0;
+    U32(action,0x170)=0;
+    assert(!gameplay_active_suppression_target(human,target));
+    U32(action,0x170)=2;
+    actions[0]=(uintptr_t)next_action;
+    actions[1]=(uintptr_t)action;
+    U32(human,0x1538)=2;
+    assert(!gameplay_active_suppression_target(human,target));
+}
 int main(void) {
+    active_suppression_engagement();
     preview_contract_115();
     machine_gun_rate_exemption();
     area_shot_radius();

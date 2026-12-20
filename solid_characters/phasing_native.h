@@ -28,6 +28,9 @@ static bool phase_friendly_actor(const unsigned char *h) {
        An uncontrolled enemy must not become friendly merely by owning an AI bit. */
     return (owner&15u)!=0&&(type==trooper_kind||controlled!=0);
 }
+#ifdef GT_SUPPRESSION_ENGAGEMENT
+bool gameplay_active_suppression_target(const void *human,float target[3]);
+#endif
 static PhaseAim phase_aim(const unsigned char *h,Position origin) {
     PhaseAim aim={0};
     int type;memcpy(&type,h+human_type_offset,4);
@@ -39,12 +42,22 @@ static PhaseAim phase_aim(const unsigned char *h,Position origin) {
     const unsigned char *target=pointer_at(brain,PH_TARGET);
     float health;
     Position position;
-    if(!target||target==h||!phase_read(target+health_offset,&health,sizeof health)||
-       !(health>0))return aim;
-    aim.active=true;
-    if(phase_read(target+origin_offset,&position,sizeof position)) {
-        aim.x=(double)position.x-origin.x;aim.z=(double)position.z-origin.z;
+    if(target&&target!=h&&phase_read(target+health_offset,&health,sizeof health)&&health>0) {
+        aim.active=true;
+        if(phase_read(target+origin_offset,&position,sizeof position)) {
+            aim.x=(double)position.x-origin.x;aim.z=(double)position.z-origin.z;
+        }
+#ifdef GT_SUPPRESSION_ENGAGEMENT
+    } else {
+        float suppression_target[3];
+        if(gameplay_active_suppression_target(h,suppression_target)) {
+            aim.active=true;
+            aim.x=(double)suppression_target[0]-origin.x;
+            aim.z=(double)suppression_target[2]-origin.z;
+        }
+#endif
     }
+    if(!aim.active)return aim;
     if(!isfinite(aim.x)||!isfinite(aim.z)||hypot(aim.x,aim.z)<1e-8) {
         memcpy(&position,h+PH_AIM+PH_AIM_NEXT,sizeof position);
         aim.x=position.x;aim.z=position.z;
