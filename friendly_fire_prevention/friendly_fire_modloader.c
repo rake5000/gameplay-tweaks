@@ -34,15 +34,17 @@ _Static_assert(sizeof(WallQuery)==0x38,"Native raycast query layout");
 _Static_assert(sizeof(WallResult)==0x30,"Native raycast result layout");
 static bool (*native_raycast)(void *,WallQuery *,WallResult *);
 static filter_fn native_filter_humans;
+typedef struct {float x,y,z;} FfpSightVec;
+static bool (*native_line_of_sight)(const FfpSightVec *,const FfpSightVec *,float,const void *,unsigned,bool);
 static unsigned char **world_slot;
 static bool read_at(const void *,void *,SIZE_T);
 static float f32(const void *,size_t);
 static int wall_filter(void *entity,uint32_t flags,void *userdata) {
-    uint32_t mask=*(const uint32_t *)userdata;
-    if((flags&mask)!=mask)return 0;
+    (void)userdata;
+    if((flags&0x0a)!=0x0a)return 0;
     return native_filter_humans(entity,flags,NULL)==2?2:0;
 }
-static bool cover_separates(unsigned char *shooter,const unsigned char *buddy,uint32_t mask) {
+static bool solid_cover_separates(unsigned char *shooter,const unsigned char *buddy) {
     unsigned char *world=NULL,*collision=NULL;
     if(!world_slot||!native_raycast||!native_filter_humans||
        !read_at(world_slot,&world,8)||!world||!read_at(world+0x10,&collision,8)||!collision)return false;
@@ -54,8 +56,17 @@ static bool cover_separates(unsigned char *shooter,const unsigned char *buddy,ui
     float length=sqrtf(q.direction[0]*q.direction[0]+q.direction[1]*q.direction[1]+q.direction[2]*q.direction[2]);
     if(!(length>0.04f))return false;
     for(unsigned i=0;i<3;i++)q.direction[i]/=length;
-    q.distance=length;q.flags=mask;q.ignore_entity=-1;q.filter=wall_filter;q.userdata=&mask;
+    q.distance=length;q.flags=0x0a;q.ignore_entity=-1;q.filter=wall_filter;
     return native_raycast(collision,&q,&result)&&result.blocking&&!result.overlap;
+}
+static bool friendly_in_sight(const unsigned char *shooter,const unsigned char *buddy) {
+    FfpSightVec origin={f32(shooter,0x6c),f32(shooter,0x70)+1.8f,f32(shooter,0x74)};
+    FfpSightVec direction={f32(buddy,0x6c)-origin.x,0,f32(buddy,0x74)-origin.z};
+    float length=sqrtf(direction.x*direction.x+direction.z*direction.z);
+    if(!(length>0.04f))return true;
+    direction.x/=length;
+    direction.z/=length;
+    return native_line_of_sight(&origin,&direction,360.0f,buddy,8,true);
 }
 // Author: Rake5000.
 static bool module_enabled=true;
@@ -242,8 +253,8 @@ static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode
         else if(distance_squared<safe_zone_radius*safe_zone_radius)continue;
         if(first_blocker)continue;
         if (mode==LANE_IDLE && distance_squared>idle_obstruction_scan_range*idle_obstruction_scan_range) continue;
-        // Use vision blockers for idle readiness and opaque solids for shots.
-        if (cover_separates(human,row,mode==LANE_IDLE?0x08:0x0a)) continue;
+        if (mode==LANE_IDLE && !friendly_in_sight(human,other)) continue;
+        if (mode==LANE_SHOT && solid_cover_separates(human,row)) continue;
         if (other==aim) {first_blocker=other;continue;}
         // Always preserve normal body obstruction. The extra 0.4m only applies
         // at least 0.85m ahead along this particular shot, avoiding the inflated
@@ -457,7 +468,7 @@ static int shoot_pre(DK2ML_Regs *r,void *u) {
     if(state!=3 && state!=4 && state!=5 && state!=6 && state!=11)return DK2ML_CALL_ORIGINAL;
     void *blocker=find_blocker(human,shot);
     if(!blocker)return DK2ML_CALL_ORIGINAL;
-    if(i32(blocker,0x138)==1) {
+    if(i32(blocker,0x138)==1 || !friendly_in_sight(human,blocker)) {
         // Only a readied weapon can fire here. Let the native readiness
         // transitions run with the original target state and no guard request.
         if(state==5) {
@@ -634,6 +645,7 @@ static bool resolve_115_helpers(void) {
         {"FilterOutBulletCollisions",0x2fdb90},
         {"AI::Human_HasFriendliesInLOF",0x2a5e70},
         {"AI::Human_GetLOS",0x2a7070},
+        {"GameCommon::HasLineOfSight",0x237f00},
         {"g_overtheshoulderrange",0x892428},
         {"Firearm::Guard",0x2fda90},
         {"CollisionWorld::RaycastClosestHit",0x20ba50},
@@ -662,6 +674,7 @@ static bool resolve_115_helpers(void) {
     native_guard=(guard_fn)(game_image+0x2fda90);
     native_raycast=(bool (*)(void *,WallQuery *,WallResult *))(game_image+0x20ba50);
     native_filter_humans=(filter_fn)(game_image+0x22f6b0);
+    native_line_of_sight=(bool (*)(const FfpSightVec *,const FfpSightVec *,float,const void *,unsigned,bool))(game_image+0x237f00);
     server_slot=(unsigned char **)(game_image+0x10ee298);
     world_slot=(unsigned char **)(game_image+0x10ed428);
     human_head_slot=(unsigned char **)(game_image+0x89aff0);

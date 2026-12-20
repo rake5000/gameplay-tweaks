@@ -136,12 +136,20 @@ static bool fixture_teammate_lane(void *proxy,uint64_t endpoint,float margin,boo
  (void)endpoint;(void)margin;(void)extra;
  return i32(proxy,0x138)==0;
 }
+static bool fixture_visible;
+static bool fixture_los(const FfpSightVec *origin,const FfpSightVec *direction,float angle,
+                        const void *target,unsigned flags,bool check_height) {
+ assert(origin && direction && target && angle==360.0f && flags==8 && check_height);
+ return fixture_visible;
+}
 static void test_moving_ready_requests(void){
  unsigned char server[0x400]={0},human[0x1558]={0},brain[0x80]={0},weapon[0x60]={0},
   teammate[0x1558]={0},target[0x80]={0},definition[0x400]={0},node[0x20]={0},shot[0xd8]={0};
  unsigned char *server_ptr=server,*head=node,*sentinel=NULL;
  server_slot=&server_ptr;human_head_slot=&head;human_sentinel_slot=&sentinel;
  native_lane=fixture_teammate_lane;
+ native_line_of_sight=fixture_los;
+ fixture_visible=true;
 module_enabled=true;
  reset_runtime_holds();
  putint(human,0x10,2);putint(teammate,0x10,3);
@@ -170,6 +178,8 @@ module_enabled=true;
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL);
  reset_runtime_holds();
 native_lane=NULL;
+ native_line_of_sight=NULL;
+ fixture_visible=false;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;
  puts("FFP 115 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
 }
@@ -179,10 +189,8 @@ static int fixture_filter(void *entity,uint32_t flags,void *userdata) {
  return 2;
 }
 static bool fixture_raycast(void *world,WallQuery *query,WallResult *result) {
- assert(world && query->distance>0 && (query->flags==0x08 || query->flags==0x0a));
- assert(query->filter(world,0x0a,query->userdata)==2);
- assert(query->filter(world,0x08,query->userdata)==(query->flags==0x08?2:0));
- assert(query->filter(world,0x02,query->userdata)==0);
+ assert(world && query->distance>0 && query->flags==0x0a);
+ assert(query->filter(world,0x0a,NULL)==2 && query->filter(world,0x08,NULL)==0);
  result->blocking=fixture_opaque_wall;
  return fixture_opaque_wall;
 }
@@ -243,6 +251,17 @@ static void test_hvt_shot_and_ready(void){
  assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
  shoot_post(&shoot,NULL);
  fixture_opaque_wall=false;
+ native_line_of_sight=fixture_los;
+ native_lane=fixture_teammate_lane;
+ putint(hvt,0x138,0);
+ assert(!find_blocker_mode(human,shot,LANE_IDLE));
+ assert(shoot_pre(&shoot,NULL)==DK2ML_SKIP_ORIGINAL && shoot.rax==0);
+ assert(ready_pre(&ready,NULL)==DK2ML_CALL_ORIGINAL && i32(weapon,0x2c)==5);
+ fixture_visible=true;
+ assert(find_blocker_mode(human,shot,LANE_IDLE)==hvt);
+ fixture_visible=false;
+ native_line_of_sight=NULL;
+ putint(hvt,0x138,1);
  shot[0x4b]=1; /* A manual target retains native behavior. */
  assert(shoot_pre(&shoot,NULL)==DK2ML_CALL_ORIGINAL);
  shoot_post(&shoot,NULL);
