@@ -1,6 +1,15 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.25-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.35. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.35
+
+- Two moving troopers can squeeze past each other at half squeeze speed. Standing teammates still block passage, and squeezing slows movement again.
+- Troopers laying down suppressive fire get the same protection from teammates squeezing past as troopers engaging enemies.
+- Repeated contacts reuse pending automatic go-codes, and automatic holds no longer interrupt active suppressive fire.
+- Editing a pie point preserves automatic Wait for Clear. Troopers return to their pie aim after losing a combat target.
+- Troopers keep their weapons raised when a friendly is hidden behind vision-blocking cover, including closed doors that bullets can pass through.
+- Added optional debug logging for Moving Suppression, off by default.
 
 ## Version 0.5.25-dev
 
