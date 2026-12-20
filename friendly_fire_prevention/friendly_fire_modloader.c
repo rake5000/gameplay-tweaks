@@ -38,12 +38,11 @@ static unsigned char **world_slot;
 static bool read_at(const void *,void *,SIZE_T);
 static float f32(const void *,size_t);
 static int wall_filter(void *entity,uint32_t flags,void *userdata) {
-    (void)userdata;
-    // Require both solid and vision-blocking; ignore people entirely.
-    if((flags&0x0a)!=0x0a)return 0;
+    uint32_t mask=*(const uint32_t *)userdata;
+    if((flags&mask)!=mask)return 0;
     return native_filter_humans(entity,flags,NULL)==2?2:0;
 }
-static bool solid_cover_separates(unsigned char *shooter,const unsigned char *buddy) {
+static bool cover_separates(unsigned char *shooter,const unsigned char *buddy,uint32_t mask) {
     unsigned char *world=NULL,*collision=NULL;
     if(!world_slot||!native_raycast||!native_filter_humans||
        !read_at(world_slot,&world,8)||!world||!read_at(world+0x10,&collision,8)||!collision)return false;
@@ -55,7 +54,7 @@ static bool solid_cover_separates(unsigned char *shooter,const unsigned char *bu
     float length=sqrtf(q.direction[0]*q.direction[0]+q.direction[1]*q.direction[1]+q.direction[2]*q.direction[2]);
     if(!(length>0.04f))return false;
     for(unsigned i=0;i<3;i++)q.direction[i]/=length;
-    q.distance=length;q.flags=0x0a;q.ignore_entity=-1;q.filter=wall_filter;
+    q.distance=length;q.flags=mask;q.ignore_entity=-1;q.filter=wall_filter;q.userdata=&mask;
     return native_raycast(collision,&q,&result)&&result.blocking&&!result.overlap;
 }
 // Author: Rake5000.
@@ -243,8 +242,8 @@ static void *find_blocker_mode(unsigned char *human,unsigned char *shot,LaneMode
         else if(distance_squared<safe_zone_radius*safe_zone_radius)continue;
         if(first_blocker)continue;
         if (mode==LANE_IDLE && distance_squared>idle_obstruction_scan_range*idle_obstruction_scan_range) continue;
-        // A separating opaque solid removes the actor from the firing lane.
-        if (solid_cover_separates(human,row)) continue;
+        // Use vision blockers for idle readiness and opaque solids for shots.
+        if (cover_separates(human,row,mode==LANE_IDLE?0x08:0x0a)) continue;
         if (other==aim) {first_blocker=other;continue;}
         // Always preserve normal body obstruction. The extra 0.4m only applies
         // at least 0.85m ahead along this particular shot, avoiding the inflated

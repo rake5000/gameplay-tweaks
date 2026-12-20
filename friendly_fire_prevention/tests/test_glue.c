@@ -179,8 +179,10 @@ static int fixture_filter(void *entity,uint32_t flags,void *userdata) {
  return 2;
 }
 static bool fixture_raycast(void *world,WallQuery *query,WallResult *result) {
- assert(world && query->distance>0 && query->flags==0x0a);
- assert(query->filter(world,0x0a,NULL)==2 && query->filter(world,0x08,NULL)==0);
+ assert(world && query->distance>0 && (query->flags==0x08 || query->flags==0x0a));
+ assert(query->filter(world,0x0a,query->userdata)==2);
+ assert(query->filter(world,0x08,query->userdata)==(query->flags==0x08?2:0));
+ assert(query->filter(world,0x02,query->userdata)==0);
  result->blocking=fixture_opaque_wall;
  return fixture_opaque_wall;
 }
