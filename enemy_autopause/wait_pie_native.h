@@ -9,6 +9,7 @@ enum {
     WAIT_CREATE_EVENT_RETURN = 0x2da685,
     WAIT_STANDING_COLLISION_RETURN = 0x2d633c,
     WAIT_ACTION_EDIT_READ_RETURN = 0x2bc4c7,
+    WAIT_SUPPRESSIVE_FIRE_ACTION_115 = 17,
     WAIT_ENTITY_LIMIT = 12000
 };
 
@@ -60,6 +61,13 @@ static void **wait_action_list(void *human, int minimum) {
     return AT(int,list,w_count)>=minimum ? AT(void **,list,w_list) : NULL;
 }
 
+static bool wait_suppressing(void *human) {
+    if (!wait_pie_ready) return false;
+    void **items=wait_action_list(human,1);
+    return items && wait_active_action(items[0]) &&
+        AT(int,items[0],w_action+w_atype)==WAIT_SUPPRESSIVE_FIRE_ACTION_115;
+}
+
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     (void)user;
     regs->scratch[0]=0;
@@ -74,7 +82,8 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     AT(int,action,WAIT_REQUEST_STATE)=0;
     if (!*server_slot) return DK2ML_CALL_ORIGINAL;
     // The native receiver ignores the return value at this guarded call site.
-    if (tag!=wait_creation_tag()) return DK2ML_SKIP_ORIGINAL;
+    if (tag!=wait_creation_tag() || wait_suppressing((void *)(uintptr_t)regs->rcx))
+        return DK2ML_SKIP_ORIGINAL;
     regs->scratch[0]=1;
     regs->scratch[1]=(uintptr_t)wait_creating;
     regs->scratch[2]=regs->rcx;
@@ -262,6 +271,7 @@ static void wait_pie_init(void) {
 }
 #else
 static const bool wait_pie_ready=false;
+static bool wait_suppressing(void *human) { (void)human; return false; }
 static bool wait_is_unedited_automatic(void *waypoint) { (void)waypoint; return false; }
 static int wait_creation_tag(void) { return 0; }
 static void wait_pie_reset(void) {}

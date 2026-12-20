@@ -457,6 +457,37 @@ static void test_automatic_wait_look_edit(void) {
     puts("automatic Wait for Clear rejects a pie rewrite with the inherited wait code");
 }
 
+static void test_active_suppression_rejects_automatic_holds(void) {
+    layout(queued,pie,8,10);
+    AT(int,queued,w_action+w_atype)=17;
+    AT(unsigned,queued,w_action+w_flags)=2;
+    assert(wait_suppressing(human));
+
+    _Alignas(8) unsigned char edit[0x54]={0};
+    AT(int,edit,w_atype)=7;
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)edit;
+    const int codes[]={5,3};
+    for (unsigned i=0;i<sizeof codes/sizeof codes[0];i++) {
+        AT(int,edit,w_code)=codes[i];
+        AT(int,edit,WAIT_REQUEST_STATE)=wait_creation_tag();
+        assert(wait_create_pre(&create,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(!wait_creating && AT(int,edit,WAIT_REQUEST_STATE)==0);
+    }
+
+    // A manually placed hold still reaches the game's normal receiver.
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    assert(!wait_creating);
+    assert(items[0]==queued && items[1]==pie);
+    AT(unsigned,queued,w_action+w_flags)=0;
+    assert(!wait_suppressing(human));
+    AT(int,edit,WAIT_REQUEST_STATE)=wait_creation_tag();
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    wait_create_post(&create,NULL);
+    assert(!wait_creating);
+    puts("active suppression rejects automatic waits and coordination go-codes");
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -522,5 +553,6 @@ int main(void) {
     test_wait_aim_sync_release();
     test_clear_holds();
     test_automatic_wait_look_edit();
+    test_active_suppression_rejects_automatic_holds();
     return 0;
 }

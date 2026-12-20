@@ -121,7 +121,7 @@ static void coordinate_nearby(const ContactPoint *centers,unsigned centers_count
         if(!human || AT(int,human,w_type)!=w_good || !(AT(float,human,off_health)>0))continue;
         uint32_t id=AT(uint32_t,human,off_id);bool spotter=false;
         for(unsigned j=0;j<spotters_count;j++)if(wait_troopers[j]==id){spotter=true;break;}
-        if(spotter)continue;
+        if(spotter || wait_suppressing(human))continue;
         void *client=wait_find(human_list,off_head,off_next,off_owner,id);
         if(!client || !AT(bool,client,w_controllable))continue;
         ContactPoint current=AT(ContactPoint,human,off_origin);bool nearby=false;
@@ -159,6 +159,9 @@ static void wait_apply(void) {
         void *human=wait_find(wait_server_list,w_head,w_next,w_owner,id);
         void *client=wait_find(human_list,off_head,off_next,off_owner,id);
         if(!human || !client || !(AT(float,human,off_health)>0) || !AT(bool,client,w_controllable))continue;
+        // A contact can pause the game while this operator already has an
+        // active suppression order. Leave that order and its route in control.
+        if(wait_suppressing(human))continue;
         void *route=(unsigned char *)human+w_route;
         void *list=(unsigned char *)route+w_points;
         int total=AT(int,list,w_count),next=AT(int,route,w_index);
