@@ -618,11 +618,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        !gt_hotkey_add_options(api,&wait_hotkey,"Automatic Wait for clear toggle key","Automatic Wait for clear modifiers"))return 6;
     clear_holds_ready=clear_holds_init();
     wait_aim_init();
-    if(pie_aim_diagnostics) {
-        void gameplay_suppression_trace_enable(void);
-        gameplay_suppression_trace_enable();
-        wait_facing_init();
-    }
+    if(pie_aim_diagnostics)wait_facing_init();
     if(clear_holds_ready) {
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");
         if(!gt_hotkey_add_options(api,&clear_hotkey,"Clear automatic Wait for Clear and go-codes key",
