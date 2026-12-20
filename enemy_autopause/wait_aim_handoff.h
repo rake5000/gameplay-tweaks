@@ -29,14 +29,18 @@ static void wait_set_direction(void *interpolator,ContactPoint direction) {
     directions[2]=direction;
 }
 
+static bool wait_has_live_target(void *brain) {
+    void *target=AT(void *,brain,WAIT_FIREARM_TARGET);
+    return target && AT(float,target,off_health)>0.0f;
+}
+
 static bool wait_can_follow_pie(void *human,void *pie) {
     if (!human || (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR) ||
         !wait_active_pie(pie) ||
         AT(uint32_t,pie,off_id)!=AT(uint32_t,human,WAIT_LOOK_OWNER)) return false;
     void *brain=AT(void *,human,WAIT_BRAIN);
-    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN) return false;
-    void *target=AT(void *,brain,WAIT_FIREARM_TARGET);
-    return !target || !(AT(float,target,off_health)>0.0f);
+    return brain && AT(int,brain,WAIT_BRAIN_TYPE)==WAIT_PLAYER_BRAIN &&
+           !wait_has_live_target(brain);
 }
 
 static void *wait_pie_aim_action(void *human,void *hold) {
@@ -46,9 +50,7 @@ static void *wait_pie_aim_action(void *human,void *hold) {
            ? (unsigned char *)items[1]+w_action : NULL;
 }
 
-static bool wait_pie_aim_direction(void *human,void *hold,ContactPoint *direction) {
-    const void *action=wait_pie_aim_action(human,hold);
-    if (!action) return false;
+static bool wait_read_pie_direction(const void *action,ContactPoint *direction) {
     ContactPoint aim={0};
     float distance=0;
     wait_pie_direction(action,&aim,&distance);
@@ -56,6 +58,11 @@ static bool wait_pie_aim_direction(void *human,void *hold,ContactPoint *directio
     if (!isfinite(length) || length<=0.0001f) return false;
     *direction=(ContactPoint){aim.x/length,0,aim.z/length};
     return true;
+}
+
+static bool wait_pie_aim_direction(void *human,void *hold,ContactPoint *direction) {
+    const void *action=wait_pie_aim_action(human,hold);
+    return action && wait_read_pie_direction(action,direction);
 }
 
 static int wait_aim_pre(DK2ML_Regs *regs,void *user) {
@@ -186,22 +193,72 @@ static bool wait_aim_releasing(void *human,void *first) {
            wait_can_follow_pie(human,items[pie_index]);
 }
 
+typedef struct {
+    void *human,*hold,*pie;
+    uint32_t hold_id,pie_id;
+} WaitCombatPie;
+static WaitCombatPie wait_combat_pies[WAIT_ENTITY_LIMIT];
+
+static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return false;
+    WaitCombatPie *previous=&wait_combat_pies[owner];
+    void *brain=AT(void *,human,WAIT_BRAIN);
+    uint32_t lock=AT(uint32_t,human,WAIT_LOOK_OWNER);
+    if (!hold || !wait_active_pie(pie) || !brain ||
+        AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN ||
+        (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR)) {
+        *previous=(WaitCombatPie){0};
+        return false;
+    }
+    uint32_t hold_id=AT(uint32_t,hold,off_id),pie_id=AT(uint32_t,pie,off_id);
+    if (previous->human!=human || previous->hold!=hold || previous->pie!=pie ||
+        previous->hold_id!=hold_id || previous->pie_id!=pie_id || (lock && lock!=pie_id))
+        *previous=(WaitCombatPie){0};
+    if (wait_has_live_target(brain)) {
+        if (lock==pie_id) *previous=(WaitCombatPie){human,hold,pie,hold_id,pie_id};
+        return false;
+    }
+    if (!previous->pie || lock) return false;
+
+    // Combat can clear the lock while the same pie is still executing behind
+    // the automatic hold. Restore only the pie observed before target loss.
+    *previous=(WaitCombatPie){0};
+    ContactPoint direction;
+    if (!wait_read_pie_direction((unsigned char *)pie+w_action,&direction)) return false;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=pie_id;
+    if (wait_aim_observer) wait_aim_observer(human,1);
+    wait_aim_in_direction(human,&direction);
+    if (AT(int,hold,w_action+w_code)==w_waitcode)
+        InterlockedExchange(&wait_aim_recovering[hold_id],1);
+    return true;
+}
+
+static void wait_aim_reset(void) {
+    memset(wait_combat_pies,0,sizeof wait_combat_pies);
+}
+
 static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
     if (wait_aim_observer) wait_aim_observer(human,0);
     unsigned *flags=(unsigned *)((unsigned char *)human+WAIT_MOVE_FLAGS);
-    if (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR)) return DK2ML_CALL_ORIGINAL;
     void **items=wait_action_list(human,2);
     void *hold=items?items[0]:NULL;
-    if (!wait_aim_releasing(human,hold)) {
-        if (!hold || AT(int,hold,w_action+w_atype)!=w_wait || !wait_active_action(hold))
-            return DK2ML_CALL_ORIGINAL;
+    void *automatic=NULL;
+    if (hold && AT(int,hold,w_action+w_atype)==w_wait && wait_active_action(hold)) {
         uint32_t id=AT(uint32_t,hold,off_id);
-        if (id>=WAIT_ENTITY_LIMIT ||
-            InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold)
-            return DK2ML_CALL_ORIGINAL;
+        int code=AT(int,hold,w_action+w_code);
+        if (id<WAIT_ENTITY_LIMIT && (code==w_waitcode || wait_is_coordination_code(code)) &&
+            InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)==hold)
+            automatic=hold;
+    }
+    if (wait_aim_restore_combat_pie(human,automatic,automatic?items[1]:NULL) ||
+        (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR))) return DK2ML_CALL_ORIGINAL;
+    if (!wait_aim_releasing(human,hold)) {
+        if (!automatic) return DK2ML_CALL_ORIGINAL;
+        uint32_t id=AT(uint32_t,hold,off_id);
         int code=AT(int,hold,w_action+w_code);
         if (wait_is_coordination_code(code)) {
             ContactPoint direction;
@@ -275,4 +332,5 @@ static void wait_aim_init(void) {
 }
 #else
 static void wait_aim_init(void) {}
+static void wait_aim_reset(void) {}
 #endif

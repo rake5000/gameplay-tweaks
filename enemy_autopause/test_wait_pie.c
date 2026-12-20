@@ -168,10 +168,45 @@ static void test_wait_aim_completion(void) {
     assert(orient.scratch[0] && aim_commands==3);  // Keep the settled aim.
     wait_aim_orientation_post(&orient,NULL);
     assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==9);
+
+    AT(int,hold,w_action+w_code)=5;
+    AT(float,target,off_health)=100;
+    wait_aim_orientation_pre(&orient,NULL);
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==3);
+    AT(void *,brain,WAIT_FIREARM_TARGET)=NULL;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id) && aim_commands==4);
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(orient.scratch[0] && aim_commands==4);
+    wait_aim_orientation_post(&orient,NULL);
+
+    AT(void *,brain,WAIT_FIREARM_TARGET)=target;
+    wait_aim_orientation_pre(&orient,NULL);
+    AT(void *,brain,WAIT_FIREARM_TARGET)=NULL;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id)+1;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id)+1 && aim_commands==4);
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==4);
+
+    AT(void *,brain,WAIT_FIREARM_TARGET)=target;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id);
+    wait_aim_orientation_pre(&orient,NULL);
+    wait_aim_reset();
+    AT(void *,brain,WAIT_FIREARM_TARGET)=NULL;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==4);
+
+    AT(void *,brain,WAIT_FIREARM_TARGET)=target;
+    AT(int,hold,w_action+w_code)=1;
     InterlockedExchangePointer(&wait_auto_actions[AT(uint32_t,hold,off_id)],NULL);
     orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
     wait_aim_orientation_pre(&orient,NULL);
-    assert(!orient.scratch[0] && aim_commands==3);  // An ordinary Alpha is untouched.
+    assert(!orient.scratch[0] && aim_commands==4);  // An ordinary Alpha is untouched.
 
     AT(int,hold,w_action+w_code)=0;
     AT(float,target,off_health)=100;

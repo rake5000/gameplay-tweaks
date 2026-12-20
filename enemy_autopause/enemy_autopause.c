@@ -88,6 +88,7 @@ static int64_t running,badguy,notice_flags;
 static void reset(void) {
     partial_reset();
     wait_pie_reset();
+    wait_aim_reset();
     wait_facing_reset();
     if(clear_holds_ready)clear_holds_reset();
     wait_count=0;
