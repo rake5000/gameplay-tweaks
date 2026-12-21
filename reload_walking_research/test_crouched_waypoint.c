@@ -96,7 +96,7 @@ int main(void) {
     U32(h,0x121c)=1;
 
     assert(action_pre(&waypoint,NULL)==DK2ML_CALL_ORIGINAL && waypoint.scratch[0]==h);
-    /* DK2 1.15 DoAction sets STAND immediately before dispatching ActionReload. */
+    /* DK2 1.16 DoAction sets STAND immediately before dispatching ActionReload. */
     __asm__ volatile(".byte 0x83,0x8b,0xfc,0x01,0x00,0x00,0x01" : : "b"(h) : "memory","cc");
     assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && reload.rax==1);
     action_post(&waypoint,NULL);
@@ -203,7 +203,7 @@ int main(void) {
            (U32(h,0x1fc)&0x40));
     puts("PASS: native state 3 adoption, rejected reload fallback and accepted guarded sprint reload");
 
-    /* 115 runtime regression: collision dispatches ActionReload directly,
+    /* 116 runtime regression: collision dispatches ActionReload directly,
        with no DoAction pre/post to clear the reload-owned stop flag. */
     DK2ML_Regs collision={.rcx=h,.rdx=a};
     U32(h,0x15c)=52;U32(h,0x180)=117;

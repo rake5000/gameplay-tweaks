@@ -5,19 +5,19 @@
 
 
 bool gameplay_is_115(const DK2ML_API *api) {
-    if (!api || !api->GetGameVersion || api->GetGameVersion()!=115 || !api->ResolveSymbol) return false;
+    if (!api || !api->GetGameVersion || api->GetGameVersion()!=116 || !api->ResolveSymbol) return false;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
-    if (camera<0x19ed10) return false;
-    uintptr_t base=camera-0x19ed10;
-    if ((uintptr_t)api->ResolveSymbol("g_pGameClient")!=base+0x10ec2b0 ||
-        (uintptr_t)api->ResolveSymbol("g_pGameServer")!=base+0x10ee298 ||
-        (uintptr_t)api->ResolveSymbol("g_pGameInput")!=base+0x10c1d40) return false;
+    if (camera<0x19eea0) return false;
+    uintptr_t base=camera-0x19eea0;
+    if ((uintptr_t)api->ResolveSymbol("g_pGameClient")!=base+0x10f1df0 ||
+        (uintptr_t)api->ResolveSymbol("g_pGameServer")!=base+0x10f3e08 ||
+        (uintptr_t)api->ResolveSymbol("g_pGameInput")!=base+0x10c7880) return false;
     IMAGE_DOS_HEADER dos; IMAGE_NT_HEADERS64 nt; SIZE_T got=0;
     return ReadProcessMemory(GetCurrentProcess(),(void*)base,&dos,sizeof dos,&got) &&
         got==sizeof dos && dos.e_magic==IMAGE_DOS_SIGNATURE && dos.e_lfanew>0 && dos.e_lfanew<4096 &&
         ReadProcessMemory(GetCurrentProcess(),(void*)(base+dos.e_lfanew),&nt,sizeof nt,&got) &&
         got==sizeof nt && nt.Signature==IMAGE_NT_SIGNATURE && nt.FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64 &&
-        nt.FileHeader.TimeDateStamp==0x6b212e63 && nt.OptionalHeader.SizeOfImage==0x155d000;
+        nt.FileHeader.TimeDateStamp==0x6b297a2e && nt.OptionalHeader.SizeOfImage==0x1569000;
 }
 
 enum { FEATURE_COUNT = 2, MAX_MOVEMENT_DEPTH = 64 };
@@ -66,7 +66,7 @@ static void outlined_move_post(DK2ML_Regs *regs,void *user) {
 }
 
 bool gameplay_hook_waypoint_movement(const DK2ML_API *api, DK2ML_PreFn pre, DK2ML_PostFn post) {
-    if(api->GetGameVersion()!=115||callback_count==FEATURE_COUNT)return false;
+    if(api->GetGameVersion()!=116||callback_count==FEATURE_COUNT)return false;
     callbacks[callback_count].pre = pre;
     callbacks[callback_count++].post = post;
     return true;
@@ -79,10 +79,10 @@ static bool read_bytes(const void *address, void *buffer, size_t length) {
 
 
 bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
-    if(api->GetGameVersion()!=115)return false;
+    if(api->GetGameVersion()!=116)return false;
     if(!callback_count)return true;
     if(!gameplay_is_115(api))return false;
-    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x19ed10;
+    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-0x19eea0;
     void *target=api->ResolveSymbol("Human_Server::UpdateWaypointsMove");
     void *update=api->ResolveSymbol("Human_Server::Update");
     void *orient=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
@@ -90,11 +90,11 @@ bool gameplay_install_waypoint_movement(const DK2ML_API *api) {
     static const unsigned char move_call[]={0xe8,0xa2,0x20,0,0};
     static const unsigned char orient_call[]={0xe8,0xba,0x2e,0,0};
     unsigned char bytes[sizeof entry];
-    if((uintptr_t)target!=base+0x2d61d0 || (uintptr_t)update!=base+0x2d3cc0 ||
-       (uintptr_t)orient!=base+0x2d6ff0 ||
+    if((uintptr_t)target!=base+0x2d94b0 || (uintptr_t)update!=base+0x2d6fa0 ||
+       (uintptr_t)orient!=base+0x2da2d0 ||
        !read_bytes(target,bytes,sizeof entry)||memcmp(bytes,entry,sizeof entry)||
-       !read_bytes((void*)(base+0x2d4129),bytes,sizeof move_call)||memcmp(bytes,move_call,sizeof move_call)||
-       !read_bytes((void*)(base+0x2d4131),bytes,sizeof orient_call)||memcmp(bytes,orient_call,sizeof orient_call))return false;
+       !read_bytes((void*)(base+0x2d7409),bytes,sizeof move_call)||memcmp(bytes,move_call,sizeof move_call)||
+       !read_bytes((void*)(base+0x2d7411),bytes,sizeof orient_call)||memcmp(bytes,orient_call,sizeof orient_call))return false;
     return api->CreateSafeHook(target,outlined_move_pre,outlined_move_post,NULL)==DK2ML_OK &&
            api->EnableHook(target)==DK2ML_OK;
 }

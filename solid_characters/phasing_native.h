@@ -218,7 +218,7 @@ static int shared_budget_pre(DK2ML_Regs *r,void *user) {
 #endif
 static bool phase_native_init(void) {
     if(!gameplay_is_115(api))return false;
-    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19ed10);
+    uintptr_t base=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19eea0);
     void *advance=api->ResolveSymbol("Waypoints::AdvanceAlongPath");
     phase_humans=api->ResolveSymbol("Human_Server::typeList");
     static const unsigned char entry115[]={0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x70,0x8b,0x41,0x24};
@@ -234,27 +234,27 @@ static bool phase_native_init(void) {
         {"LinkedList<Human_Server>","head",PH_LIST_HEAD},{"LinkedList<Human_Server>","next",PH_LIST_NEXT},
         {"LinkedList<Human_Server>","owner",PH_LIST_OWNER}
     };
-    if((uintptr_t)advance!=base+(0x2971a0)||(uintptr_t)phase_humans!=base+(0x89afe8)||
-       (uintptr_t)api->ResolveSymbol("Human_Server::OnHumanCollision")!=base+(0x2ebe20)||
+    if((uintptr_t)advance!=base+(0x29a480)||(uintptr_t)phase_humans!=base+(0x8a0a18)||
+       (uintptr_t)api->ResolveSymbol("Human_Server::OnHumanCollision")!=base+(0x2ef100)||
        waypoints_offset!=0x148||index_offset!=0x14||points_offset!=0x28||list_offset!=8||count_offset!=16||
        health_offset!=0x28||origin_offset!=0x6c||owner_mask_offset!=0x13c||human_type_offset!=0x138||
        api->GetTypeSize("Waypoints")!=88||
        !phase_read(advance,bytes,entry_size)||memcmp(bytes,entry115,entry_size)||
-       !phase_read((void*)(base+(0x2d63c8)),bytes,sizeof call115)||memcmp(bytes,call115,sizeof call115))return false;
+       !phase_read((void*)(base+(0x2d96a8)),bytes,sizeof call115)||memcmp(bytes,call115,sizeof call115))return false;
     for(unsigned i=0;i<sizeof fields/sizeof *fields;i++)
         if(api->GetFieldOffset(fields[i].type,fields[i].field)!=fields[i].offset)return false;
     // Optional verified peer-intent binding. Keep the existing stationary-peer
     // policy if a symbol or field is unavailable rather than disabling phasing.
     void *moving=api->ResolveSymbol("Human_Server::IsMoving");
-    if((uintptr_t)moving==base+(0x2d5e00)&&
+    if((uintptr_t)moving==base+(0x2d90e0)&&
        api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED)
         phase_is_moving=(bool (*)(const void *))moving;
     else phase_is_moving=NULL;
     if(!phase_is_moving)api->Log("Solid Characters: peer movement unavailable; stationary-peer fallback active.");
-    // Call the same standing check as the verified 1.15 movement routine.
+    // Call the same standing check as the verified 1.16 movement routine.
     // Its exact rel32 call establishes the target and calling convention.
     // Do not require a stock callee entry: a live detour is valid here.
-    const uintptr_t stand_call=base+0x2d6381;
+    const uintptr_t stand_call=base+0x2d9661;
     static const unsigned char stand_call115[]={0xe8,0x1a,0x69,0x00,0x00};
     phase_cmd_is_standing=NULL;
     if(api->GetFieldOffset("Human_Server","m_moveSpeed")==PH_MOVE_SPEED&&
@@ -264,7 +264,7 @@ static bool phase_native_init(void) {
         memcpy(&rel,bytes+1,sizeof rel);
         phase_cmd_is_standing=(bool (*)(const void *))(stand_call+sizeof stand_call115+(intptr_t)rel);
     }
-    phase_return=base+(0x2d63cd);
+    phase_return=base+(0x2d96ad);
 #ifdef GT_SMART_THROW_BUDGET
     gameplay_smart_budget_available=api->CreateSafeHook(advance,shared_budget_pre,NULL,NULL)==DK2ML_OK&&api->EnableHook(advance)==DK2ML_OK;
     return gameplay_smart_budget_available;

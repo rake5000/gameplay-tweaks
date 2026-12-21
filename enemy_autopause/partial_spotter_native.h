@@ -1,7 +1,7 @@
 #pragma once
 #include "partial_spotter.h"
 /* 114-B native evidence: Human_Server::OnVisEntityInView(Entity_Server*)
- * at RVA 0x2a5f60 sets target+0x151c at +0xca and jumps past the
+ * at RVA 0x2a9240 sets target+0x151c at +0xca and jumps past the
  * m_entitiesInView insertion (observer+0x14a8). The client reports the
  * partial-contact hint in Human_Client::m_partiallyVisible (+0x3a6).
  * Observe the first native false->true transition, never alter visibility.
@@ -90,9 +90,9 @@ static bool partial_native_init(void){
     if(!gameplay_is_115(api))return false;
     uintptr_t update=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!update)return false;
-    uintptr_t base=update-(0x19ed10);
+    uintptr_t base=update-(0x19eea0);
     void *callback=api->ResolveSymbol("?OnVisEntityInView@Human_Server@@UEAAXPEAVEntity_Server@@@Z");
-    if((uintptr_t)callback!=base+(0x2d29f0))return false;
+    if((uintptr_t)callback!=base+(0x2d5cd0))return false;
     partial_server_flag=api->GetFieldOffset("Human_Server","m_wasPartiallySpottedThisFrame");
     partial_client_flag=api->GetFieldOffset("Human_Client","m_partiallyVisible");
     partial_server_control=api->GetFieldOffset("Human_Server","m_isControlable");
@@ -107,9 +107,9 @@ static bool partial_native_init(void){
     if(!ReadProcessMemory(GetCurrentProcess(),(unsigned char *)callback+(0xba),actual,sizeof branch_115,&got)||
        got!=sizeof branch_115||memcmp(actual,branch_115,sizeof branch_115))return false;
     uintptr_t get_type=0;
-    partial_human_vtable=base+(0x806728);
+    partial_human_vtable=base+(0x80afc8);
     if(!ReadProcessMemory(GetCurrentProcess(),(void *)(partial_human_vtable+8),&get_type,sizeof get_type,&got)||
-       got!=sizeof get_type||get_type!=base+(0x2ce0e0))return false;
+       got!=sizeof get_type||get_type!=base+(0x2d13c0))return false;
     return api->CreateSafeHook(callback,partial_vis_pre,partial_vis_post,NULL)==DK2ML_OK&&
            api->EnableHook(callback)==DK2ML_OK;
 #else

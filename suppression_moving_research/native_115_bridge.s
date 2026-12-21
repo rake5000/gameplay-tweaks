@@ -35,7 +35,7 @@
     pop %rax
     popfq
 .endm
-# 115 menu: R15 owner, RBP+e0 context, RBP+e8 button array, R12 count.
+# 116 menu: R15 owner, RBP+e0 context, RBP+e8 button array, R12 count.
 .globl suppression_115_menu_bridge
 suppression_115_menu_bridge:
     suppression_save
@@ -56,7 +56,7 @@ suppression_115_menu_bridge:
 .Lmenu_115_native_skip:
     jmp *suppression_115_menu_skip(%rip)
 
-# 115 inlined DoAction: same owner/waypoint inputs as 113, separate joins.
+# 116 inlined DoAction: same owner/waypoint inputs as 113, separate joins.
 .globl suppression_115_collision_bridge
 suppression_115_collision_bridge:
     suppression_save

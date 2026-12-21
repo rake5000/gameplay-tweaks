@@ -1,4 +1,4 @@
-/* 115 inlined FindBehavior: 0x168-byte (360 decimal) records, hash at +8, first match.
+/* 116 inlined FindBehavior: 0x168-byte (360 decimal) records, hash at +8, first match.
  * The caller supplies the verified table extent; no guessed capacity or
  * dereference of an unvalidated count. Use rd for checked native reads. */
 static inline void *behavior_lookup_115(uintptr_t table,size_t bytes,int count,uint32_t hash) {

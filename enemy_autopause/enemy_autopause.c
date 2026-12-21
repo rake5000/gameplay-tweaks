@@ -14,7 +14,7 @@
 #include "sdk/include/rake_settings_api.h"
 #include "sdk/include/rake_settings_heading.h"
 
-DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "",115);
+DK2ML_PLUGIN_MANIFEST(3, "Pause On Contact", "0.4.4", "Rake5000", "",116);
 static ResumeGuard resume_guard;
 static const float resume_lockout_min=0.0f,resume_lockout_max=CONTACT_DELAY_MAX,resume_lockout_default=CONTACT_DELAY_DEFAULT;
 static float resume_lockout_seconds=CONTACT_DELAY_DEFAULT;
@@ -188,7 +188,7 @@ static void draw_module_settings(void) {
     if(code_changed)save();
     draw_distance("Spotter travel beyond Wait for clear",&coord_extra_ticks,1,10,&coord_extra);
     draw_distance("Nearby teammate travel distance",&coord_teammate_ticks,0,10,&coord_teammate_m);
-    if(api->GetGameVersion()==115) {
+    if(api->GetGameVersion()==116) {
         r5k_settings_heading(api,imgui_text,"Diagnostics",false);
         if(imgui_checkbox(pie_aim_label,&pie_aim_diagnostics))save();
     }
@@ -240,12 +240,12 @@ static void init_native_framing(void){
     off_beauty_angles=api->GetFieldOffset("Camera","m_beautyAngles");
     /* Exact 114-B PDB and disassembly: Matrix::ToRotation is pure matrix
        construction. The native camera calls it before its view multiplication. */
-    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19ed10);
+    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19eea0);
     void *rotation=api->ResolveSymbol("?ToRotation@Matrix@@QEAAXMMM@Z");
     static const unsigned char head115[]={0x40,0x53,0x48,0x81,0xec,0x80,0,0,0,0x0f,0x29,0x74,0x24,0x70,0x48,0x8b,0xd9};
     unsigned char actual_head[sizeof head115];SIZE_T got=0;
     size_t head_size=sizeof head115;
-    bool rotation_ok=(uintptr_t)rotation==image+(0x256a20)&&
+    bool rotation_ok=(uintptr_t)rotation==image+(0x2573b0)&&
         ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,head_size,&got)&&
         got==head_size&&!memcmp(actual_head,head115,head_size);
     native_stock_rotation_115=rotation_ok?(StockRotation115)rotation:NULL;
@@ -255,7 +255,7 @@ static void init_native_framing(void){
         off_beauty==252&&off_freelook==0x107594&&
         off_near_plane==148&&off_base_pos==12&&off_min_height==112&&
         off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
-        (uintptr_t)move_to_point==image+(0x1b91b0)&&
+        (uintptr_t)move_to_point==image+(0x1b9690)&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
     if(!native_frame_supported)api->Log("Pause On Contact: native adaptive framing unavailable; basic camera pan retained.");
 #endif
@@ -596,7 +596,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
     option.label="Coordinate nearby teammates with go codes";option.tooltip="Coordinate nearby teammates so the squad can regroup and resume its advance together after enemy contact.";option.value=&coord_enabled;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
-    if(api->GetGameVersion()==115) {
+    if(api->GetGameVersion()==116) {
         option.label=pie_aim_label;
         option.tooltip="Log pie aim during automatic holds to the Modloader log. Restart the game to apply changes.";
         option.value=&pie_aim_diagnostics;

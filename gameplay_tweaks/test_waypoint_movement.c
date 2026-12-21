@@ -47,43 +47,43 @@ static void second_post(DK2ML_Regs *regs, void *user) {
 
 
 static unsigned char *fixture_image;
-static unsigned fixture_version=115, hook_count, enable_count;
+static unsigned fixture_version=116, hook_count, enable_count;
 static DK2ML_PreFn outlined_pre;
 static DK2ML_PostFn outlined_post;
 static void *fixture_resolve(const char *name) {
         static const struct { const char *name; uintptr_t rva; } modern[]={
-            {"GameClient::UpdateCamera",0x19ed10},{"g_pGameClient",0x10ec2b0},
-            {"g_pGameServer",0x10ee298},{"g_pGameInput",0x10c1d40},
-            {"Human_Server::UpdateWaypointsMove",0x2d61d0},
-            {"Human_Server::Update",0x2d3cc0},{"Human_Server::UpdateOrientationOnWaypoints",0x2d6ff0}
+            {"GameClient::UpdateCamera",0x19eea0},{"g_pGameClient",0x10f1df0},
+            {"g_pGameServer",0x10f3e08},{"g_pGameInput",0x10c7880},
+            {"Human_Server::UpdateWaypointsMove",0x2d94b0},
+            {"Human_Server::Update",0x2d6fa0},{"Human_Server::UpdateOrientationOnWaypoints",0x2da2d0}
         };
         for(unsigned i=0;i<sizeof modern/sizeof *modern;i++)
             if(!strcmp(name,modern[i].name))return fixture_image+modern[i].rva;
     return NULL;
 }
 static DK2ML_Status fixture_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user) {
-    assert(target==fixture_image+0x2d61d0 && pre && post && !user);
+    assert(target==fixture_image+0x2d94b0 && pre && post && !user);
     outlined_pre=pre; outlined_post=post; ++hook_count;
     return DK2ML_OK;
 }
 static DK2ML_Status fixture_enable(void *target) {
-    assert(target==fixture_image+0x2d61d0); ++enable_count;
+    assert(target==fixture_image+0x2d94b0); ++enable_count;
     return DK2ML_OK;
 }
 
 static void test_outlined_115(DK2ML_API *api,uint32_t *outer,uint32_t *inner) {
-    fixture_image=VirtualAlloc(NULL,0x155d000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    fixture_image=VirtualAlloc(NULL,0x1569000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     assert(fixture_image);
     IMAGE_DOS_HEADER *dos=(void*)fixture_image;
     dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x100;
     IMAGE_NT_HEADERS64 *nt=(void*)(fixture_image+0x100);
     nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
-    nt->FileHeader.TimeDateStamp=0x6b212e63;nt->OptionalHeader.SizeOfImage=0x155d000;
+    nt->FileHeader.TimeDateStamp=0x6b297a2e;nt->OptionalHeader.SizeOfImage=0x1569000;
     const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x48,0x8d,0x6c,0x24,0xe0};
     const unsigned char move[]={0xe8,0xa2,0x20,0,0},orient[]={0xe8,0xba,0x2e,0,0};
-    memcpy(fixture_image+0x2d61d0,entry,sizeof entry);
-    memcpy(fixture_image+0x2d4129,move,sizeof move);
-    memcpy(fixture_image+0x2d4131,orient,sizeof orient);
+    memcpy(fixture_image+0x2d94b0,entry,sizeof entry);
+    memcpy(fixture_image+0x2d7409,move,sizeof move);
+    memcpy(fixture_image+0x2d7411,orient,sizeof orient);
     api->ResolveSymbol=fixture_resolve;
     api->CreateSafeHook=fixture_hook;api->EnableHook=fixture_enable;
     assert(gameplay_is_115(api));
@@ -104,7 +104,7 @@ static void test_outlined_115(DK2ML_API *api,uint32_t *outer,uint32_t *inner) {
     outlined_post(&b,NULL);outlined_post(&a,NULL);
     assert(outer[0x1fc/4]==0xc1&&inner[0x1fc/4]==0x40&&visits==before+8);
     VirtualFree(fixture_image,0,MEM_RELEASE);fixture_image=NULL;
-    puts("115 outlined movement: exact guards and nested callbacks passed.");
+    puts("116 outlined movement: exact guards and nested callbacks passed.");
 }
 
 static uint32_t game_version(void) { return fixture_version; }

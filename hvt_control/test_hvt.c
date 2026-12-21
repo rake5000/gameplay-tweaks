@@ -104,14 +104,14 @@ static void check_make_controllable(void){
  make_controllable((void*)h);
  assert(activity_stops==2&&integer(h+0x110)==5&&byte(h+0x1520));
  native_stop_activity_113=NULL;
- puts("NPC 1.15 control grant: PASS (native fog/control, behavior, priority, activity cleanup, non-NPC and missing brain).");
+ puts("NPC 1.16 control grant: PASS (native fog/control, behavior, priority, activity cleanup, non-NPC and missing brain).");
 }
 static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t cv){
  unsigned char rows[4*0x10c]={0},trooper[0x30]={0},trooper_template[0x104]={0};
  void *buttons[4]={0};
  int count=0;
- setptr(image+0x10f4778,(uintptr_t)rows);
- setint(image+0x10f4780,4);
+ setptr(image+0x10fa2a8,(uintptr_t)rows);
+ setint(image+0x10fa2b0,4);
  setint((uintptr_t)rows,8);
  setint((uintptr_t)rows+0x10c,9);
  setint((uintptr_t)rows+2*0x10c,0x30);
@@ -144,8 +144,8 @@ static void check_subject_wheel(uintptr_t c,uintptr_t ch,uintptr_t t,uintptr_t c
  DK2ML_Regs regs={0};regs.rcx=ch;regs.rdx=ch;
  assert(default_action_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL&&regs.rdx==ch);
  setint(t+0x100,1);
- setptr(image+0x10f4778,0);
- setint(image+0x10f4780,0);
+ setptr(image+0x10fa2a8,0);
+ setint(image+0x10fa2b0,0);
  setptr(c+0x2e8+43*8,0);
  puts("Controlled subject wheel: PASS (three categories, conditional Stop Following, regular trooper fallback).");
 }
@@ -167,8 +167,8 @@ static void check_constructor_115(void){
  for(unsigned i=0;i<count;i++){
   assert(table[i].rva!=0xb60b4);
   if(table[i].stub==hvt_stub_115_constructor){
-   assert(table[i].rva==0xb6f10&&table[i].size==sizeof expected);
-   assert(table[i].rva+table[i].size==0xb6f17&&!memcmp(table[i].original,expected,sizeof expected));
+   assert(table[i].rva==0xb6f20&&table[i].size==sizeof expected);
+   assert(table[i].rva+table[i].size==0xb6f27&&!memcmp(table[i].original,expected,sizeof expected));
    found++;
   }
  }
@@ -192,7 +192,7 @@ static void check_constructor_115(void){
  assert(!byte(h+0x333)&&!integer(h+0x32c));
  startup_hvts=old_hvts;startup_civilians=old_civilians;startup_hostages=old_hostages;
  hvt_return_115_constructor=old_resume;
- puts("NPC 1.15 path allocation gate: PASS (correct site, nonzero R13D, live register preservation, native category fallback).");
+ puts("NPC 1.16 path allocation gate: PASS (correct site, nonzero R13D, live register preservation, native category fallback).");
 }
 static void check_current_installer(void){
  uintptr_t saved_image=image;bool saved_installed=installed;
@@ -251,7 +251,7 @@ static void check_transition_path_113(void){
  setptr(b+0x78,0);clear_transition_path_113(h);
  assert(transition_stops==2&&transition_sends==2);
  native_stop=old_stop;native_send_waypoints_113=NULL;
- puts("NPC 1.15 path transition: PASS (native clearing, empty-route sync, invalid brain rejection).");
+ puts("NPC 1.16 path transition: PASS (native clearing, empty-route sync, invalid brain rejection).");
 }
 static void test_behavior_lookup_115(void){
  unsigned char rows[3*0x168]={0};
@@ -274,13 +274,13 @@ int main(void){
  check_current_installer();
  check_constructor_115();
  check_make_controllable();
- image=(uintptr_t)calloc(1,0x155d000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
- client_slot=image+0x10ec2b0;server_slot=image+0x10ee298;input_slot=image+0x10c1d40;
- client_type=image+0xb2c90;server_type=image+0x2ce0e0;
+ image=(uintptr_t)calloc(1,0x1569000);assert(image);visibility_probe=fake_visibility;native_stop=fake_stop;native_find_behavior=fake_find;hvt_default_key.hash=behavior_hash("HVT");hvt_combat_key.hash=behavior_hash("HVT Combat");controlled_key.hash=behavior_hash("BeingControlled");
+ client_slot=image+0x10f1df0;server_slot=image+0x10f3e08;input_slot=image+0x10c7880;
+ client_type=image+0xb2ca0;server_type=image+0x2d13c0;
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),ch=(uintptr_t)calloc(1,0x10c0),sh=(uintptr_t)calloc(1,0x1558),t=(uintptr_t)calloc(1,0x400),cv=(uintptr_t)calloc(1,32),sv=(uintptr_t)calloc(1,32);
  assert(c&&s&&ch&&sh&&t&&cv&&sv);
- setptr(image+0x10ec2b0,c);setptr(image+0x10ee298,s);setint(c+0x7e208,8);setint(c+0x290,1);setptr(c+0x28,1);setptr(s+0x28,1);
- setptr(ch,cv);setptr(sh,sv);setptr(cv+8,image+0xb2c90);setptr(sv+8,image+0x2ce0e0);setptr(ch+0x20,t);setptr(sh+0x20,t);setint(t+0x100,1);setbyte(t+0x37d,1);healthy(ch);healthy(sh);
+ setptr(image+0x10f1df0,c);setptr(image+0x10f3e08,s);setint(c+0x7e208,8);setint(c+0x290,1);setptr(c+0x28,1);setptr(s+0x28,1);
+ setptr(ch,cv);setptr(sh,sv);setptr(cv+8,image+0xb2ca0);setptr(sv+8,image+0x2d13c0);setptr(ch+0x20,t);setptr(sh+0x20,t);setint(t+0x100,1);setbyte(t+0x37d,1);healthy(ch);healthy(sh);
  uintptr_t brain=(uintptr_t)calloc(1,0x178);assert(brain);setptr(brain+8,sh);setint(brain+0x10,1);setptr(brain+0x78,sh);setptr(sh+0x14c0,brain);
  setptr(brain+0x30,0x3333);setptr(brain+0x38,0x1111);setptr(brain+0x40,0x2222);
  setint(ch+0x10,42);setint(sh+0x10,42);setptr(s+0x2e8+42*8,sh);setint(sh+0x138,1);
@@ -351,7 +351,7 @@ int main(void){
  setptr(nodes+8,nodes+32);setptr(nodes+24,op1);setptr(nodes+32+8,list);setptr(nodes+32+24,op2);
  uintptr_t ops[]={op1,op2};for(unsigned j=0;j<2;j++){setptr(ops[j],sv);setptr(ops[j]+0x20,ot);healthy(ops[j]);setbyte(ops[j]+0x1520,1);setint(ops[j]+0x13c,1);}
  native_eye_fill=fake_eye;native_could_see=fake_could_see;native_line_of_sight=fake_line_of_sight;
- setfloat(image+0x8923f4,7);setfloat(sh+0x6c,5);setint(sh+0x1510,1);
+ setfloat(image+0x8973f4,7);setfloat(sh+0x6c,5);setint(sh+0x1510,1);
  blocked_observer=op2;
  assert(!integer(op1+0x14b8)&&!integer(op2+0x14b8)); // Both visibility lists empty.
  setbyte(sh+0x1520,0);assert(seen_by_operator(sh,true));setbyte(sh+0x1520,1);assert(seen_by_operator(sh,true));
@@ -434,7 +434,7 @@ int main(void){
  prepare_direct_order((void*)sh);assert(!has_direct_order(sh)&&made==rescue_made);
  // Frame cleanup uses native selection clearing once; never deselect a normal operator.
  uintptr_t input=(uintptr_t)calloc(1,32);assert(input);native_change_selection=fake_change_selection;
- setptr(image+0x10c1d40,input);setptr(c+0x2e8+42*8,ch);setint(input+8,42);
+ setptr(image+0x10c7880,input);setptr(c+0x2e8+42*8,ch);setint(input+8,42);
  deselect_rescued_hvt();assert(!integer(input+8)&&deselections==1);deselect_rescued_hvt();assert(deselections==1);
  setint(sh+0x138,1);setbyte(sh+0x1520,1);regs.rcx=sh;hvt_rescue_115((void*)sh);assert(byte(sh+0x1520));
  setint(input+8,42);deselect_rescued_hvt();assert(integer(input+8)==42&&deselections==1);
@@ -652,7 +652,7 @@ int main(void){
  setbyte(sh+0x1520,1);
  update_hvt((void*)sh);
  assert(byte(sh+0x1520)&&!has_direct_order(sh)&&hvt_gate((void*)ch,0)==2);
- puts("1.15 hostage evacuation handoff and rescue tally: PASS.");
+ puts("1.16 hostage evacuation handoff and rescue tally: PASS.");
  assert(hvt_gate((void*)ch,14)==2);
  startup_hostages=false;assert(hvt_gate((void*)ch,4)==2);startup_hostages=true;
  puts("Freed hostage regression: PASS (native freedom, roster, permanent control, extraction, independent setting)");

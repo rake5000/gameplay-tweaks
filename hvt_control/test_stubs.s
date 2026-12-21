@@ -31,7 +31,7 @@ exercise_stub:
  pop %rbx
  pop %rbp
  ret
-# Exercise the real 115 late path-init bridge with caller R13D nonzero.
+# Exercise the real 116 late path-init bridge with caller R13D nonzero.
 # Native live registers: RBX=human, RAX=template, RCX=editor.
 .globl exercise_constructor_115
 exercise_constructor_115:

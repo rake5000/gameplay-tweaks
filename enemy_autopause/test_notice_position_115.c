@@ -68,6 +68,6 @@ int main(void) {
     /* Until Begin consumes HasPos, do not overwrite the request. */
     assert(!notice_position_115(context));
     assert(!memcmp(expected,context,sizeof context));
-    puts("PASS: 115 notice position, pivot, field isolation and request guards");
+    puts("PASS: 116 notice position, pivot, field isolation and request guards");
     return 0;
 }

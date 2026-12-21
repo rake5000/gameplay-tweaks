@@ -1,4 +1,4 @@
-/* Host-only smoke tests. Not a replacement for the original 115 gameplay tests or live DK2. */
+/* Host-only smoke tests. Not a replacement for the original 116 gameplay tests or live DK2. */
 #include <assert.h>
 #include <stdio.h>
 #include <math.h>
@@ -24,7 +24,7 @@ static unsigned char *fixture_image;
 static bool fixture_wrong_anchor;
 static const void *unreadable_address;
 static void *fixture_resolve(const char *name){
- (void)name;return fixture_image+(!strcmp(name,"g_pGameClient")?0x10ec2b0:!strcmp(name,"g_pGameServer")?0x10ee298:!strcmp(name,"g_pGameInput")?0x10c1d40:0x19ed10+(fixture_wrong_anchor?1:0));
+ (void)name;return fixture_image+(!strcmp(name,"g_pGameClient")?0x10f1df0:!strcmp(name,"g_pGameServer")?0x10f3e08:!strcmp(name,"g_pGameInput")?0x10c7880:0x19eea0+(fixture_wrong_anchor?1:0));
 }
 BOOL ReadProcessMemory(HANDLE p,const void *src,void *dst,SIZE_T n,SIZE_T *got) {
  (void)p;if(!src||!dst||src==unreadable_address)return 0;memcpy(dst,src,n);if(got)*got=n;return 1;
@@ -181,7 +181,7 @@ native_lane=NULL;
  native_line_of_sight=NULL;
  fixture_visible=false;
  server_slot=NULL;human_head_slot=NULL;human_sentinel_slot=NULL;
- puts("FFP 115 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
+ puts("FFP 116 moving ready: PASS (stale obstructed scan, zero clear delay, blocked shot, scope restoration).");
 }
 static bool fixture_opaque_wall;
 static int fixture_filter(void *entity,uint32_t flags,void *userdata) {
@@ -274,7 +274,7 @@ static void test_hvt_shot_and_ready(void){
 static void test_hvt_bullet_filter(void) {
  unsigned char image[1]={0},hit[0x1558]={0},definition[0x400]={0},vtable[16]={0};
  game_image=image;
- putptr(vtable,8,(void *)((uintptr_t)game_image+0x2ce0e0));
+ putptr(vtable,8,(void *)((uintptr_t)game_image+0x2d13c0));
  putptr(hit,0,vtable);
  putptr(hit,0x20,definition);
  putint(hit,0x138,1);
@@ -296,17 +296,17 @@ static void test_hvt_bullet_filter(void) {
  module_enabled=true;game_image=NULL;
  puts("HVT bullet filter: PASS (controlled, uncontrolled, enemy, unfiltered, ordinary units, disabled).");
 }
-static unsigned version_115(void){return 115;}
+static unsigned version_115(void){return 116;}
 static void test_radius_115(void){
- unsigned char *image=calloc(1,0x892428+4);assert(image);
- static const unsigned char code[]={0xf3,0x0f,0x10,0x05,0x97,0xb0,0x5e,0};
- memcpy(image+0x2a7389,code,sizeof code);
- float stock=.7f;memcpy(image+0x892428,&stock,4);
+ unsigned char *image=calloc(1,0x897428+4);assert(image);
+ static const unsigned char code[]={0xf3,0x0f,0x10,0x05,0xb7,0xcd,0x5e,0};
+ memcpy(image+0x2aa669,code,sizeof code);
+ float stock=.7f;memcpy(image+0x897428,&stock,4);
  DK2ML_API fixture={.GetGameVersion=version_115};api=&fixture;
  game_image=image;
- assert(prepare_radius_sites()==1&&radius_sites[0].address==image+0x2a7389);
+ assert(prepare_radius_sites()==1&&radius_sites[0].address==image+0x2aa669);
  image[0x2a738d]^=1;assert(!prepare_radius_sites());image[0x2a738d]^=1;
- stock=.9f;memcpy(image+0x892428,&stock,4);assert(!prepare_radius_sites());
+ stock=.9f;memcpy(image+0x897428,&stock,4);assert(!prepare_radius_sites());
  memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
 free(image);
 }
@@ -317,12 +317,12 @@ int main(void) {
  test_hvt_bullet_filter();
  test_hvt_shot_and_ready();
  test_moving_ready_requests();
- /* Exact 115 identity, including the executable timestamp and mapped size. */
+ /* Exact 116 identity, including the executable timestamp and mapped size. */
  unsigned char image_fixture[4096]={0};fixture_image=image_fixture;
  IMAGE_DOS_HEADER *dos=(void*)image_fixture;dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=128;
  IMAGE_NT_HEADERS64 *nt=(void*)(image_fixture+128);nt->Signature=IMAGE_NT_SIGNATURE;
  nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
- nt->FileHeader.TimeDateStamp=0x6b212e63;nt->OptionalHeader.SizeOfImage=0x155d000;
+ nt->FileHeader.TimeDateStamp=0x6b297a2e;nt->OptionalHeader.SizeOfImage=0x1569000;
  DK2ML_API compatibility_api={0};compatibility_api.ResolveSymbol=fixture_resolve;compatibility_api.GetGameVersion=version_115;api=&compatibility_api;
  assert(check_game_build());
  nt->FileHeader.TimeDateStamp++;assert(!check_game_build());nt->FileHeader.TimeDateStamp--;

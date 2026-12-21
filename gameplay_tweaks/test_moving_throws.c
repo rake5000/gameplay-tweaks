@@ -65,9 +65,9 @@ static void test_client_transition(void) {
     P(a,0)=(uintptr_t)human_table;
     assert(throw_life(&throws[0])==LIFE_ACTION);
     /* Both pools can still be populated during native teardown. */
-    *(uint8_t *)(server+0x60a00)=1;
+    *(uint8_t *)(server+0x60a10)=1;
     assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
-    *(uint8_t *)(server+0x60a00)=0;
+    *(uint8_t *)(server+0x60a10)=0;
     P(client,0x2f0)=0;
     assert(client_update_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL && !reload_checks);
     P(client,0x2f0)=ch;
@@ -559,7 +559,7 @@ int main(void) {
     strcpy((char *)(client+0x100c),"walk_low");
     blend_pre(&blend_regs,NULL);assert(clips[0]==throw_clip && clips[1]==walk);
     blend_post(&blend_regs,NULL);assert(clips[0]==walk && clips[1]==throw_clip);
-    /* Exact native 1.15 crouch gait and masked locomotion clip,
+    /* Exact native 1.16 crouch gait and masked locomotion clip,
        observed together with the unmasked grenade clip. */
     strcpy((char *)(client+0x100c),"walk_crouch");
     blend_pre(&blend_regs,NULL);assert(clips[0]==walk); // Mismatched standing clip.

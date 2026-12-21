@@ -18,15 +18,15 @@ static bool fake_checkbox(const char *s,bool *value){(void)s;(void)value;return 
 static void fake_text(const char *s,...){(void)s;}
 static void fake_log(const char *s,...){(void)s;}
 static const wchar_t *fake_config(void){return L"";}
-static uint32_t fake_game_version(void){return 115;}
+static uint32_t fake_game_version(void){return 116;}
 static int replaying;
 static int fake_replaying(void){return replaying;}
 static void *fake_resolve(const char *s){
  static const struct {const char *name;unsigned rva;} symbols[]={
-  {"GameClient::UpdateCamera",0x19ed10},{"g_pGameClient",0x10ec2b0},
-  {"g_pGameServer",0x10ee298},{"g_pGameInput",0x10c1d40},
-  {"GameInput::Captured_RClickDrag",0x1442c0},{"Human_Client::GetType",0xb2c90},
-  {"Human_Server::GetType",0x2ce0e0}
+  {"GameClient::UpdateCamera",0x19eea0},{"g_pGameClient",0x10f1df0},
+  {"g_pGameServer",0x10f3e08},{"g_pGameInput",0x10c7880},
+  {"GameInput::Captured_RClickDrag",0x144520},{"Human_Client::GetType",0xb2ca0},
+  {"Human_Server::GetType",0x2d13c0}
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)if(!strcmp(s,symbols[i].name))return (void*)(pie_image+symbols[i].rva);
  if(!strcmp(s,"Entity_Client::IsHiddenInFog"))return (void*)fake_hidden;
@@ -94,14 +94,14 @@ static void test_pie_evacuation(void){
 }
 int main(void){
  test_pie_evacuation();
- pie_image=(uintptr_t)VirtualAlloc(NULL,0x155d000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(pie_image);
+ pie_image=(uintptr_t)VirtualAlloc(NULL,0x1569000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(pie_image);
  uintptr_t c=(uintptr_t)calloc(1,0x108000),s=(uintptr_t)calloc(1,0x7f000),h=(uintptr_t)calloc(1,0x10c0),op=(uintptr_t)calloc(1,0x10c0),a=(uintptr_t)calloc(1,0x250),t=(uintptr_t)calloc(1,0x400),ot=(uintptr_t)calloc(1,0x400),sh=(uintptr_t)calloc(1,0x1558),vt=(uintptr_t)calloc(1,32);
  assert(c&&s&&h&&op&&a&&t&&ot&&sh&&vt);pie_hidden=fake_hidden;
  DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;
  api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;api.GetGameVersion=fake_game_version;
  api.GetFieldOffset=fake_field;api.IsReplaying=fake_replaying;pie_api=&api;
- put64(pie_image+0x10ec2b0,c);put64(pie_image+0x10ee298,s);put32(c+0x7e208,8);put32(c+0x290,1);
- put64(h+0x20,t);put64(op+0x20,ot);put64(op,vt);put64(vt+8,pie_image+0xb2c90);put32(op+0x32c,1);*(unsigned char*)(op+0x333)=1;
+ put64(pie_image+0x10f1df0,c);put64(pie_image+0x10f3e08,s);put32(c+0x7e208,8);put32(c+0x290,1);
+ put64(h+0x20,t);put64(op+0x20,ot);put64(op,vt);put64(vt+8,pie_image+0xb2ca0);put32(op+0x32c,1);*(unsigned char*)(op+0x333)=1;
  putfloat(h+0x28,100);putfloat(op+0x28,100);put32(op+0x10,1);put32(h+0x10,2);put32(sh+0x10,2);put32(a+0x220,1);
  put64(c+0x2e8+8,op);put64(c+0x2e8+16,h);put64(s+0x2e8+16,sh);
  pie_accept=(void*)pie_test_accept_115;pie_reject=(void*)pie_test_reject_115;
@@ -134,14 +134,14 @@ int main(void){
  dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x100;
  IMAGE_NT_HEADERS64 *nt=(void*)(pie_image+0x100);
  nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
- nt->FileHeader.TimeDateStamp=0x6b212e63;nt->OptionalHeader.SizeOfImage=0x155d000;
- pie_site=pie_image+0x144480;
- const unsigned char prefix[]={0xff,0x52,0x08,0x48,0x3b,0x05,0xc2,0x03,0xfb,0,0x75,0x26};
+ nt->FileHeader.TimeDateStamp=0x6b297a2e;nt->OptionalHeader.SizeOfImage=0x1569000;
+ pie_site=pie_image+0x1446e0;
+ const unsigned char prefix[]={0xff,0x52,0x08,0x48,0x3b,0x05,0x92,0x5c,0xfb,0,0x75,0x26};
  const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x02,0x8b,0xfd};
  const unsigned char deletion[]={0x48,0x89,0x5c,0x24,0x10,0x56,0x48,0x83,0xec,0x20};
  memcpy((void*)(pie_site-sizeof prefix),prefix,sizeof prefix);
  memcpy((void*)(pie_site+sizeof pie_original_115),tails,sizeof tails);
- memcpy((void*)(pie_image+0x2ebcd0),deletion,sizeof deletion);
+ memcpy((void*)(pie_image+0x2eefb0),deletion,sizeof deletion);
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
  assert(gameplay_pie_init(&api,NULL)==0&&options==2&&published==1&&subscribed==1&&pie_evacuation_ready);
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
@@ -157,7 +157,7 @@ int main(void){
  }
  put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_115((void*)h,(void*)a)==0);replaying=0;
  put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_115((void*)h,(void*)a)==2);put64(c+0xfe300+0x18,0);
- puts("Pie 115: native target parity, guarded continuations and RSI/EDI bridge passed.");
+ puts("Pie 116: native target parity, guarded continuations and RSI/EDI bridge passed.");
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/foreign-owner exclusions and multiplayer admission; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;

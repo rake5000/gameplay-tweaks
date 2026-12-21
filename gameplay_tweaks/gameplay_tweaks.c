@@ -46,7 +46,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.37","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.37","Rake5000","",116);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -76,7 +76,7 @@ DK2ML_EXPORT void Rake5000GameplayTweaksWithoutOverlay(void){}
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
     if(!loader||loader->apiVersion<3)return 1;
     if(!gameplay_is_115(loader)){
-        loader->Log("Gameplay Tweaks requires the supported Door Kickers 2 1.15 executable.");
+        loader->Log("Gameplay Tweaks requires the supported Door Kickers 2 1.16 executable.");
         return 1;
     }
     const wchar_t *legacy[]={L"Rake5000ControlHVTs",L"Rake5000FriendlyFirePrevention",L"Rake5000SolidCharacters",L"Rake5000ReloadWhileMoving",L"Rake5000MovingSuppression",L"Rake5000PauseOnContact"};
@@ -133,6 +133,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
         loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
-    loader->Log("Gameplay Tweaks ready (115): native suite initialized. Version 0.5.37.");
+    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 0.5.37.");
     return 0;
 }

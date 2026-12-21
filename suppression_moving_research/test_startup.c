@@ -129,13 +129,13 @@ static void test_suppression_policy(void) {
     static unsigned char *mem,*client;
     static unsigned char client_h[0xe00],def[0x10c],gun[0x200];
     static uintptr_t vtable[2];
-    if(!mem){mem=calloc(1,0x10f4780+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    if(!mem){mem=calloc(1,0x10fa2b0+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
     image=(uintptr_t)mem;
     client_human_type=0x4567;vtable[1]=client_human_type;PTR(client_h,0)=(uintptr_t)vtable;
     PTR(image,globals->client)=(uintptr_t)client;PTR(client,0x2e8+8)=(uintptr_t)client_h;
     U32(client_h,0x10)=1;U32(client_h,0x32c)=1;U32(client_h,0xd80)=SIDEARM_SLOT;
     PTR(client_h,0x430+SIDEARM_SLOT*0x58)=(uintptr_t)gun;
-    PTR(image,0x10f4778)=(uintptr_t)def;U32(image,0x10f4780)=1;
+    PTR(image,0x10fa2a8)=(uintptr_t)def;U32(image,0x10fa2b0)=1;
     U32(def,0)=SUPPRESSION;U32(def,0x34)=0;create_waypoint_button=fake_button;
     uintptr_t buttons[16]={0};uint32_t count=0;button_calls=0;
     assert(suppression_append_button((uintptr_t)client_h,1,buttons,&count));
@@ -532,7 +532,7 @@ static void test_shared_waypoint_edit(void) {
     changed_event_post(&regs,NULL);
     assert(clear_edit_pre_calls==before_pre+1 && clear_edit_post_calls==before_post+1);
     editing_action=0;
-    puts("115 waypoint edits reach both suppression and automatic hold tracking through one hook");
+    puts("116 waypoint edits reach both suppression and automatic hold tracking through one hook");
 }
 
 static void preview_contract_115(void){

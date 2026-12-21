@@ -12,7 +12,7 @@
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 
-DK2ML_PLUGIN_MANIFEST(3,"Solid Characters","0.11.0","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Solid Characters","0.11.0","Rake5000","",116);
 static const DK2ML_API *api;
 static int health_offset,origin_offset;
 static bool enabled=true,escape=true;

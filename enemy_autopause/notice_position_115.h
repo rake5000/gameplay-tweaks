@@ -9,7 +9,7 @@
 typedef struct {float x,y;} NoticeVec;
 _Static_assert(sizeof(NoticeVec)==8,"Native ImVec2 layout");
 
-/* DK2 115 only, on the ImGui rendering thread. Verified in
+/* DK2 116 only, on the ImGui rendering thread. Verified in
    dk2-symbol-checks 12e647ae35650a7ff33eaa32adcce86838d3b17d.
    The caller must immediately call Begin on success, then End. */
 static inline bool notice_position_115(void *context) {

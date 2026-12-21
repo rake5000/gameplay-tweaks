@@ -1,5 +1,5 @@
 .text
-# 115 mid-function bridges, independent register contracts.
+# 116 mid-function bridges, independent register contracts.
 .macro hvt_save_115
 pushfq
 push %rax

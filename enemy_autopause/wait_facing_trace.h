@@ -242,20 +242,20 @@ static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
 static void wait_facing_init(void) {
     if (!wait_aim_ready) return;
     void *update=api->ResolveSymbol("Human_Server::Update");
-    if ((uintptr_t)update!=wait_pie_image+0x2d3cc0 ||
+    if ((uintptr_t)update!=wait_pie_image+0x2d6fa0 ||
         api->GetFieldOffset("Entity_Common","m_forward")!=0x90 ||
         api->GetFieldOffset("Human_Server","m_lookDirection")!=0x20c ||
         w_direction<0 || (unsigned)w_direction+sizeof(ContactPoint)>w_action_size) {
-        api->Log("WAIT-FACING unavailable: 115 diagnostic contract mismatch");
+        api->Log("WAIT-FACING unavailable: 116 diagnostic contract mismatch");
         return;
     }
     wait_facing_ready=api->CreateSafeHook(update,wait_facing_update_pre,wait_facing_update_post,NULL)==DK2ML_OK &&
                       api->EnableHook(update)==DK2ML_OK;
     if (wait_facing_ready) wait_aim_observer=wait_facing_orientation;
-    api->Log("WAIT-FACING 115 diagnostics %s",wait_facing_ready?"ready":"unavailable");
+    api->Log("WAIT-FACING 116 diagnostics %s",wait_facing_ready?"ready":"unavailable");
 
     void *visuals=api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
-    bool client_ready=(uintptr_t)visuals==wait_pie_image+0xa1840 &&
+    bool client_ready=(uintptr_t)visuals==wait_pie_image+0xa1850 &&
         api->GetFieldOffset("ActionWP_Client","m_action")==WAIT_CLIENT_TYPE;
     if (client_ready) {
         static const unsigned char entry[]={0x48,0x8b,0xc4,0x53,0x55,0x56,0x57,0x41,0x54};
@@ -263,7 +263,7 @@ static void wait_facing_init(void) {
             api->CreateSafeHook(visuals,wait_client_pie_pre,wait_client_pie_post,NULL)==DK2ML_OK &&
             api->EnableHook(visuals)==DK2ML_OK;
     }
-    api->Log("PIE-VISUAL 115 diagnostics %s",client_ready?"ready":"unavailable");
+    api->Log("PIE-VISUAL 116 diagnostics %s",client_ready?"ready":"unavailable");
 }
 #else
 static void wait_facing_reset(void) {}
