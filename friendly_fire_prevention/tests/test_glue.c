@@ -305,7 +305,7 @@ static void test_radius_115(void){
  DK2ML_API fixture={.GetGameVersion=version_115};api=&fixture;
  game_image=image;
  assert(prepare_radius_sites()==1&&radius_sites[0].address==image+0x2aa669);
- image[0x2a738d]^=1;assert(!prepare_radius_sites());image[0x2a738d]^=1;
+ image[0x2aa66d]^=1;assert(!prepare_radius_sites());image[0x2aa66d]^=1;
  stock=.9f;memcpy(image+0x897428,&stock,4);assert(!prepare_radius_sites());
  memset(radius_sites,0,sizeof radius_sites);game_image=NULL;api=NULL;
 free(image);

@@ -90,9 +90,9 @@ static void test_outlined_115(DK2ML_API *api,uint32_t *outer,uint32_t *inner) {
     ++nt->FileHeader.TimeDateStamp;
     assert(!gameplay_is_115(api)&&!gameplay_install_waypoint_movement(api)&&!hook_count);
     --nt->FileHeader.TimeDateStamp;
-    fixture_image[0x2d4132]^=1;
+    fixture_image[0x2d7412]^=1;
     assert(!gameplay_install_waypoint_movement(api)&&!hook_count);
-    fixture_image[0x2d4132]^=1;
+    fixture_image[0x2d7412]^=1;
     assert(gameplay_install_waypoint_movement(api)&&hook_count==1&&enable_count==1);
     outer[0x1fc/4]=0xc1;inner[0x1fc/4]=0x40;
     DK2ML_Regs a={.rcx=(uintptr_t)outer},b={.rcx=(uintptr_t)inner};

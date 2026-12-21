@@ -509,7 +509,7 @@ static int client_update_pre(DK2ML_Regs *r,void *user) {
         uintptr_t game_client=*run_client_slot, server=*server_slot;
         /* On 114-B, GameCommon::ExitMap marks the pool while destroying its entries. */
         if(!game_client || !server || !owner || owner>=12000 ||
-           *(const uint8_t *)(game_client+0x60a10) || *(const uint8_t *)(server+0x60a10) ||
+           *(const uint8_t *)(game_client+0x60a00) || *(const uint8_t *)(server+0x60a00) ||
            P(game_client,0x2e8+(uintptr_t)owner*8)!=client) return DK2ML_CALL_ORIGINAL;
     }
     uintptr_t human=find_human(owner);
@@ -727,7 +727,7 @@ typedef struct {
 static bool smart_query(SmartQuery *q,Throw *t) {
     q->t=t;q->failure="world or action contract";
     if(!smart_native_available||!smart_common_slot||!server_slot||!*server_slot||
-       *(const uint8_t *)(*server_slot+0x60a10)||
+       *(const uint8_t *)(*server_slot+0x60a00)||
        *smart_common_slot!=*server_slot||!P(*server_slot,0x10)||
        !tracking_live(t)||!own_queue(t)||t->slot>=27)return false;
     uintptr_t h=t->human,item=t->item;
