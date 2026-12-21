@@ -70,6 +70,12 @@ static void *fake_create_waypoint_button(void *context,const void *row,int varia
 }
 static void count_activity(void *brain,bool forced){(void)brain;assert(forced);++made;}
 static void send_waypoints(void *human){assert(human);}
+static unsigned civilian_crouches;
+static void fake_queue_crouch(void *human,bool crouch){
+ uintptr_t h=(uintptr_t)human;
+ assert(crouch&&civilian_template(h)&&byte(h+0x1520)&&integer(h+0x180)==0);
+ civilian_crouches++;
+}
 static void check_make_controllable(void){
 
  unsigned char human[0x1558]={0},brain_data[0x178]={0};
@@ -296,11 +302,11 @@ int main(void){
  setbyte(t+0x37d,0);assert(hvt_gate((void*)ch,0)==1);assert(hvt_gate((void*)sh,1)==1);setbyte(t+0x37d,1);
  setint(t+0x100,0);assert(hvt_gate((void*)ch,0)==0);setint(t+0x100,1);
  setint(c+0x290,2);assert(hvt_gate((void*)ch,0)==0);assert(hvt_gate((void*)ch,2)==1);setint(c+0x290,1);
- setbyte(sh+0x151f,0);setbyte(sh+0x1520,0);installed=true;native_stop_activity_113=count_activity;native_send_waypoints_113=send_waypoints;
+ setbyte(sh+0x151f,0);setbyte(sh+0x1520,0);installed=true;native_stop_activity_113=count_activity;native_send_waypoints_113=send_waypoints;native_queue_crouch=fake_queue_crouch;
  setbyte(sh+0x151d,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151d,1);
  setbyte(sh+0x151e,0);update_hvt((void*)sh);assert(!made);setbyte(sh+0x151e,1);
  update_hvt((void*)sh);assert(integer(sh+0x13c)==1);setint(ch+0x32c,integer(sh+0x13c));assert(native_owner_allows_selection((void*)ch,(void*)c));assert(made==1&&byte(sh+0x1520)&&!byte(sh+0x151f)&&integer(sh+0x138)==1);
- update_hvt((void*)sh);assert(made==1);
+ update_hvt((void*)sh);assert(made==1&&!civilian_crouches);
  // Existing native-control/cuffed saves still need ownership assigned; retain other owner bits.
  setint(sh+0x13c,8);setbyte(sh+0x151f,1);update_hvt((void*)sh);assert(made==1&&integer(sh+0x13c)==9);
  setint(c+0x10583c,2);update_hvt((void*)sh);assert(integer(sh+0x13c)==13);setint(ch+0x32c,13);assert(native_owner_allows_selection((void*)ch,(void*)c));
@@ -443,7 +449,10 @@ int main(void){
  setptr(brain+0x30,0x3333);setptr(brain+0x38,0x1111);setptr(brain+0x40,0x2222);
  fake_sight=false;update_hvt((void*)sh);assert(!byte(sh+0x1520));
  fake_sight=true;setbyte(sh+0x151d,0);update_hvt((void*)sh);assert(!byte(sh+0x1520));setbyte(sh+0x151d,1);
+ assert(!civilian_crouches);
  update_hvt((void*)sh);assert(byte(sh+0x1520)&&!byte(sh+0x151e)&&!byte(sh+0x151f)&&integer(sh+0x138)==3&&integer(t+0x100)==3&&integer(sh+0x13c)==9);
+ assert(civilian_crouches==1);
+ update_hvt((void*)sh);assert(civilian_crouches==1);
  setbyte(ch+0x333,1);assert(hvt_gate((void*)ch,0)==0&&hvt_gate((void*)ch,4)==0);
  assert(hvt_gate((void*)sh,1)==0&&hvt_gate((void*)ch,2)==0);
  prepare_direct_order((void*)sh);regs.rcx=brain;assert(npc_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL);
@@ -452,7 +461,10 @@ int main(void){
  setint(s+8,31000);update_hvt((void*)sh);assert(byte(sh+0x1520));
  setint(s+8,31001);update_hvt((void*)sh);assert(!byte(sh+0x1520)&&!has_direct_order(sh)&&integer(sh+0x13c)==8&&integer(sh+0x110)==2&&ptr(brain+0x38)==0x1111&&ptr(brain+0x40)==0x2222);
  regs.rcx=sh;regs.r8=0x21;assert(receive_pre(&regs,NULL)==DK2ML_SKIP_ORIGINAL);
- fake_sight=true;update_hvt((void*)sh);assert(byte(sh+0x1520)&&!byte(sh+0x151e));
+ assert(civilian_crouches==1); // Manual orders and lost control do not enqueue crouch.
+ fake_sight=true;update_hvt((void*)sh);assert(byte(sh+0x1520)&&!byte(sh+0x151e)&&civilian_crouches==2);
+ update_hvt((void*)sh);assert(civilian_crouches==2);
+ puts("PASS: civilians automatically crouch once per successful acquisition; manual orders, retained and lost control and HVTs do not enqueue crouch.");
  assert(hvt_gate((void*)sh,6)!=0);
  assert(byte(sh+0x151e)&&byte(sh+0x151f)&&integer(sh+0x138)==3&&integer(t+0x100)==3);
  assert(hvt_skip_vip_trigger_113((void*)sh));

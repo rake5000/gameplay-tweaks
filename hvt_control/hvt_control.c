@@ -50,6 +50,7 @@ typedef void (*stop_fn)(void*,bool);
 typedef void* (*find_behavior_fn)(const void*);
 static stop_fn native_stop;
 static void (*native_send_waypoints_113)(void*);
+static void (*native_queue_crouch)(void*,bool);
 static find_behavior_fn native_find_behavior;
 static uintptr_t human_list;
 typedef struct {float x,z;} SightVec2;
@@ -553,7 +554,11 @@ static void update_hvt(void*human){
   make_controllable(human);if(r->revoked)los_reacquisitions++;
  }
  if(new_owner!=owner)memcpy((void*)(h+0x13c),&new_owner,sizeof new_owner);
- if(!controlled)clear_transition_path_113(h);
+ if(!controlled){
+  clear_transition_path_113(h);
+  // Crouch only on a successful new civilian control grant, not on subsequent orders.
+  if(civilian_template(h)&&byte(h+0x1520))native_queue_crouch(human,true);
+ }
  r->revoked=false;
 }
 static bool matches(uintptr_t address,const void*expected,size_t n){unsigned char b[32];return n<=sizeof(b)&&rd(address,b,n)&&!memcmp(b,expected,n);}
@@ -704,6 +709,8 @@ static bool validate_115_bindings(uintptr_t base){
  if(!matches(base+0x2e5482,make_arrest,sizeof make_arrest))return false;
  behavior_base_115=base;
  native_stop_activity_113=(stop_activity_fn)(base+0x2aca10);
+ // Human_Server::CmdQueueCrouch, the same 1.15 binding used by Reload While Moving.
+ native_queue_crouch=(void(*)(void*,bool))(base+0x2dd720);
  gui_slot=base+0x10c0478;
  native_delete_path=(void(*)(void*,int,float,float))(base+0xc1820);
  hvt_wheel_done_115=(void*)(base+0x10e569);

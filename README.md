@@ -1,6 +1,10 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.35. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.36-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.36-dev
+
+- Civilians automatically crouch when you gain control of them. Later manual stance orders remain available.
 
 ## Version 0.5.35
 
@@ -92,7 +96,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 | Pause On Contact | Automatically pause on newly detected enemy contacts, with configurable feedback, adaptive camera framing and zoom, and automatic Wait for Clear coordination. |
 | Clear Automatic Holds | Alt+V clears automatic Wait for Clear and go-codes; Shift+Alt+V clears automatic go-codes only. Manual orders remain. |
 | Pie Targeting | Extend native pie tracking to visible civilians, VIPs and HVTs. FOV preview fading is a separate QOL Tweaks feature. |
-| NPC Control | Control eligible HVTs, civilians and freed hostages; configurable ownership range and troops-list visibility. Cuffed control is permanent; uncuffed control requires qualifying operator sight. |
+| NPC Control | Control eligible HVTs, civilians and freed hostages; configurable ownership range and troops-list visibility. Civilians crouch when control is acquired. Cuffed control is permanent; uncuffed control requires qualifying operator sight. |
 
 ## Moving Suppression defaults
 
