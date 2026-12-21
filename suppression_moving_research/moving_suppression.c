@@ -377,9 +377,18 @@ static bool walking_actor(uintptr_t h) {
        U32(h,0x1230)!=0 || (U32(h,0x1fc)&0x60))return false;
     return true;
 }
+/* pProjectileParams denotes an additional projectile mode, not the absence
+   of ordinary bullets. For mixed firearms use native Firearm::m_shootsBullets;
+   retain the established path for firearms without projectile parameters. */
 static bool firearm(uintptr_t item) {
     uintptr_t t=item?PTR(item,0x20):0;
-    return t && U32(t,0x20)==0 && !PTR(t,0x198);
+    return t && U32(t,0x20)==0 && (!PTR(t,0x198) || *(const uint8_t *)(item+0x47));
+}
+/* Client inventory exposes only the template. The native utility menu reads
+   the high 16 bits of Equipment_Template::quantity for launcher capacity;
+   its low 16 bits are ordinary bullet capacity. */
+static bool firearm_template(uintptr_t t) {
+    return t && U32(t,0x20)==0 && (!PTR(t,0x198) || (U32(t,0xf0)&0xffffu));
 }
 static bool walking_primary(uintptr_t h) {
     if(!walking_actor(h))return false;
@@ -404,9 +413,9 @@ static void sequence_post(DK2ML_Regs *r,void *user) {
     if(!enabled || !all_firearms || !h || !t || PTR(t,0) || U32(t,0x28)!=2 ||
        !(*(uint8_t *)(t+0x4b)&2) || U32(t,0xa0)==0)return;
     uintptr_t item=PTR(h,0x1398),a=first_action(h);
-    if(!item || !managed(a) || owner(a)!=h)return;
+    if(!firearm(item) || !managed(a) || owner(a)!=h)return;
     uintptr_t weapon=PTR(item,0x20);
-    if(!weapon || U32(weapon,0x20)!=0 || native_suppression(weapon) || U32(weapon,0x1f8)!=0)return;
+    if(native_suppression(weapon) || U32(weapon,0x1f8)!=0)return;
     U32(t,0xb0)=U32(t,0xb4)=1;
 }
 static bool owned_command(uintptr_t c,uint32_t id) {
@@ -721,9 +730,8 @@ static int fire_rate_pre(DK2ML_Regs *r,void *user) {
     if(!enabled || suppression_fire_rate<=0 || !firing_human ||
        r->rcx!=PTR(firing_human,0x1398))return DK2ML_CALL_ORIGINAL;
     uintptr_t a=first_action(firing_human),item=r->rcx;
-    if(!managed(a) || owner(a)!=firing_human || !item)return DK2ML_CALL_ORIGINAL;
+    if(!managed(a) || owner(a)!=firing_human || !firearm(item))return DK2ML_CALL_ORIGINAL;
     const uintptr_t weapon_template=PTR(item,0x20);
-    if(!weapon_template || U32(weapon_template,0x20)!=0 || PTR(weapon_template,0x198))return DK2ML_CALL_ORIGINAL;
     /* InitBullets initializes m_magSizeBullets (uint16_t). Capacity, not
        remaining rounds or the separate projectile capacity at +0x4c,
        must meet the threshold before any MG exemption can apply. */
@@ -758,7 +766,7 @@ bool suppression_append_button(uintptr_t h,uintptr_t button_template,uintptr_t *
     uint32_t slot=U32(h,0xd80);
     if(slot!=PRIMARY_SLOT && slot!=SIDEARM_SLOT)return false;
     uintptr_t weapon=PTR(h,0x430+(uintptr_t)slot*0x58);
-    if(!weapon || U32(weapon,0x20)!=0 || PTR(weapon,0x198))return false;
+    if(!firearm_template(weapon))return false;
     uintptr_t defs=PTR(image,0x10f4778);
     uint32_t n=U32(image,0x10f4780);
     if(!defs)return false;

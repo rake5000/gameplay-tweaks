@@ -143,11 +143,43 @@ static void test_suppression_policy(void) {
     count=16;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
     count=0;all_firearms=false;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
     all_firearms=true;U32(client_h,0x32c)=0;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
-    U32(client_h,0x32c)=1;PTR(gun,0x198)=1;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
-    PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
-    assert(count==0 && button_calls==1);
+    U32(client_h,0x32c)=1;PTR(gun,0x198)=1;
+    U32(gun,0xf0)=1u<<16;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    U32(gun,0xf0)=(1u<<16)|30u;assert(suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    assert(count==1&&buttons[0]==0x1234&&button_calls==2);
+    count=0;PTR(gun,0x198)=0;U32(def,0x34)=1;assert(!suppression_append_button((uintptr_t)client_h,1,buttons,&count));
+    assert(count==0 && button_calls==2);
     U32(def,0x34)=0;
     image=saved_image;
+}
+static void test_mixed_firearm(void) {
+    setup();PTR(template,0x198)=1;
+    DK2ML_Regs regs={.rcx=(uintptr_t)action};
+    assert(!firearm((uintptr_t)weapon));
+    assert(action_pre(&regs,NULL)==DK2ML_CALL_ORIGINAL&&!created&&!managed((uintptr_t)action));
+    *(uint8_t *)(weapon+0x47)=1;
+    assert(firearm((uintptr_t)weapon));tick();assert(created==1&&walking_primary((uintptr_t)human));
+    DK2ML_Regs orientation={.rcx=(uintptr_t)human};
+    assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+    // Managed mixed firearms retain the ordinary fire-rate cap and sequence fallback.
+    firing_human=(uintptr_t)human;suppression_fire_rate=5.0f;
+    U32(weapon,0x2c)=9;U32(weapon,0x38)=70;
+    DK2ML_Regs fire={.rcx=(uintptr_t)weapon,.rax=1};
+    assert(fire_rate_pre(&fire,NULL)==DK2ML_CALL_ORIGINAL&&fire.scratch[0]==(uintptr_t)weapon);
+    fire_rate_post(&fire,NULL);assert(U32(weapon,0x38)==200);
+    unsigned char target[0xe0]={0};U32(target,0x28)=2;target[0x4b]=2;U32(target,0xa0)=1;
+    DK2ML_Regs seq={.rcx=(uintptr_t)target};sequence_pre(&seq,NULL);sequence_post(&seq,NULL);
+    assert(U32(target,0xb0)==1&&U32(target,0xb4)==1);
+    U32(template,0x1f8)=1;U32(target,0xb0)=U32(target,0xb4)=3;
+    sequence_post(&seq,NULL);assert(U32(target,0xb0)==3&&U32(target,0xb4)==3);
+    U32(template,0x1f8)=0;*(uint8_t *)(weapon+0x47)=0;
+    sequence_post(&seq,NULL);assert(U32(target,0xb0)==3&&U32(target,0xb4)==3);
+    assert(fire_rate_pre(&fire,NULL)==DK2ML_CALL_ORIGINAL&&!fire.scratch[0]);
+    firing_human=0;
+    // Native-capable mixed primaries can still move with All Firearms disabled.
+    setup();PTR(template,0x198)=1;*(uint8_t *)(weapon+0x47)=1;all_firearms=false;
+    tick();assert(created==1&&walking_primary((uintptr_t)human));
+    puts("PASS: mixed bullet/projectile firearms support moving suppression, menu and fire-rate; launcher-only firearms stay excluded.");
 }
 static void test_edit_event(void) {
     setup();tick();
@@ -537,7 +569,7 @@ int main(void) {
     area_shot_radius();
     stepped_settings();active_arc_rendering();
     
-    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();test_suppression_policy();test_edit_event();test_collision_dispatch();
+    transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();test_suppression_policy();test_mixed_firearm();test_edit_event();test_collision_dispatch();
     test_shared_waypoint_edit();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
     return 0;
