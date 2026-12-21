@@ -1,8 +1,8 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.36-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.36. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.36-dev
+## Version 0.5.36
 
 - Civilians automatically crouch when you gain control of them. Later manual stance orders remain available.
 
