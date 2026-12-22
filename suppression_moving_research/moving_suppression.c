@@ -462,6 +462,9 @@ bool gameplay_active_suppression_target(const void *human,float target[3]) {
     return true;
 }
 
+#ifndef GT_DEBUG_LOGGING
+#define GT_DEBUG_LOGGING() false
+#endif
 static bool suppression_trace_enabled;
 static unsigned suppression_trace_lines;
 typedef struct {
@@ -469,15 +472,6 @@ typedef struct {
     uint32_t id,state;
 } SuppressionTraceState;
 static SuppressionTraceState suppression_trace_states[12000];
-
-static void suppression_trace_changed(const DK2ML_Option *option,void *user) {
-    (void)option;(void)user;
-    if(suppression_trace_enabled) {
-        suppression_trace_lines=0;
-        memset(suppression_trace_states,0,sizeof suppression_trace_states);
-    }
-    if(config[0])WritePrivateProfileStringW(L"Diagnostics",L"DebugLogging",suppression_trace_enabled?L"1":L"0",config);
-}
 
 static void suppression_trace(const char *event,uintptr_t h,uintptr_t a,uintptr_t caller) {
     if(!suppression_trace_enabled || suppression_trace_lines>=400 || !h)return;
@@ -877,7 +871,6 @@ static void draw_settings(void) {
     imgui_text("Suppression ends at the next action waypoint; another suppression retargets.");
     imgui_text("Equip a firearm first. Unsupported guns use repeated single shots.");
 #ifdef GAMEPLAY_SUITE_BUILD
-    if(imgui_checkbox("Debug logging",&suppression_trace_enabled))suppression_trace_changed(NULL,NULL);
 #endif
     r5k_settings_heading(api,imgui_text,"Increased Suppression",false);
     imgui_text("Global suppression intensity (both sides; independent of Moving Suppression).");
@@ -890,8 +883,6 @@ static void draw_settings(void) {
 static void reset_module_settings(void){
  enabled=all_firearms=true;
 #ifdef GAMEPLAY_SUITE_BUILD
- suppression_trace_enabled=false;
- suppression_trace_changed(NULL,NULL);
 #endif
  minimum_distance=1.0f;aim_radius=0.2f;
  near_miss_suppression=4.0f;area_suppression_rate=50.0f;suppression_fire_rate=5.0f;
@@ -979,7 +970,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         enabled=GetPrivateProfileIntW(L"Plugin",L"Enabled",1,config)!=0;
         all_firearms=GetPrivateProfileIntW(L"Plugin",L"AllFirearms",1,config)!=0;
 #ifdef GAMEPLAY_SUITE_BUILD
-        suppression_trace_enabled=GetPrivateProfileIntW(L"Diagnostics",L"DebugLogging",0,config)==1;
 #endif
         wchar_t value[48];
         GetPrivateProfileStringW(L"Targeting",L"MinimumDistanceMeters",L"1.0",value,48,config);minimum_distance=wcstof(value,NULL);
@@ -1008,12 +998,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     o.label="Suppression fire-rate limit (rounds/sec)";o.tooltip=mg_exemption_available?"Limit suppressive fire to conserve ammunition. Recognized handheld MGs with magazine capacity of at least 40 rounds are exempt. Set to 0 for unlimited fire rate. Normal fire is unaffected.":"Limit suppressive fire to conserve ammunition. Machine gun exemption is unavailable on this build. Set to 0 for unlimited fire rate. Normal fire is unaffected.";
     o.value=&fire_rate_option;o.min=0;o.max=25;
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
-#ifdef GAMEPLAY_SUITE_BUILD
-    o=(DK2ML_Option){.structSize=sizeof o,.type=DK2ML_OPTION_BOOL,.label="Debug logging",
-        .tooltip="Log moving suppression reloads and order cancellations to dk2ml.log.",
-        .value=&suppression_trace_enabled,.onChange=suppression_trace_changed};
-    if(api->AddOption(&o)!=DK2ML_OK)return 1;
-#endif
+    suppression_trace_enabled=GT_DEBUG_LOGGING();
     o=(DK2ML_Option){.structSize=sizeof o,.type=DK2ML_OPTION_HEADER,.label="Increased Suppression"};
     if(api->AddOption(&o)!=DK2ML_OK)return 1;
     o.type=DK2ML_OPTION_INT;o.label="Near-miss suppression (base game: 2)";

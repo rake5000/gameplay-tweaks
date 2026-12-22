@@ -1183,7 +1183,8 @@ int gameplay_moving_throws_add_option(const DK2ML_API *loader) {
     swprintf(config,MAX_PATH,L"%lssettings.ini",dir);
     enabled=GetPrivateProfileIntW(L"MovingThrows",L"Enabled",1,config)!=0;
     throw_mode=load_throw_mode(config);
-    verbose_trace=GetPrivateProfileIntW(L"MovingThrows",L"Trace",0,config)!=0;
+    extern bool gameplay_diagnostics_enabled(void);
+    verbose_trace=gameplay_diagnostics_enabled();
     wait_for_detonation=GetPrivateProfileIntW(L"MovingThrows",L"WaitForDetonation",0,config)!=0;
     gt_hotkey_init(&throw_hotkey,config,L"MovingThrows",L"ToggleKey",L"ToggleModifiers");
     DK2ML_Option option={0};

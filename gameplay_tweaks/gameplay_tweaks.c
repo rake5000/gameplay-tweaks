@@ -5,6 +5,40 @@
 #include <string.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+
+static wchar_t diagnostics_config[MAX_PATH];
+static bool diagnostics_option, diagnostics_active;
+static const char diagnostics_label[]="Enable debug logging (restart required)";
+
+bool gameplay_diagnostics_enabled(void) {
+    return diagnostics_active;
+}
+
+static void diagnostics_save(const DK2ML_Option *option,void *user) {
+    (void)option;(void)user;
+    if(!WritePrivateProfileStringW(L"Diagnostics",L"DebugLogging",
+                                    diagnostics_option?L"1":L"0",diagnostics_config))
+        diagnostics_option=GetPrivateProfileIntW(L"Diagnostics",L"DebugLogging",0,diagnostics_config)==1;
+}
+
+void gameplay_diagnostics_draw(bool (*checkbox)(const char *,bool *)) {
+    if(checkbox(diagnostics_label,&diagnostics_option))diagnostics_save(NULL,NULL);
+}
+
+static bool diagnostics_init(const DK2ML_API *loader,const wchar_t *directory) {
+    if(wcslen(directory)+sizeof L"settings.ini"/sizeof(wchar_t)>MAX_PATH)return false;
+    swprintf(diagnostics_config,MAX_PATH,L"%lssettings.ini",directory);
+    diagnostics_option=GetPrivateProfileIntW(L"Diagnostics",L"DebugLogging",0,diagnostics_config)==1;
+    diagnostics_active=diagnostics_option;
+    const DK2ML_Option option={
+        .structSize=sizeof option,.type=DK2ML_OPTION_BOOL,.label=diagnostics_label,
+        .tooltip="Write Gameplay Tweaks diagnostic traces to dk2ml.log after restarting.",
+        .value=&diagnostics_option,.onChange=diagnostics_save
+    };
+    if(loader->AddOption(&option)!=DK2ML_OK)return false;
+    loader->Log("Gameplay Tweaks debug logging: %s",diagnostics_active?"enabled":"disabled");
+    return true;
+}
 #define GT_CAPTURE_BRIDGE 1
 #include "hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_hotkey_capture.h"
@@ -46,7 +80,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.38","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Gameplay Tweaks","0.5.39-dev","Rake5000","",116);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -112,6 +146,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         if(!CreateDirectoryW(feature_config[i],NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return 1;
         feature_api[i]=*loader;feature_api[i].GetConfigDir=get_config[i];
     }
+    if(!diagnostics_init(loader,directory))return 1;
     for(unsigned i=0;i<6;i++){
         if(initialize[i](&feature_api[i],info) ||
            (initialize[i]==gameplay_reload_init && gameplay_moving_throws_add_option(loader))){
@@ -133,6 +168,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     }
     if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
         loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
-    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 0.5.38.");
+    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 0.5.39-dev.");
     return 0;
 }

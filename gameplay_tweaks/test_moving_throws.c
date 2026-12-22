@@ -11,6 +11,7 @@ uint32_t gameplay_reload_completed_run(uintptr_t human,uintptr_t waypoint_type) 
     return 0;
 }
 void gameplay_contact_toggle_notice(const char *message) { (void)message; }
+bool gameplay_diagnostics_enabled(void) { return false; }
 #include "moving_throws.c"
 #include <stdlib.h>
 #include <stdio.h>

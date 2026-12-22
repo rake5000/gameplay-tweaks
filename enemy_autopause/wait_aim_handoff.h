@@ -82,6 +82,8 @@ static int wait_aim_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
+static void (*wait_aim_release_observer)(void *hold,int16_t before,int16_t after);
+
 static void wait_aim_post(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *hold=(void *)(uintptr_t)regs->scratch[0];
@@ -97,6 +99,8 @@ static void wait_aim_post(DK2ML_Regs *regs,void *user) {
         return;
     }
     bool complete=code==w_no_code && (uint8_t)regs->rax;
+    if (complete && wait_aim_release_observer)
+        wait_aim_release_observer(hold,before,after);
     bool countdown=code==w_waitcode && after<before &&
                    !InterlockedCompareExchange(recovering,0,0);
     if (!complete && !countdown) return;

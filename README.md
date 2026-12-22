@@ -1,6 +1,12 @@
 # Rake5000 Gameplay Tweaks
 
-Version 0.5.37. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.39-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.39-dev
+
+**Enable debug logging (restart required)** defaults to off. Change it in Modloader under Gameplay Tweaks, or in the in-game Gameplay Tweaks settings at the bottom of Pause On Contact. Both menus use the same setting.
+
+For a missing pie point, use `PIE-LIFECYCLE` and `PIE-VISUAL` in `dk2ml.log` to match the server pie ID to the client action ID. The server logs the automatic wait release, normal native completion, other native end calls, explicit deletion and departure from the action queue. The client logs visual changes, visual removal and waypoint deletion.
 
 ## Version 0.5.37
 

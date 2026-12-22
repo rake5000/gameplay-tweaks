@@ -30,6 +30,106 @@ static bool wait_facing_ready;
 static unsigned wait_facing_lines;
 static WaitFacingState wait_facing_states[WAIT_ENTITY_LIMIT];
 
+typedef struct {
+    void *server,*human,*pie;
+    uint32_t pie_id,hold_id;
+    bool left_queue,completed;
+} WaitPieLifecycle;
+static WaitPieLifecycle wait_pie_lifecycles[WAIT_ENTITY_LIMIT];
+static unsigned wait_pie_lifecycle_lines;
+
+static void wait_pie_lifecycle_log(const char *event,uint32_t owner,
+                                  const WaitPieLifecycle *tracked,int detail,int extra) {
+    if (wait_pie_lifecycle_lines>=WAIT_FACING_LIMIT) return;
+    ++wait_pie_lifecycle_lines;
+    api->Log("PIE-LIFECYCLE %s t=%u wall=%llu owner=%u hold=%u pie=%u detail=%d extra=%d",
+        event,AT(uint32_t,tracked->server,off_time),(unsigned long long)GetTickCount64(),
+        owner,tracked->hold_id,tracked->pie_id,detail,extra);
+    if (wait_pie_lifecycle_lines==WAIT_FACING_LIMIT)
+        api->Log("PIE-LIFECYCLE map record limit reached (600)");
+}
+
+static void wait_pie_lifecycle_track(void *human,uint32_t owner,uint32_t hold_id,uint32_t pie_id) {
+    if (!hold_id || !pie_id) return;
+    WaitPieLifecycle *tracked=&wait_pie_lifecycles[owner];
+    if (tracked->server==*server_slot && tracked->human==human &&
+        tracked->hold_id==hold_id && tracked->pie_id==pie_id) return;
+    int count=AT(int,human,w_actions+w_count);
+    void **items=wait_action_list(human,1);
+    if (count<=0 || count>4096 || !items) return;
+    for (int i=0;i<count;i++) {
+        void *item=items[i];
+        if (!item || AT(uint32_t,item,off_id)!=pie_id) continue;
+        *tracked=(WaitPieLifecycle){
+            .server=*server_slot,.human=human,.pie=item,.pie_id=pie_id,.hold_id=hold_id
+        };
+        wait_pie_lifecycle_log("track",owner,tracked,i,AT(int,item,w_action+w_atype));
+        return;
+    }
+}
+
+static void wait_pie_lifecycle_check_queue(void *human,uint32_t owner) {
+    WaitPieLifecycle *tracked=&wait_pie_lifecycles[owner];
+    if (!tracked->pie || tracked->server!=*server_slot ||
+        tracked->human!=human || tracked->left_queue) return;
+    int count=AT(int,human,w_actions+w_count);
+    void **items=wait_action_list(human,1);
+    if (count<0 || count>4096 || (count && !items)) return;
+    for (int i=0;i<count;i++)
+        if (items[i]==tracked->pie && AT(uint32_t,items[i],off_id)==tracked->pie_id) return;
+    tracked->left_queue=true;
+    wait_pie_lifecycle_log("left-server-queue",owner,tracked,tracked->completed,count);
+}
+
+static void wait_pie_lifecycle_release(void *hold,int16_t before,int16_t after) {
+    if (!*server_slot) return;
+    void *human=wait_aim_owner(hold);
+    if (!human) return;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return;
+    WaitPieLifecycle *tracked=&wait_pie_lifecycles[owner];
+    if (tracked->server==*server_slot && tracked->human==human &&
+        tracked->hold_id==AT(uint32_t,hold,off_id))
+        wait_pie_lifecycle_log("wait-released",owner,tracked,before,after);
+}
+
+static int wait_pie_lifecycle_end_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *pie=(void *)(uintptr_t)regs->rcx;
+    if (!pie || !*server_slot || wait_pie_lifecycle_lines>=WAIT_FACING_LIMIT) return DK2ML_CALL_ORIGINAL;
+    int type=AT(int,pie,w_action+w_atype);
+    if (type<4 || type>6) return DK2ML_CALL_ORIGINAL;
+    void *human=wait_aim_owner(pie);
+    if (!human) return DK2ML_CALL_ORIGINAL;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return DK2ML_CALL_ORIGINAL;
+    WaitPieLifecycle *tracked=&wait_pie_lifecycles[owner];
+    if (tracked->server==*server_slot && tracked->human==human &&
+        tracked->pie==pie && tracked->pie_id==AT(uint32_t,pie,off_id)) {
+        const uintptr_t caller=regs->stack?regs->stack[0]:0;
+        const bool completed=caller==wait_pie_image+0x2c0944;
+        tracked->completed|=completed;
+        wait_pie_lifecycle_log(completed?"native-completion":"native-end",
+                               owner,tracked,AT(unsigned,pie,w_action+w_flags),type);
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static int wait_pie_lifecycle_delete_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *human=(void *)(uintptr_t)regs->rcx;
+    void *pie=(void *)(uintptr_t)regs->rdx;
+    if (!human || !pie || !*server_slot) return DK2ML_CALL_ORIGINAL;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT) return DK2ML_CALL_ORIGINAL;
+    WaitPieLifecycle *tracked=&wait_pie_lifecycles[owner];
+    if (tracked->server==*server_slot && tracked->human==human &&
+        tracked->pie==pie && tracked->pie_id==AT(uint32_t,pie,off_id))
+        wait_pie_lifecycle_log("delete-action-waypoint",owner,tracked,
+                               tracked->completed,AT(int,pie,w_action+w_atype));
+    return DK2ML_CALL_ORIGINAL;
+}
+
 enum {
     WAIT_CLIENT_TYPE=0x1f0, WAIT_CLIENT_LOOK=0x1f8, WAIT_CLIENT_OWNER=0x220,
     WAIT_CLIENT_FLAGS=0x224, WAIT_CLIENT_CODE=0x228, WAIT_CLIENT_ORIGIN=0x22c,
@@ -69,8 +169,8 @@ static void wait_client_pie_post(DK2ML_Regs *regs,void *user) {
         !memcmp(&last->look,&next.look,sizeof next.look)) return;
     *last=pie?next:(WaitClientPie){0};
     ++wait_client_pie_lines;
-    api->Log("PIE-VISUAL owner=%u action=%u type=%d code=%d flags=%x visual=%u origin=(%.3f,%.3f) look=(%.3f,%.3f)",
-             next.owner,id,type,next.code,next.flags,next.visual!=NULL,
+    api->Log("PIE-VISUAL wall=%llu owner=%u action=%u type=%d code=%d flags=%x visual=%u origin=(%.3f,%.3f) look=(%.3f,%.3f)",
+             (unsigned long long)GetTickCount64(),next.owner,id,type,next.code,next.flags,next.visual!=NULL,
              next.origin.x,next.origin.z,next.look.x,next.look.z);
     if (wait_client_pie_lines==WAIT_FACING_LIMIT) api->Log("PIE-VISUAL map record limit reached (600)");
 }
@@ -81,7 +181,31 @@ static int wait_client_pie_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
+static unsigned wait_client_lifecycle_lines;
+
+static int wait_client_lifecycle_pre(DK2ML_Regs *regs,void *user) {
+    if (wait_client_lifecycle_lines>=WAIT_FACING_LIMIT) return DK2ML_CALL_ORIGINAL;
+    void *waypoint=(void *)(uintptr_t)regs->rcx;
+    if (!waypoint) return DK2ML_CALL_ORIGINAL;
+    uint32_t id=AT(uint32_t,waypoint,off_id);
+    int type=AT(int,waypoint,WAIT_CLIENT_TYPE);
+    if (!id || id>=WAIT_ENTITY_LIMIT || type<4 || type>6) return DK2ML_CALL_ORIGINAL;
+    bool visual=AT(void *,waypoint,WAIT_CLIENT_LOOK_VISUAL)!=NULL;
+    const char *event=user;
+    if (!visual && strcmp(event,"client-delete")) return DK2ML_CALL_ORIGINAL;
+    ++wait_client_lifecycle_lines;
+    api->Log("PIE-VISUAL %s wall=%llu owner=%u action=%u type=%d visual=%u",
+        event,(unsigned long long)GetTickCount64(),AT(uint32_t,waypoint,WAIT_CLIENT_OWNER),
+        id,type,visual);
+    if (wait_client_lifecycle_lines==WAIT_FACING_LIMIT)
+        api->Log("PIE-VISUAL client lifecycle map record limit reached (600)");
+    return DK2ML_CALL_ORIGINAL;
+}
+
 static void wait_facing_reset(void) {
+    wait_pie_lifecycle_lines=0;
+    memset(wait_pie_lifecycles,0,sizeof wait_pie_lifecycles);
+    wait_client_lifecycle_lines=0;
     wait_client_pie_lines=0;
     memset(wait_client_pies,0,sizeof wait_client_pies);
     if (!wait_facing_ready) return;
@@ -197,7 +321,7 @@ static void wait_facing_orientation(void *human,int phase) {
 static int wait_facing_update_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     regs->scratch[0]=0;
-    if (!wait_facing_ready || wait_facing_lines>=WAIT_FACING_LIMIT || !*server_slot)
+    if (!wait_facing_ready || !*server_slot)
         return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
     if (!human || AT(int,human,w_type)!=w_good || !(AT(float,human,off_health)>0)) return DK2ML_CALL_ORIGINAL;
@@ -209,6 +333,9 @@ static int wait_facing_update_pre(DK2ML_Regs *regs,void *user) {
     state->entries=state->blends=state->protects=0;
     /* Capture the pre-update snapshot even if a hold is added during the update. */
     state->before_valid=wait_facing_take(human,&state->before,true);
+    wait_pie_lifecycle_check_queue(human,owner);
+    if (state->before_valid)
+        wait_pie_lifecycle_track(human,owner,state->before.hold,state->before.pie);
     regs->scratch[0]=(uintptr_t)human;
     regs->scratch[1]=owner;
     return DK2ML_CALL_ORIGINAL;
@@ -216,13 +343,16 @@ static int wait_facing_update_pre(DK2ML_Regs *regs,void *user) {
 static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *human=(void *)(uintptr_t)regs->scratch[0];
-    if (!human || !*server_slot || wait_facing_lines>=WAIT_FACING_LIMIT) return;
+    if (!human || !*server_slot) return;
     uint32_t owner=(uint32_t)regs->scratch[1];
     WaitFacingState *state=&wait_facing_states[owner];
     if (state->human!=human || state->server!=*server_slot ||
         AT(uint32_t,human,off_id)!=owner) return;
     WaitFacingSample after;
     bool valid=wait_facing_take(human,&after,state->before_valid || state->last_valid);
+    wait_pie_lifecycle_check_queue(human,owner);
+    if (valid) wait_pie_lifecycle_track(human,owner,after.hold,after.pie);
+    if (wait_facing_lines>=WAIT_FACING_LIMIT) return;
     if (!valid && !state->before_valid && !state->last_valid) return;
     uint32_t now=AT(uint32_t,*server_slot,off_time);
     bool changed=!state->last_valid || valid!=state->last_valid ||
@@ -240,7 +370,10 @@ static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
 }
 
 static void wait_facing_init(void) {
-    if (!wait_aim_ready) return;
+    if (!wait_aim_ready) {
+        api->Log("PIE-LIFECYCLE unavailable: automatic wait hook is unavailable");
+        return;
+    }
     void *update=api->ResolveSymbol("Human_Server::Update");
     if ((uintptr_t)update!=wait_pie_image+0x2d6fa0 ||
         api->GetFieldOffset("Entity_Common","m_forward")!=0x90 ||
@@ -251,21 +384,52 @@ static void wait_facing_init(void) {
     }
     wait_facing_ready=api->CreateSafeHook(update,wait_facing_update_pre,wait_facing_update_post,NULL)==DK2ML_OK &&
                       api->EnableHook(update)==DK2ML_OK;
-    if (wait_facing_ready) wait_aim_observer=wait_facing_orientation;
+    if (wait_facing_ready) {
+        wait_aim_observer=wait_facing_orientation;
+        wait_aim_release_observer=wait_pie_lifecycle_release;
+        /* In 1.16 DoAction calls this end routine when the pie update returns true.
+         * Observe the caller because the routine also accepts other end requests. */
+        static const unsigned char end_entry[]={0x40,0x53,0x48,0x83,0xec,0x20,0x8b,0x81,0x70,0x01,0,0};
+        static const unsigned char completion[]={0x84,0xc0,0x74,0x08,0x48,0x8b,0xcb,0xe8,0x7c,0xfc,0xff,0xff};
+        void *end=api->ResolveSymbol("ActionWP_Server::Disable");
+        bool end_ready=(uintptr_t)end==wait_pie_image+0x2c05c0 && !memcmp(end,end_entry,sizeof end_entry) &&
+            !memcmp((void *)(wait_pie_image+0x2c0938),completion,sizeof completion) &&
+            api->CreateSafeHook(end,wait_pie_lifecycle_end_pre,NULL,NULL)==DK2ML_OK &&
+            api->EnableHook(end)==DK2ML_OK;
+        void *deletion=(void *)(wait_pie_image+DELETE_ACTION_WAYPOINT_RVA);
+        bool deletion_ready=!memcmp(deletion,delete_action_waypoint_entry,sizeof delete_action_waypoint_entry) &&
+            api->CreateSafeHook(deletion,wait_pie_lifecycle_delete_pre,NULL,NULL)==DK2ML_OK &&
+            api->EnableHook(deletion)==DK2ML_OK;
+        api->Log("PIE-LIFECYCLE 116 diagnostics: wait=ready queue=ready end=%s delete=%s",
+                 end_ready?"ready":"unavailable",deletion_ready?"ready":"unavailable");
+    }
     api->Log("WAIT-FACING 116 diagnostics %s",wait_facing_ready?"ready":"unavailable");
 
     void *visuals=api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
-    bool client_ready=(uintptr_t)visuals==wait_pie_image+0xa1850 &&
-        api->GetFieldOffset("ActionWP_Client","m_action")==WAIT_CLIENT_TYPE;
+    bool client_layout=api->GetFieldOffset("ActionWP_Client","m_action")==WAIT_CLIENT_TYPE;
+    bool client_ready=client_layout && (uintptr_t)visuals==wait_pie_image+0xa1850;
     if (client_ready) {
         static const unsigned char entry[]={0x48,0x8b,0xc4,0x53,0x55,0x56,0x57,0x41,0x54};
         client_ready=!memcmp(visuals,entry,sizeof entry) &&
             api->CreateSafeHook(visuals,wait_client_pie_pre,wait_client_pie_post,NULL)==DK2ML_OK &&
             api->EnableHook(visuals)==DK2ML_OK;
     }
-    api->Log("PIE-VISUAL 116 diagnostics %s",client_ready?"ready":"unavailable");
+    static const unsigned char remove_entry[]={0x40,0x53,0x41,0x55,0x48,0x81,0xec,0x48,0x01,0,0};
+    static const unsigned char delete_entry[]={0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20};
+    void *remove=api->ResolveSymbol("ActionWP_Client::RemoveVisuals");
+    void *delete_client=api->ResolveSymbol("ActionWP_Client::OnDelete");
+    bool remove_ready=client_layout && (uintptr_t)remove==wait_pie_image+0xa20c0 &&
+        !memcmp(remove,remove_entry,sizeof remove_entry) &&
+        api->CreateSafeHook(remove,wait_client_lifecycle_pre,NULL,(void *)"remove-visuals")==DK2ML_OK &&
+        api->EnableHook(remove)==DK2ML_OK;
+    bool delete_ready=client_layout && (uintptr_t)delete_client==wait_pie_image+0xa0430 &&
+        !memcmp(delete_client,delete_entry,sizeof delete_entry) &&
+        api->CreateSafeHook(delete_client,wait_client_lifecycle_pre,NULL,(void *)"client-delete")==DK2ML_OK &&
+        api->EnableHook(delete_client)==DK2ML_OK;
+    api->Log("PIE-VISUAL 116 diagnostics: update=%s remove=%s delete=%s",
+             client_ready?"ready":"unavailable",remove_ready?"ready":"unavailable",
+             delete_ready?"ready":"unavailable");
 }
 #else
 static void wait_facing_reset(void) {}
-static void wait_facing_init(void) {}
 #endif
