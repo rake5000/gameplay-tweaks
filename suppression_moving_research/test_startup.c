@@ -129,13 +129,13 @@ static void test_suppression_policy(void) {
     static unsigned char *mem,*client;
     static unsigned char client_h[0xe00],def[0x10c],gun[0x200];
     static uintptr_t vtable[2];
-    if(!mem){mem=calloc(1,0x10fa2b0+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
+    if(!mem){mem=calloc(1,0x11172a0+8);client=calloc(1,0x2e8+12000*8);assert(mem&&client);}
     image=(uintptr_t)mem;
     client_human_type=0x4567;vtable[1]=client_human_type;PTR(client_h,0)=(uintptr_t)vtable;
     PTR(image,globals->client)=(uintptr_t)client;PTR(client,0x2e8+8)=(uintptr_t)client_h;
     U32(client_h,0x10)=1;U32(client_h,0x32c)=1;U32(client_h,0xd80)=SIDEARM_SLOT;
     PTR(client_h,0x430+SIDEARM_SLOT*0x58)=(uintptr_t)gun;
-    PTR(image,0x10fa2a8)=(uintptr_t)def;U32(image,0x10fa2b0)=1;
+    PTR(image,0x1117298)=(uintptr_t)def;U32(image,0x11172a0)=1;
     U32(def,0)=SUPPRESSION;U32(def,0x34)=0;create_waypoint_button=fake_button;
     uintptr_t buttons[16]={0};uint32_t count=0;button_calls=0;
     assert(suppression_append_button((uintptr_t)client_h,1,buttons,&count));
@@ -536,11 +536,11 @@ static void test_shared_waypoint_edit(void) {
 }
 
 static void preview_contract_115(void){
-    assert(sizeof preview_original_115==1465);
+    assert(sizeof preview_original_115==1474);
     assert(sizeof preview_runtime_115/sizeof *preview_runtime_115==6);
-    assert(sizeof preview_relocs_115/sizeof *preview_relocs_115==22);
-    assert(preview_relocs_115[9].target_rva==UINT32_MAX);
-    assert(preview_relocs_115[10].target_rva==UINT32_MAX-1);
+    assert(sizeof preview_relocs_115/sizeof *preview_relocs_115==25);
+    assert(preview_relocs_115[11].target_rva==UINT32_MAX);
+    assert(preview_relocs_115[12].target_rva==UINT32_MAX-1);
     for(unsigned i=0;i<sizeof preview_relocs_115/sizeof *preview_relocs_115;i++){
         assert(preview_relocs_115[i].displacement+4<=PREVIEW_SIZE_115);
         assert(preview_relocs_115[i].end<=PREVIEW_SIZE_115);

@@ -175,7 +175,7 @@ hvt_stub_115_arrest2:
 .globl hvt_stub_115_default_cuffed
 hvt_stub_115_default_cuffed:
     hvt_save_115
-    mov %r12,%rcx
+    mov %r13,%rcx
     mov $2,%edx
     call hvt_gate
     cmp $0,%al
@@ -187,7 +187,7 @@ hvt_stub_115_default_cuffed:
 .globl hvt_stub_115_default_surrender
 hvt_stub_115_default_surrender:
     hvt_save_115
-    mov %r12,%rcx
+    mov %r13,%rcx
     mov $7,%edx
     call hvt_gate
     cmp $0,%al
@@ -258,7 +258,7 @@ hvt_stub_115_playable:
 .globl hvt_stub_115_default_type
 hvt_stub_115_default_type:
     hvt_save_115
-    mov %r12,%rcx
+    mov %r13,%rcx
     mov $8,%edx
     call hvt_gate
     mov %eax,48(%rbx)
@@ -282,7 +282,7 @@ hvt_stub_115_path_entry:
     call hvt_gate
     hvt_restore_115
     mov %rcx,%rbx
-    mov %rdx,%r12
+    mov %rdx,0x30(%rsp)
     jmp *hvt_return_115_path_entry(%rip)
 .globl hvt_stub_115_menu_type
 hvt_stub_115_menu_type:
@@ -296,25 +296,25 @@ hvt_stub_115_menu_type:
 .globl hvt_stub_115_path_done
 hvt_stub_115_path_done:
     hvt_save_115
-    mov %rdi,%rcx
+    mov %r13,%rcx
     mov %esi,%edx
-    mov %r15d,%r8d
+    mov %edi,%r8d
     call hvt_finish_main_path_114_b
     hvt_restore_115
-    mov 0x6050(%rsp),%rdi
+    mov 0x6058(%rsp),%r13
     jmp *hvt_return_115_path_done(%rip)
 .globl hvt_stub_115_wheel
 hvt_stub_115_wheel:
     hvt_save_115
     mov 8(%rbx),%rcx
-    mov 0xa0(%rbx),%rdx
-    lea 0x50(%rbp),%r8
-    lea 0x98(%rbx),%r9
+    mov 0xb0(%rbx),%rdx
+    lea 0x60(%rbp),%r8
+    lea 0xa8(%rbx),%r9
     call hvt_subject_wheel_114_b
     test %al,%al
     jz .L115_wheel_native
     hvt_restore_115
-    mov 0x50(%rsp),%edi
+    mov 0x60(%rsp),%edi
     jmp *hvt_wheel_done_115(%rip)
 .L115_wheel_native:
     hvt_restore_115

@@ -3,12 +3,12 @@
 pie_exercise_bridge_115:
     push %rsi
     push %rbx
-    push %rbp
+    push %r14
     push %rdi
     sub $40,%rsp
     mov %rcx,%rsi
     mov %rdx,%rbx
-    xor %ebp,%ebp
+    xor %r14d,%r14d
     mov $0x11223344,%r8d
     mov $0x22334455,%r9d
     mov $0x33445566,%r10d
@@ -29,7 +29,7 @@ pie_exercise_bridge_115:
     mov %edi,%eax
     add $40,%rsp
     pop %rdi
-    pop %rbp
+    pop %r14
     pop %rbx
     pop %rsi
     ret

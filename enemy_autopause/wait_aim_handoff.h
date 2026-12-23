@@ -302,11 +302,11 @@ static void wait_aim_init(void) {
     void *aim=api->ResolveSymbol("Human_Server::CmdAimInDirection");
     void *orientation=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
     void *release=api->ResolveSymbol("ActionWP_Server::DisableGoCode");
-    static const unsigned char fallback_115[]={0x41,0xf6,0x86,0xfc,0x01,0,0,0x14};
-    if ((uintptr_t)timer!=wait_pie_image+(0x2c5660) || (uintptr_t)owner!=wait_pie_image+(0x2c01d0) ||
-        (uintptr_t)direction!=wait_pie_image+(0x205650) || (uintptr_t)aim!=wait_pie_image+(0x2dfec0) ||
-        (uintptr_t)orientation!=wait_pie_image+(0x2da2d0) || (uintptr_t)release!=wait_pie_image+(0x2c5770) ||
-        (memcmp((void *)(wait_pie_image+0x2daa53),fallback_115,sizeof fallback_115)) ||
+    static const unsigned char fallback_115[]={0xf6,0x83,0xfc,0x01,0x00,0x00,0x14};
+    if ((uintptr_t)timer!=wait_pie_image+(0x2cffd0) || (uintptr_t)owner!=wait_pie_image+(0x2caac0) ||
+        (uintptr_t)direction!=wait_pie_image+(0x20d540) || (uintptr_t)aim!=wait_pie_image+(0x2eab90) ||
+        (uintptr_t)orientation!=wait_pie_image+(0x2e4f20) || (uintptr_t)release!=wait_pie_image+(0x2d00f0) ||
+        (memcmp((void *)(wait_pie_image+0x2e558d),fallback_115,sizeof fallback_115)) ||
         w_clear!=0x50 ||
         api->GetFieldOffset("Human_Server","m_moveFlags")!=WAIT_MOVE_FLAGS ||
         api->GetFieldOffset("Human_Server","m_lookLockOwner")!=WAIT_LOOK_OWNER ||

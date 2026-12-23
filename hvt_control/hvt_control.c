@@ -21,7 +21,7 @@ typedef struct {unsigned rva;size_t size;const unsigned char*original;void(*stub
 typedef struct {
  unsigned version,replay,dark_range,waypoint_rows,waypoint_count,client_index,net_server,create_button;
 } HvtLayout;
-static const HvtLayout layout_115={116,0x1469fe0,0x8973f4,0x10fa2a8,0x10fa2b0,0x10583c,0xfe300,0x10b870};
+static const HvtLayout layout_115={116,0x1486fd0,0x8b4594,0x1117298,0x11172a0,0x10583c,0xfe300,0x10ea70};
 static const HvtLayout *const layout=&layout_115;
 static uintptr_t image,behavior_base_115;
 static uintptr_t client_slot,server_slot,input_slot,gui_slot;
@@ -82,13 +82,31 @@ static uintptr_t direct_map,direct_server;
 static unsigned char direct_load;
 static SRWLOCK direct_lock=SRWLOCK_INIT;
 static bool rd(uintptr_t p,void*out,size_t n){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
+// Steam 27623354 inlines sEye::Fill and the type-zero visibility test in
+// FieldOfView_Server::Update. Keep the native observer-specific FOV calculation.
+typedef struct {float degrees,distance,radius;} SightFov;
+typedef void (*get_eye_fn)(const void*,SightVec3*,SightVec3*,SightFov*);
+static get_eye_fn native_get_eye_params;
+static void fill_eye(SightEye *eye,const void *observer){
+ SightVec3 pos={0},dir={0};SightFov fov={90.0f,1e10f,0.65f};
+ native_get_eye_params(observer,&pos,&dir,&fov);
+ float half=fov.degrees*0.5f*0.01745329238474369f,c=cosf(half),s=sinf(half);
+ *eye=(SightEye){.pos={pos.x,pos.z},.dir={dir.x,dir.z},.radius=fov.radius,.max_distance=fov.distance,
+  .min_dot=fov.degrees>=180.0f?-1.0f:fabsf((dir.z*s+dir.x*c)*dir.x+(dir.z*c-dir.x*s)*dir.z)};
+}
+static bool could_see(const SightEye *eye,int type,const void *target,const SightVec2 *dir,float distance){
+ float radius,scale;
+ if(type!=0||distance>eye->max_distance||
+    !rd((uintptr_t)target+0xe8,&radius,sizeof radius)||!rd((uintptr_t)target+0x9c,&scale,sizeof scale))return false;
+ return radius*scale+eye->radius>distance||eye->dir.x*dir->x+eye->dir.z*dir->z>=eye->min_dot;
+}
 #include "behavior_lookup_115.h"
 static uintptr_t ptr(uintptr_t p){uintptr_t v=0;rd(p,&v,8);return v;}
 static int integer(uintptr_t p){int v=0;rd(p,&v,4);return v;}
 static unsigned char byte(uintptr_t p){unsigned char v=0;rd(p,&v,1);return v;}
 static void *find_behavior_115(const void *key){
  const BehaviorKey *k=key;
- return k&&behavior_base_115?behavior_lookup_115(behavior_base_115+0x1108130,0x2d00,integer(behavior_base_115+0x110564c),k->hash):NULL;
+ return k&&behavior_base_115?behavior_lookup_115(behavior_base_115+0x1125120,0x2d00,integer(behavior_base_115+0x112263c),k->hash):NULL;
 }
 static float health(uintptr_t p){float v=0;rd(p+0x28,&v,4);return v;}
 static void log_message(const char*s){if(api)api->Log("%s",s);}
@@ -625,104 +643,104 @@ static bool validate_115_bindings(uintptr_t base){
   unsigned char call[5];int32_t disp;
   if(!rd(base+callers_115[i]-5,call,sizeof call)||call[0]!=0xe8)return false;
   memcpy(&disp,call+1,4);
-  if((intptr_t)callers_115[i]+disp!=0xc52a0)return false;
+  if((intptr_t)callers_115[i]+disp!=0xc68e0)return false;
  }
  static const struct {const char *name;unsigned rva;} symbols[]={
-  {"GameClient::UpdateCamera",0x19eea0},
-  {"g_pGameClient",0x10f1df0},
-  {"g_pGameServer",0x10f3e08},
-  {"g_pGameInput",0x10c7880},
-  {"Human_Client::GetType",0xb2ca0},
-  {"Human_Server::GetType",0x2d13c0},
-  {"Human_Server::typeList",0x8a0a18},
-  {"AI::BrainNPC::StopActiveActivity",0x2afcf0},
-  {"AI::sGoto::StopMoving",0x29fc20},
-  {"Human_Server::Net_SendSetWaypointsEvent",0x2dd420},
-  {"Human_Server::Update",0x2d6fa0},
-  {"AI::BrainNPC::Think",0x2af270},
-  {"Human_Server::CmdFollowToggle",0x2e9ad0},
-  {"Human_Server::OnPlayerRequestedWaypointCreation",0x2edd60},
-  {"Human_Server::CmdEvacuate",0x2e9ef0},
-  {"ActionWP_Server::ActionAIEvacuate",0x2c4890},
-  {"ActionWP_Server::ActionEvacuate",0x2c4660},
-  {"Human_Server::Init",0x2d25c0},
-  {"Human_Server::Net_ReceiveEvent",0x2dd7d0},
-  {"ActionWP_Client::GetDefaultAction",0x9e4f0},
-  {"Trigger_VipRescued",0x2fc300},
-  {"sEye::Fill",0x304390},
-  {"CouldHumanSeeHuman",0x3045c0},
-  {"GameCommon::HasLineOfSight",0x238860},
-  {"GameInput::ChangeSelection",0x13d360},
-  {"CreateWaypointUIButton",0x10b870},
-  {"Human_Client::IsPlayableHuman",0xc52a0},
-  {"s_actionWPResources",0x10fa2a0},
-  {"GameGUI::OpenWaypointMenu",0x10d830},
-  {"OpenWaypointMenu_Human",0x10d110},
-  {"Human_Server::OnPlayerModifedPath",0x2f0940},
-  {"g_pGameGUI",0x10c5fb8},
-  {"Human_Client::StartPathEdit",0xc1520},
-  {"Human_Client::DeletePathFromIndexOnward",0xc1830},
-  {"AI::g_behaviors",0x1108130},
-  {"AI::g_numBehaviors",0x110564c},
+  {"GameClient::UpdateCamera",0x1a67e0},
+  {"g_pGameClient",0x110ede0},
+  {"g_pGameServer",0x1110df8},
+  {"g_pGameInput",0x10e4870},
+  {"Human_Client::GetType",0xb32d0},
+  {"Human_Server::GetType",0x2dbda0},
+  {"Human_Server::typeList",0x8bdbb8},
+  {"AI::BrainNPC::StopActiveActivity",0x2ba0c0},
+  {"AI::sGoto::StopMoving",0x2aa3c0},
+  {"Human_Server::Net_SendSetWaypointsEvent",0x2e7fe0},
+  {"Human_Server::Update",0x2e1b20},
+  {"AI::BrainNPC::Think",0x2b9610},
+  {"Human_Server::CmdFollowToggle",0x2f4860},
+  {"Human_Server::OnPlayerRequestedWaypointCreation",0x2f8c30},
+  {"Human_Server::CmdEvacuate",0x2f4c80},
+  {"ActionWP_Server::ActionAIEvacuate",0x2cf180},
+  {"ActionWP_Server::ActionEvacuate",0x2cef50},
+  {"Human_Server::Init",0x2dd160},
+  {"Human_Server::Net_ReceiveEvent",0x2e83c0},
+  {"ActionWP_Client::GetDefaultAction",0x9fad0},
+  {"Trigger_VipRescued",0x307500},
+  {"Human_Server::GetEyeParams",0x2e1a50},
+  {"GameCommon::HasLineOfSight",0x241c80},
+  {"GameInput::ChangeSelection",0x141750},
+  {"CreateWaypointUIButton",0x10ea70},
+  {"Human_Client::IsPlayableHuman",0xc68e0},
+  {"s_actionWPResources",0x1117290},
+  {"GameGUI::OpenWaypointMenu",0x110bf0},
+  {"OpenWaypointMenu_Human",0x1104c0},
+  {"Human_Server::OnPlayerModifedPath",0x2fb7b0},
+  {"g_pGameGUI",0x10e2fa8},
+  {"Human_Client::StartPathEdit",0xc2b20},
+  {"Human_Client::DeletePathFromIndexOnward",0xc2e30},
+  {"AI::g_behaviors",0x1125120},
+  {"AI::g_numBehaviors",0x112263c},
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
   if((uintptr_t)api->ResolveSymbol(symbols[i].name)!=base+symbols[i].rva)return false;
  // Verify the untouched native branches after the seven-byte path-init CMP.
  // They retain both the non-GoodGuy skip and the editor exclusion.
  static const unsigned char constructor_tail[]={0x0f,0x85,0xef,0x00,0x00,0x00,0x48,0x85,0xc9,0x0f,0x85,0xe6,0x00,0x00,0x00};
- if(!matches(base+0xb6f27,constructor_tail,sizeof constructor_tail))return false;
- static const unsigned char wheel_done[]={0x48,0x8b,0x44,0x24,0x78};
- if(!matches(base+0x10e5d9,wheel_done,sizeof wheel_done))return false;
- static const unsigned char wheel_begin[]={0x48,0x89,0x45,0x50,0x89,0x7c,0x24,0x50};
- if(!matches(base+0x10e267,wheel_begin,sizeof wheel_begin))return false;
- static const unsigned char path_main1[]={0x48,0x8d,0xbb,0x48,0x01,0x00,0x00};
- if(!matches(base+0x2f09e2,path_main1,sizeof path_main1))return false;
- static const unsigned char path_main2[]={0x48,0x8d,0xbb,0x48,0x01,0x00,0x00};
- if(!matches(base+0x2f0a16,path_main2,sizeof path_main2))return false;
- static const unsigned char path_temp[]={0x48,0x8d,0xbb,0xa0,0x01,0x00,0x00};
- if(!matches(base+0x2f0a29,path_temp,sizeof path_temp))return false;
- static const unsigned char path_tail[]={0x4c,0x8d,0x9c,0x24,0x30,0x60,0x00,0x00};
- if(!matches(base+0x2f0aea,path_tail,sizeof path_tail))return false;
- static const unsigned char follow1[]={0xe8,0x8f,0x54,0x02,0x00};
- if(!matches(base+0x2c463c,follow1,sizeof follow1))return false;
- static const unsigned char follow2[]={0xe8,0x4f,0x52,0x02,0x00};
- if(!matches(base+0x2c487c,follow2,sizeof follow2))return false;
+ if(!matches(base+0xb868b,constructor_tail,sizeof constructor_tail))return false;
+ // Join after both button builders, where the menu consumes the counts at RSP+60/64.
+ static const unsigned char wheel_done[]={0x48,0x8b,0x45,0x90,0x48,0x89,0x45,0x90,0x48,0x8b,0x4d,0x88};
+ if(!matches(base+0x111a28,wheel_done,sizeof wheel_done))return false;
+ static const unsigned char wheel_begin[]={0x48,0x89,0x45,0x60,0x89,0x7c,0x24,0x60};
+ if(!matches(base+0x1116b7,wheel_begin,sizeof wheel_begin))return false;
+ static const unsigned char path_main1[]={0x4c,0x8d,0xab,0x48,0x01,0x00,0x00};
+ if(!matches(base+0x2fb87f,path_main1,sizeof path_main1))return false;
+ static const unsigned char path_main2[]={0x4c,0x8d,0xab,0x48,0x01,0x00,0x00};
+ if(!matches(base+0x2fb8c8,path_main2,sizeof path_main2))return false;
+ static const unsigned char path_temp[]={0x4c,0x8d,0xab,0xa0,0x01,0x00,0x00};
+ if(!matches(base+0x2fb8f2,path_temp,sizeof path_temp))return false;
+ static const unsigned char path_tail[]={0x4c,0x8b,0xa4,0x24,0xa0,0x60,0x00,0x00};
+ if(!matches(base+0x2fb9bc,path_tail,sizeof path_tail))return false;
+ static const unsigned char follow1[]={0xe8,0x31,0x59,0x02,0x00};
+ if(!matches(base+0x2cef2a,follow1,sizeof follow1))return false;
+ static const unsigned char follow2[]={0xe8,0xe8,0x56,0x02,0x00};
+ if(!matches(base+0x2cf173,follow2,sizeof follow2))return false;
  static const unsigned char self_exit[]={0x83,0x38,0x31,0x75,0x09};
- if(!matches(base+0x10cfed,self_exit,sizeof self_exit))return false;
+ if(!matches(base+0x11039d,self_exit,sizeof self_exit))return false;
  static const unsigned char self_stop[]={0x83,0x38,0x30,0x75,0x09};
- if(!matches(base+0x10ce2d,self_stop,sizeof self_stop))return false;
+ if(!matches(base+0x1101cd,self_stop,sizeof self_stop))return false;
  static const unsigned char trooper_exit[]={0x41,0x83,0x3a,0x2d,0x75,0x0a};
- if(!matches(base+0x10d67d,trooper_exit,sizeof trooper_exit))return false;
- static const unsigned char vip_tail[]={0x48,0x8b,0x1d,0x63,0xb8,0xe0,0x00};
- if(!matches(base+0x2e859e,vip_tail,sizeof vip_tail))return false;
- static const unsigned char menu_call[]={0xe8,0xd0,0xed,0xff,0xff};
- if(!matches(base+0x10e33b,menu_call,sizeof menu_call))return false;
- static const unsigned char edit_call[]={0xe8,0x95,0xe7,0xf7,0xff};
- if(!matches(base+0x142d86,edit_call,sizeof edit_call))return false;
+ if(!matches(base+0x110a3d,trooper_exit,sizeof trooper_exit))return false;
+ static const unsigned char vip_tail[]={0x48,0x8b,0x1d,0xe3,0xda,0xe1,0x00};
+ if(!matches(base+0x2f330e,vip_tail,sizeof vip_tail))return false;
+ static const unsigned char menu_call[]={0xe8,0x35,0xed,0xff,0xff};
+ if(!matches(base+0x111786,menu_call,sizeof menu_call))return false;
+ static const unsigned char edit_call[]={0xe8,0xe1,0xb9,0xf7,0xff};
+ if(!matches(base+0x14713a,edit_call,sizeof edit_call))return false;
  static const unsigned char delete_path[]={0xe8,0xa8,0x02,0x00,0x00};
- if(!matches(base+0xc1583,delete_path,sizeof delete_path))return false;
- static const unsigned char rescue_cleanup[]={0x48,0x8b,0x01,0xff,0x50,0x10};
- if(!matches(base+0x2f87eb,rescue_cleanup,sizeof rescue_cleanup))return false;
+ if(!matches(base+0xc2b83,delete_path,sizeof delete_path))return false;
+ static const unsigned char rescue_cleanup[]={0x48,0x8b,0x01,0x48,0x8b,0x40,0x10,0xff,0x15,0xb0,0x66,0x47,0x00};
+ if(!matches(base+0x30386b,rescue_cleanup,sizeof rescue_cleanup))return false;
  static const unsigned char make_follow[]={0x48,0x8b,0x9e,0xc0,0x14,0x00,0x00};
- if(!matches(base+0x2e9c09,make_follow,sizeof make_follow))return false;
+ if(!matches(base+0x2f4999,make_follow,sizeof make_follow))return false;
  static const unsigned char make_arrest[]={0x48,0x8b,0x9d,0xc0,0x14,0x00,0x00};
- if(!matches(base+0x2e8762,make_arrest,sizeof make_arrest))return false;
+ if(!matches(base+0x2f34d2,make_arrest,sizeof make_arrest))return false;
  behavior_base_115=base;
- native_stop_activity_113=(stop_activity_fn)(base+0x2afcf0);
+ native_stop_activity_113=(stop_activity_fn)(base+0x2ba0c0);
  // Human_Server::CmdQueueCrouch, the same 1.16 binding used by Reload While Moving.
- native_queue_crouch=(void(*)(void*,bool))(base+0x2e0a00);
- gui_slot=base+0x10c5fb8;
- native_delete_path=(void(*)(void*,int,float,float))(base+0xc1830);
- hvt_wheel_done_115=(void*)(base+0x10e5d9);
- hvt_vip_skip_115=(void*)(base+0x2e859e);
- hvt_vip_slot_115=(void*)(base+0x8a0ba0);
+ native_queue_crouch=(void(*)(void*,bool))(base+0x2eb6d0);
+ gui_slot=base+0x10e2fa8;
+ native_delete_path=(void(*)(void*,int,float,float))(base+0xc2e30);
+ hvt_wheel_done_115=(void*)(base+0x111a28);
+ hvt_vip_skip_115=(void*)(base+0x2f330e);
+ hvt_vip_slot_115=(void*)(base+0x8bdd40);
  return true;
 }
 static bool install(void){
  image=(uintptr_t)GetModuleHandleW(NULL);
  IMAGE_DOS_HEADER dos;IMAGE_NT_HEADERS64 nt;
  if(!rd(image,&dos,sizeof(dos))||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>4096||!rd(image+dos.e_lfanew,&nt,sizeof(nt))||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return false;
- if(nt.FileHeader.TimeDateStamp!=0x6b297a2e||nt.OptionalHeader.SizeOfImage!=0x1569000||!validate_115_bindings(image))return false;
+ if(nt.FileHeader.TimeDateStamp!=0x6b2bada8||nt.OptionalHeader.SizeOfImage!=0x1586000||!validate_115_bindings(image))return false;
  native_create_button=(create_button_fn)(image+layout->create_button);
  return install_113_patches();
 }
@@ -919,7 +937,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  if(!api->GetGameVersion||api->GetGameVersion()!=116)return 1;
  uintptr_t stop=(uintptr_t)api->ResolveSymbol("AI::BrainNPC::StopActiveActivity");
  uintptr_t send=(uintptr_t)api->ResolveSymbol("Human_Server::Net_SendSetWaypointsEvent");
- if(stop<0x2afcf0||send!=stop-0x2afcf0+0x2dd420||!validate_115_bindings(stop-0x2afcf0)){
+ if(stop<0x2ba0c0||send!=stop-0x2ba0c0+0x2e7fe0||!validate_115_bindings(stop-0x2ba0c0)){
   api->Log("NPC Control: 116 native contract mismatch.");return 6;
  }
  native_send_waypoints_113=(void(*)(void*))send;
@@ -1013,11 +1031,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
  human_list=(uintptr_t)api->ResolveSymbol("Human_Server::typeList");
  native_stop=(stop_fn)api->ResolveSymbol("AI::sGoto::StopMoving");
  native_find_behavior=find_behavior_115;
- native_eye_fill=(eye_fill_fn)api->ResolveSymbol("sEye::Fill");
- native_could_see=(could_see_fn)api->ResolveSymbol("CouldHumanSeeHuman");
+ native_get_eye_params=(get_eye_fn)api->ResolveSymbol("Human_Server::GetEyeParams");
+ native_eye_fill=fill_eye;native_could_see=could_see;
  native_line_of_sight=(line_of_sight_fn)api->ResolveSymbol("GameCommon::HasLineOfSight");
  native_change_selection=(change_selection_fn)api->ResolveSymbol("GameInput::ChangeSelection");
- if(!native_vip_trigger||!human_list||!native_stop||!native_find_behavior||!native_eye_fill||!native_could_see||!native_line_of_sight||!native_change_selection)return 6;
+ if(!native_vip_trigger||!human_list||!native_stop||!native_find_behavior||!native_get_eye_params||!native_line_of_sight||!native_change_selection)return 6;
  civilian_default_key.hash=behavior_hash(civilian_default_key.text);civilian_combat_key.hash=behavior_hash(civilian_combat_key.text);
  hvt_default_key.hash=behavior_hash(hvt_default_key.text);hvt_combat_key.hash=behavior_hash(hvt_combat_key.text);controlled_key.hash=behavior_hash(controlled_key.text);
  if(api->Subscribe(DK2ML_EVENT_FRAME,frame,NULL)!=DK2ML_OK)return 5;

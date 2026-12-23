@@ -35,19 +35,19 @@
     pop %rax
     popfq
 .endm
-# 116 menu: R15 owner, RBP+e0 context, RBP+e8 button array, R12 count.
+# 116 menu: R12 owner, original RSP+48 context, +58 buttons, +50 count.
 .globl suppression_115_menu_bridge
 suppression_115_menu_bridge:
     suppression_save
-    mov %r15,%rcx
-    mov 0xe0(%rbp),%rdx
-    mov 0xe8(%rbp),%r8
-    mov %r12,%r9
+    mov %r12,%rcx
+    mov 0x108(%rsp),%rdx
+    mov 0x118(%rsp),%r8
+    mov 0x110(%rsp),%r9
     call suppression_append_button
     test %al,%al
     jnz .Lmenu_115_skip
     suppression_restore
-    mov 0x488(%r15),%r10
+    mov 0x488(%r12),%r10
     test %r10,%r10
     je .Lmenu_115_native_skip
     jmp *suppression_115_menu_resume(%rip)

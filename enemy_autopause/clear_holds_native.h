@@ -118,26 +118,26 @@ static bool clear_holds_init(void) {
         api->Log("Clear Wait for Clear and go-codes: automatic request handler unavailable");
         return false;
     }
-    clear_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19eea0);
+    clear_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x1a67e0);
     void *update=api->ResolveSymbol("GameServer::Update");
     void *deletion=(void *)(clear_image+DELETE_ACTION_WAYPOINT_RVA);
-    static const unsigned char post_poll[]={0x41,0x8b,0x9d,0x90,0x02,0,0};
+    static const unsigned char post_poll[]={0x41,0x8b,0x9d,0x90,0x02,0x00,0x00};
     static const unsigned char after_poll[]={0x41,0x0f,0x28,0xc7};
-    if((uintptr_t)update!=clear_image+(0x307380) ||
-       (uintptr_t)api->ResolveSymbol("Human_Server::GetType")!=clear_image+(0x2d13c0) ||
+    if((uintptr_t)update!=clear_image+(0x312340) ||
+       (uintptr_t)api->ResolveSymbol("Human_Server::GetType")!=clear_image+(0x2dbda0) ||
        w_actions!=0x1528 || w_list!=8 || w_count!=0x10 || w_action!=0x13c ||
        w_action_size!=0x54 || w_atype!=0 || w_ownerid!=0x30 || w_code!=0x38 ||
        api->GetFieldOffset("sActionWP","flags")!=0x34 ||
        api->GetFieldOffset("sActionWP","targetId")!=4 ||
        ((memcmp(deletion,delete_action_waypoint_entry,sizeof delete_action_waypoint_entry) ||
-        memcmp((void *)(clear_image+0x3077da),post_poll,sizeof post_poll) ||
-        memcmp((void *)(clear_image+0x3077e1),after_poll,sizeof after_poll)))) {
+        memcmp((void *)(clear_image+0x3127b4),post_poll,sizeof post_poll) ||
+        memcmp((void *)(clear_image+0x3127bb),after_poll,sizeof after_poll)))) {
         api->Log("Clear Wait for Clear and go-codes: native contract mismatch");
         return false;
     }
     clear_delete_waypoint=(DeleteActionWaypoint)deletion;
-    clear_post_poll_resume_115=clear_image+0x3077e1;
-    bool installed=contact_patch_115(clear_image+0x3077da,post_poll,clear_post_poll_115_bridge);
+    clear_post_poll_resume_115=clear_image+0x3127bb;
+    bool installed=contact_patch_115(clear_image+0x3127b4,post_poll,clear_post_poll_115_bridge);
     if(!installed)api->Log("Clear Wait for Clear and go-codes: hook installation failed.");
     return installed;
 }

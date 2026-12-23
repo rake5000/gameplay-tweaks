@@ -467,13 +467,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(!imgui_checkbox||!imgui_text)return 1;
     uintptr_t camera=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!camera) return 1;
-    image=camera-(0x19eea0);
+    image=camera-(0x1a67e0);
     human_get_type=(uintptr_t)api->ResolveSymbol("Human_Server::GetType");
     server_slot=api->ResolveSymbol("g_pGameServer");
     input_slot=api->ResolveSymbol("g_pGameInput");
-    if(human_get_type!=image+(0x2d13c0) ||
-       (uintptr_t)server_slot!=image+(0x10f3e08) ||
-       (uintptr_t)input_slot!=image+(0x10c7880)) return 1;
+    if(human_get_type!=image+(0x2dbda0) ||
+       (uintptr_t)server_slot!=image+(0x1110df8) ||
+       (uintptr_t)input_slot!=image+(0x10e4870)) return 1;
     if(api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398 ||
        api->GetFieldOffset("Human_Server","m_humanType")!=0x138 ||
@@ -489,16 +489,16 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
        api->GetFieldOffset("Firearm","m_shootsBullets")!=0x47 ||
        api->GetFieldOffset("Firearm","m_isCurrentlyCyclicReloading")!=0x44) return 1;
     process_reload=(void *)api->ResolveSymbol("Human_Server::ProcessCmdFirearmReload");
-    if((uintptr_t)process_reload!=image+(0x2e1c30)) return 1;
+    if((uintptr_t)process_reload!=image+(0x2ec960)) return 1;
     {
         void *target=api->ResolveSymbol("Human_Server::CmdQueueCrouch");
         static const unsigned char head[]={0x48,0x89,0x5c,0x24,0x08,0x57,0x44,0x8b,0x81,0x18,0x12,0,0};
         static const struct {uintptr_t site;unsigned char bytes[5];} calls[]={
-            {0x2c4ac4,{0xe8,0x37,0xbf,1,0}},
-            {0x2c4c3e,{0xe8,0xbd,0xbd,1,0}},
-            {0x2c4d7e,{0xe8,0x7d,0xbc,1,0}}
+            {0x2cf3dd,{0xe8,0xee,0xc2,0x01,0x00}},
+            {0x2cf56e,{0xe8,0x5d,0xc1,0x01,0x00}},
+            {0x2cf6a5,{0xe8,0x26,0xc0,0x01,0x00}}
         };
-        bool valid=(uintptr_t)target==image+0x2e0a00&&!memcmp(target,head,sizeof head);
+        bool valid=(uintptr_t)target==image+0x2eb6d0&&!memcmp(target,head,sizeof head);
         for(unsigned i=0;i<sizeof calls/sizeof *calls;i++)
             valid=valid&&!memcmp((void *)(image+calls[i].site),calls[i].bytes,sizeof calls[i].bytes);
         if(!valid)return 1;
@@ -519,17 +519,17 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(api->Subscribe(DK2ML_EVENT_FRAME,reload_toggle_frame,NULL)!=DK2ML_OK)return 1;
 #endif
     if(api->PublishInterface("Rake5000.Settings.ReloadWhileMoving",R5K_SETTINGS_API_VERSION,&settings_module)!=DK2ML_OK)return 1;
-    if(!hook("Human_Server::OnActionWaypointCollision",0x2ef4e0,collision_pre,collision_post) ||
-       !hook("ActionWP_Server::DoAction",0x2c0740,action_pre,action_post) ||
-       !hook("ActionWP_Server::ActionReload",0x2c4a30,reload_pre,NULL) ||
-       !hook("ActionWP_Server::ActionReloadEnd",0x2c4d00,end_pre,NULL) ||
+    if(!hook("Human_Server::OnActionWaypointCollision",0x2fa380,collision_pre,collision_post) ||
+       !hook("ActionWP_Server::DoAction",0x2cb050,action_pre,action_post) ||
+       !hook("ActionWP_Server::ActionReload",0x2cf330,reload_pre,NULL) ||
+       !hook("ActionWP_Server::ActionReloadEnd",0x2cf620,end_pre,NULL) ||
 #ifdef INSTALL_WAYPOINT_MOVEMENT
        !INSTALL_WAYPOINT_MOVEMENT(api,move_pre,move_post) ||
 #else
-       !hook("Human_Server::UpdateWaypointsMove",0x29b860,move_pre,move_post) ||
+       !hook("Human_Server::UpdateWaypointsMove",0x2e40e0,move_pre,move_post) ||
 #endif
-       !hook("Human_Server::ProcessCmdSprinting",0x2e7650,sprint_pre,NULL) ||
-       !hook("Human_Server::Net_SerializeStateWrite",0x2d5030,snapshot_pre,snapshot_post)) return 1;
+       !hook("Human_Server::ProcessCmdSprinting",0x2f24f0,sprint_pre,NULL) ||
+       !hook("Human_Server::Net_SerializeStateWrite",0x2dfb50,snapshot_pre,snapshot_post)) return 1;
     if(api->Subscribe(DK2ML_EVENT_MAP_LOADED,reset_facing_watch,NULL)!=DK2ML_OK) return 1;
     return 0;
 }

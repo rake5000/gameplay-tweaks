@@ -52,47 +52,47 @@ static DK2ML_PreFn outlined_pre;
 static DK2ML_PostFn outlined_post;
 static void *fixture_resolve(const char *name) {
         static const struct { const char *name; uintptr_t rva; } modern[]={
-            {"GameClient::UpdateCamera",0x19eea0},{"g_pGameClient",0x10f1df0},
-            {"g_pGameServer",0x10f3e08},{"g_pGameInput",0x10c7880},
-            {"Human_Server::UpdateWaypointsMove",0x2d94b0},
-            {"Human_Server::Update",0x2d6fa0},{"Human_Server::UpdateOrientationOnWaypoints",0x2da2d0}
+            {"GameClient::UpdateCamera",0x1a67e0},{"g_pGameClient",0x110ede0},
+            {"g_pGameServer",0x1110df8},{"g_pGameInput",0x10e4870},
+            {"Human_Server::UpdateWaypointsMove",0x2e40e0},
+            {"Human_Server::Update",0x2e1b20},{"Human_Server::UpdateOrientationOnWaypoints",0x2e4f20}
         };
         for(unsigned i=0;i<sizeof modern/sizeof *modern;i++)
             if(!strcmp(name,modern[i].name))return fixture_image+modern[i].rva;
     return NULL;
 }
 static DK2ML_Status fixture_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user) {
-    assert(target==fixture_image+0x2d94b0 && pre && post && !user);
+    assert(target==fixture_image+0x2e40e0 && pre && post && !user);
     outlined_pre=pre; outlined_post=post; ++hook_count;
     return DK2ML_OK;
 }
 static DK2ML_Status fixture_enable(void *target) {
-    assert(target==fixture_image+0x2d94b0); ++enable_count;
+    assert(target==fixture_image+0x2e40e0); ++enable_count;
     return DK2ML_OK;
 }
 
 static void test_outlined_115(DK2ML_API *api,uint32_t *outer,uint32_t *inner) {
-    fixture_image=VirtualAlloc(NULL,0x1569000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    fixture_image=VirtualAlloc(NULL,0x1586000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     assert(fixture_image);
     IMAGE_DOS_HEADER *dos=(void*)fixture_image;
     dos->e_magic=IMAGE_DOS_SIGNATURE;dos->e_lfanew=0x100;
     IMAGE_NT_HEADERS64 *nt=(void*)(fixture_image+0x100);
     nt->Signature=IMAGE_NT_SIGNATURE;nt->FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
-    nt->FileHeader.TimeDateStamp=0x6b297a2e;nt->OptionalHeader.SizeOfImage=0x1569000;
-    const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x48,0x8d,0x6c,0x24,0xe0};
-    const unsigned char move[]={0xe8,0xa2,0x20,0,0},orient[]={0xe8,0xba,0x2e,0,0};
-    memcpy(fixture_image+0x2d94b0,entry,sizeof entry);
-    memcpy(fixture_image+0x2d7409,move,sizeof move);
-    memcpy(fixture_image+0x2d7411,orient,sizeof orient);
+    nt->FileHeader.TimeDateStamp=0x6b2bada8;nt->OptionalHeader.SizeOfImage=0x1586000;
+    const unsigned char entry[]={0x48,0x89,0x5c,0x24,0x20,0x55,0x56,0x57,0x48,0x8d,0x6c,0x24,0xc0};
+    const unsigned char move[]={0xe8,0x02,0x21,0x00,0x00},orient[]={0xe8,0x3a,0x2f,0x00,0x00};
+    memcpy(fixture_image+0x2e40e0,entry,sizeof entry);
+    memcpy(fixture_image+0x2e1fd9,move,sizeof move);
+    memcpy(fixture_image+0x2e1fe1,orient,sizeof orient);
     api->ResolveSymbol=fixture_resolve;
     api->CreateSafeHook=fixture_hook;api->EnableHook=fixture_enable;
     assert(gameplay_is_115(api));
     ++nt->FileHeader.TimeDateStamp;
     assert(!gameplay_is_115(api)&&!gameplay_install_waypoint_movement(api)&&!hook_count);
     --nt->FileHeader.TimeDateStamp;
-    fixture_image[0x2d7412]^=1;
+    fixture_image[0x2e1fe2]^=1;
     assert(!gameplay_install_waypoint_movement(api)&&!hook_count);
-    fixture_image[0x2d7412]^=1;
+    fixture_image[0x2e1fe2]^=1;
     assert(gameplay_install_waypoint_movement(api)&&hook_count==1&&enable_count==1);
     outer[0x1fc/4]=0xc1;inner[0x1fc/4]=0x40;
     DK2ML_Regs a={.rcx=(uintptr_t)outer},b={.rcx=(uintptr_t)inner};

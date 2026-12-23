@@ -30,15 +30,15 @@ static int pie_target_allowed_for_owner(uintptr_t human,unsigned owner_id){
  if(native||!pie_enabled)return native;
  if(!(type==1||type==2||type==3||(type==0&&pie_byte(templ+0x37d))))return false;
  if(!pie_alive(human)||!pie_hidden||pie_hidden((void*)human))return false;
- uintptr_t client=pie_ptr(pie_image+(0x10f1df0));
- uintptr_t server=pie_ptr(pie_image+(0x10f3e08));
+ uintptr_t client=pie_ptr(pie_image+(0x110ede0));
+ uintptr_t server=pie_ptr(pie_image+(0x1110df8));
  bool replay=pie_api->IsReplaying()!=0;
  if(!client||!server||pie_u32(client+0x7e208)!=8||replay)return false;
  unsigned id=pie_u32(human+0x10);
  unsigned index=pie_u32(client+(0x10583c));
  if(!owner_id||owner_id>=12000||!id||id>=12000||id==owner_id||index>=4)return false;
  uintptr_t owner=pie_ptr(client+0x2e8+8*(uintptr_t)owner_id);
- if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(0xb2ca0)||!pie_alive(owner)||
+ if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(0xb32d0)||!pie_alive(owner)||
     pie_u32(pie_ptr(owner+0x20)+0x100)!=0||!pie_byte(owner+0x333)||
     !(pie_u32(owner+0x32c)&(1u<<index)))return false;
  if(pie_ptr(client+0x2e8+8*(uintptr_t)id)!=human)return false;
@@ -86,7 +86,7 @@ static unsigned pie_delete_evacuated_looks(uintptr_t owner,unsigned owner_id,uns
  return removed;
 }
 static bool pie_rescued_npc(uintptr_t human){
- if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+(0x2d13c0)||
+ if(!human||pie_ptr(pie_ptr(human)+8)!=pie_image+(0x2dbda0)||
     pie_u32(human+0x138)!=4)return false;
  uintptr_t templ=pie_ptr(human+0x20);
  if(!templ)return false;
@@ -98,7 +98,7 @@ static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
  if(!pie_evacuation_ready||!pie_installed)return DK2ML_CALL_ORIGINAL;
  uintptr_t target=(uintptr_t)r->rcx;
  if(!pie_rescued_npc(target))return DK2ML_CALL_ORIGINAL;
- uintptr_t client=pie_ptr(pie_image+(0x10f1df0)),server=pie_ptr(pie_image+(0x10f3e08));
+ uintptr_t client=pie_ptr(pie_image+(0x110ede0)),server=pie_ptr(pie_image+(0x1110df8));
  if(!client||!server||(pie_api->IsReplaying()!=0)||pie_u32(client+0x7e208)!=8||
     !pie_ptr(client+0x28)||!pie_ptr(server+0x28))return DK2ML_CALL_ORIGINAL;
  unsigned target_id=pie_u32(target+0x10),index=pie_u32(client+0x10583c);
@@ -109,7 +109,7 @@ static int pie_evacuation_pre(DK2ML_Regs *r,void *u){
  for(unsigned id=1;id<12000;id++){
   if(id==target_id)continue;
   uintptr_t owner=pie_ptr(server+0x2e8+8*(uintptr_t)id);
-  if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(0x2d13c0)||
+  if(!owner||pie_ptr(pie_ptr(owner)+8)!=pie_image+(0x2dbda0)||
      pie_u32(owner+0x10)!=id||!pie_alive(owner)||!(pie_u32(owner+0x13c)&(1u<<index)))continue;
   uintptr_t templ=pie_ptr(owner+0x20);
   if(!templ||pie_u32(templ+0x100)!=0)continue;
@@ -144,7 +144,7 @@ static bool pie_diag_bytes(uintptr_t address,const unsigned char *expected,size_
  return true;
 }
 static bool pie_bind_deletion(void){
- bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),0x2d13c0);
+ bool valid=pie_diag_symbol("Human_Server::GetType",pie_api->ResolveSymbol("Human_Server::GetType"),0x2dbda0);
  valid=pie_diag_field("Human_Server","m_actionWaypoints",0x1528)&&valid;
  valid=pie_diag_field("ActionWP_Server","m_action",0x13c)&&valid;
  valid=pie_diag_field("sActionWP","type",0)&&valid;
@@ -179,7 +179,7 @@ static bool pie_install(void){
  const unsigned char prefix[]={0xff,0x25,0,0,0,0};memcpy(jump,prefix,6);
  void *bridge=(void*)pie_target_bridge_115;
  memcpy(jump+6,&bridge,8);
- pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+(40));
+ pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+(42));
  DWORD protection,ignored;
  if(!VirtualProtect((void*)pie_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
  memcpy((void*)pie_site,jump,size);
@@ -197,28 +197,28 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
  if(!capture)return 1;
- pie_image=capture-(0x144520);
- if(human!=pie_image+(0xb2ca0))return 1;
+ pie_image=capture-(0x148850);
+ if(human!=pie_image+(0xb32d0))return 1;
  if(
     (!loader->IsReplaying ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(0x10f1df0) ||
-     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(0x10f3e08) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameClient")!=pie_image+(0x110ede0) ||
+     (uintptr_t)loader->ResolveSymbol("g_pGameServer")!=pie_image+(0x1110df8) ||
      loader->GetFieldOffset("GameClient","m_server")!=0xfe300 ||
      loader->GetFieldOffset("GameClient::Server","clientIndex")!=0x753c ||
      loader->GetFieldOffset("ActionWP_Client","m_action")!=0x1f0 ||
      loader->GetFieldOffset("sActionWP","ownerId")!=0x30 ||
      loader->GetFieldOffset("Human_Client","m_isSurrendered")!=0x332 ||
      loader->GetFieldOffset("Human_Client","m_isControlable")!=0x333))return 1;
- pie_site=capture+(0x1c0);
+ pie_site=capture+(0x1f6);
  unsigned char original[sizeof pie_original_115];
  size_t size=sizeof pie_original_115;
  if(!pie_read(pie_site,original,size)||
     memcmp(original,pie_original_115,size))return 1;
  {
-  // Verified 116 predicate retains RSI/RBX and EBP/EDI. It ends at
-  // 1444a1; QOL capture begins downstream at 1444d7.
-  static const unsigned char prefix[]={0xff,0x52,0x08,0x48,0x3b,0x05,0x92,0x5c,0xfb,0,0x75,0x26};
-  static const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x02,0x8b,0xfd};
+  // Verified 116 predicate retains RSI/RBX and R14D/EDI. It ends at
+  // 148a68; QOL capture begins downstream at 148a9f.
+  static const unsigned char prefix[]={0x48,0x8b,0x40,0x08,0xff,0x15,0xeb,0x14,0x63,0x00,0x48,0x3b,0x05,0x1c,0xe9,0xfc,0x00,0x75,0x27};
+  static const unsigned char tails[]={0x8b,0x7e,0x10,0xeb,0x03,0x41,0x8b,0xfe};
   if(!pie_diag_bytes(pie_site-sizeof prefix,prefix,sizeof prefix)||
      !pie_diag_bytes(pie_site+size,tails,sizeof tails))return 1;
  }

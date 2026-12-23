@@ -1,7 +1,7 @@
 #pragma once
 #include "partial_spotter.h"
 /* 114-B native evidence: Human_Server::OnVisEntityInView(Entity_Server*)
- * at RVA 0x2a9240 sets target+0x151c at +0xca and jumps past the
+ * at RVA 0x2e0820 sets target+0x151c at +0xcc and jumps past the
  * m_entitiesInView insertion (observer+0x14a8). The client reports the
  * partial-contact hint in Human_Client::m_partiallyVisible (+0x3a6).
  * Observe the first native false->true transition, never alter visibility.
@@ -90,26 +90,26 @@ static bool partial_native_init(void){
     if(!gameplay_is_115(api))return false;
     uintptr_t update=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera");
     if(!update)return false;
-    uintptr_t base=update-(0x19eea0);
+    uintptr_t base=update-(0x1a67e0);
     void *callback=api->ResolveSymbol("?OnVisEntityInView@Human_Server@@UEAAXPEAVEntity_Server@@@Z");
-    if((uintptr_t)callback!=base+(0x2d5cd0))return false;
+    if((uintptr_t)callback!=base+(0x2e0820))return false;
     partial_server_flag=api->GetFieldOffset("Human_Server","m_wasPartiallySpottedThisFrame");
     partial_client_flag=api->GetFieldOffset("Human_Client","m_partiallyVisible");
     partial_server_control=api->GetFieldOffset("Human_Server","m_isControlable");
     if(partial_server_flag!=0x151c||partial_client_flag!=0x3a6||partial_server_control!=0x1520||
        w_type!=0x138||w_view!=0x14a8||off_id!=0x10||off_health!=0x28||w_good!=0)return false;
     static const unsigned char head_115[]={0x48,0x8b,0xc4,0x56,0x57,0x48,0x81,0xec,0xe8,0,0,0,0x44,0x0f,0x29,0x50,0x88};
-    static const unsigned char branch_115[]={0xc6,0x87,0x1c,0x15,0,0,1,0xe9,0x12,4,0,0};
+    static const unsigned char branch_115[]={0xc6,0x87,0x1c,0x15,0x00,0x00,0x01,0xe9,0x10,0x04,0x00,0x00};
     unsigned char actual[sizeof head_115];SIZE_T got=0;
     size_t head_len=sizeof head_115;
     if(!ReadProcessMemory(GetCurrentProcess(),callback,actual,head_len,&got)||
        got!=head_len||memcmp(actual,head_115,head_len))return false;
-    if(!ReadProcessMemory(GetCurrentProcess(),(unsigned char *)callback+(0xba),actual,sizeof branch_115,&got)||
+    if(!ReadProcessMemory(GetCurrentProcess(),(unsigned char *)callback+(0xcc),actual,sizeof branch_115,&got)||
        got!=sizeof branch_115||memcmp(actual,branch_115,sizeof branch_115))return false;
     uintptr_t get_type=0;
-    partial_human_vtable=base+(0x80afc8);
+    partial_human_vtable=base+(0x7fb6c0);
     if(!ReadProcessMemory(GetCurrentProcess(),(void *)(partial_human_vtable+8),&get_type,sizeof get_type,&got)||
-       got!=sizeof get_type||get_type!=base+(0x2d13c0))return false;
+       got!=sizeof get_type||get_type!=base+(0x2dbda0))return false;
     return api->CreateSafeHook(callback,partial_vis_pre,partial_vis_post,NULL)==DK2ML_OK&&
            api->EnableHook(callback)==DK2ML_OK;
 #else

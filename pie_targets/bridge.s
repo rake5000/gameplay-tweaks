@@ -44,11 +44,11 @@ pie_target_bridge_115:
     jz .Lpie_reject_114_b
     pie_restore
     mov 0x20(%rsi),%rax
-    mov %ebp,%edi
+    mov %r14d,%edi
     jmp *pie_accept(%rip)
 .Lpie_reject_114_b:
     pie_restore
     mov 0x20(%rsi),%rax
-    mov %ebp,%edi
+    mov %r14d,%edi
     jmp *pie_reject(%rip)
 

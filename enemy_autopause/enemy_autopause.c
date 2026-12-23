@@ -238,12 +238,12 @@ static void init_native_framing(void){
     off_beauty_angles=api->GetFieldOffset("Camera","m_beautyAngles");
     /* Exact 114-B PDB and disassembly: Matrix::ToRotation is pure matrix
        construction. The native camera calls it before its view multiplication. */
-    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19eea0);
+    uintptr_t image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x1a67e0);
     void *rotation=api->ResolveSymbol("?ToRotation@Matrix@@QEAAXMMM@Z");
     static const unsigned char head115[]={0x40,0x53,0x48,0x81,0xec,0x80,0,0,0,0x0f,0x29,0x74,0x24,0x70,0x48,0x8b,0xd9};
     unsigned char actual_head[sizeof head115];SIZE_T got=0;
     size_t head_size=sizeof head115;
-    bool rotation_ok=(uintptr_t)rotation==image+(0x2573b0)&&
+    bool rotation_ok=(uintptr_t)rotation==image+(0x25f3a0)&&
         ReadProcessMemory(GetCurrentProcess(),rotation,actual_head,head_size,&got)&&
         got==head_size&&!memcmp(actual_head,head115,head_size);
     native_stock_rotation_115=rotation_ok?(StockRotation115)rotation:NULL;
@@ -253,7 +253,7 @@ static void init_native_framing(void){
         off_beauty==252&&off_freelook==0x107594&&
         off_near_plane==148&&off_base_pos==12&&off_min_height==112&&
         off_pitch_at_max==116&&off_beauty_angles==256&&rotation_ok&&
-        (uintptr_t)move_to_point==image+(0x1b9690)&&
+        (uintptr_t)move_to_point==image+(0x1c0c20)&&
         api->GetFieldOffset("GameClient::sFreelook","bEnabled")==0;
     if(!native_frame_supported)api->Log("Pause On Contact: native adaptive framing unavailable; basic camera pan retained.");
 #endif

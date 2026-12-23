@@ -107,7 +107,7 @@ static int wait_pie_lifecycle_end_pre(DK2ML_Regs *regs,void *user) {
     if (tracked->server==*server_slot && tracked->human==human &&
         tracked->pie==pie && tracked->pie_id==AT(uint32_t,pie,off_id)) {
         const uintptr_t caller=regs->stack?regs->stack[0]:0;
-        const bool completed=caller==wait_pie_image+0x2c0944;
+        const bool completed=caller==wait_pie_image+0x2cb220;
         tracked->completed|=completed;
         wait_pie_lifecycle_log(completed?"native-completion":"native-end",
                                owner,tracked,AT(unsigned,pie,w_action+w_flags),type);
@@ -375,7 +375,7 @@ static void wait_facing_init(void) {
         return;
     }
     void *update=api->ResolveSymbol("Human_Server::Update");
-    if ((uintptr_t)update!=wait_pie_image+0x2d6fa0 ||
+    if ((uintptr_t)update!=wait_pie_image+0x2e1b20 ||
         api->GetFieldOffset("Entity_Common","m_forward")!=0x90 ||
         api->GetFieldOffset("Human_Server","m_lookDirection")!=0x20c ||
         w_direction<0 || (unsigned)w_direction+sizeof(ContactPoint)>w_action_size) {
@@ -389,11 +389,11 @@ static void wait_facing_init(void) {
         wait_aim_release_observer=wait_pie_lifecycle_release;
         /* In 1.16 DoAction calls this end routine when the pie update returns true.
          * Observe the caller because the routine also accepts other end requests. */
-        static const unsigned char end_entry[]={0x40,0x53,0x48,0x83,0xec,0x20,0x8b,0x81,0x70,0x01,0,0};
-        static const unsigned char completion[]={0x84,0xc0,0x74,0x08,0x48,0x8b,0xcb,0xe8,0x7c,0xfc,0xff,0xff};
+        static const unsigned char end_entry[]={0x40,0x53,0x48,0x83,0xec,0x20,0x8b,0x81,0x70,0x01,0x00,0x00};
+        static const unsigned char completion[]={0x84,0xc0,0x74,0x08,0x48,0x8b,0xcb,0xe8,0x90,0xfc,0xff,0xff};
         void *end=api->ResolveSymbol("ActionWP_Server::Disable");
-        bool end_ready=(uintptr_t)end==wait_pie_image+0x2c05c0 && !memcmp(end,end_entry,sizeof end_entry) &&
-            !memcmp((void *)(wait_pie_image+0x2c0938),completion,sizeof completion) &&
+        bool end_ready=(uintptr_t)end==wait_pie_image+0x2caeb0 && !memcmp(end,end_entry,sizeof end_entry) &&
+            !memcmp((void *)(wait_pie_image+0x2cb214),completion,sizeof completion) &&
             api->CreateSafeHook(end,wait_pie_lifecycle_end_pre,NULL,NULL)==DK2ML_OK &&
             api->EnableHook(end)==DK2ML_OK;
         void *deletion=(void *)(wait_pie_image+DELETE_ACTION_WAYPOINT_RVA);
@@ -407,22 +407,22 @@ static void wait_facing_init(void) {
 
     void *visuals=api->ResolveSymbol("ActionWP_Client::UpdateVisuals");
     bool client_layout=api->GetFieldOffset("ActionWP_Client","m_action")==WAIT_CLIENT_TYPE;
-    bool client_ready=client_layout && (uintptr_t)visuals==wait_pie_image+0xa1850;
+    bool client_ready=client_layout && (uintptr_t)visuals==wait_pie_image+0xa2940;
     if (client_ready) {
         static const unsigned char entry[]={0x48,0x8b,0xc4,0x53,0x55,0x56,0x57,0x41,0x54};
         client_ready=!memcmp(visuals,entry,sizeof entry) &&
             api->CreateSafeHook(visuals,wait_client_pie_pre,wait_client_pie_post,NULL)==DK2ML_OK &&
             api->EnableHook(visuals)==DK2ML_OK;
     }
-    static const unsigned char remove_entry[]={0x40,0x53,0x41,0x55,0x48,0x81,0xec,0x48,0x01,0,0};
+    static const unsigned char remove_entry[]={0x40,0x53,0x41,0x55,0x48,0x81,0xec,0x68,0x01,0x00,0x00};
     static const unsigned char delete_entry[]={0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20};
     void *remove=api->ResolveSymbol("ActionWP_Client::RemoveVisuals");
     void *delete_client=api->ResolveSymbol("ActionWP_Client::OnDelete");
-    bool remove_ready=client_layout && (uintptr_t)remove==wait_pie_image+0xa20c0 &&
+    bool remove_ready=client_layout && (uintptr_t)remove==wait_pie_image+0xa31f0 &&
         !memcmp(remove,remove_entry,sizeof remove_entry) &&
         api->CreateSafeHook(remove,wait_client_lifecycle_pre,NULL,(void *)"remove-visuals")==DK2ML_OK &&
         api->EnableHook(remove)==DK2ML_OK;
-    bool delete_ready=client_layout && (uintptr_t)delete_client==wait_pie_image+0xa0430 &&
+    bool delete_ready=client_layout && (uintptr_t)delete_client==wait_pie_image+0xa1830 &&
         !memcmp(delete_client,delete_entry,sizeof delete_entry) &&
         api->CreateSafeHook(delete_client,wait_client_lifecycle_pre,NULL,(void *)"client-delete")==DK2ML_OK &&
         api->EnableHook(delete_client)==DK2ML_OK;

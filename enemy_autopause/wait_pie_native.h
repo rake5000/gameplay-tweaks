@@ -6,9 +6,9 @@
 enum {
     AUTO_WAIT_REQUEST = 0x52570000,
     WAIT_REQUEST_STATE = 0x4c, /* sActionWP::state, serialized as a VarInt */
-    WAIT_CREATE_EVENT_RETURN = 0x2dd965,
-    WAIT_STANDING_COLLISION_RETURN = 0x2d961c,
-    WAIT_ACTION_EDIT_READ_RETURN = 0x2bf7a7,
+    WAIT_CREATE_EVENT_RETURN = 0x2e8555,
+    WAIT_STANDING_COLLISION_RETURN = 0x2e425c,
+    WAIT_ACTION_EDIT_READ_RETURN = 0x2ca7a2,
     WAIT_SUPPRESSIVE_FIRE_ACTION_115 = 17,
     WAIT_ENTITY_LIMIT = 12000
 };
@@ -225,25 +225,25 @@ static void wait_collision_post(DK2ML_Regs *regs, void *user) {
 
 static void wait_pie_init(void) {
     if(!gameplay_is_115(api))return;
-    wait_pie_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x19eea0);
+    wait_pie_image=(uintptr_t)api->ResolveSymbol("GameClient::UpdateCamera")-(0x1a67e0);
     void *create=api->ResolveSymbol("Human_Server::OnPlayerRequestedWaypointCreation");
     void *collision=api->ResolveSymbol("Human_Server::OnActionWaypointCollision");
     void *trigger=api->ResolveSymbol("ActionWP_Server::Trigger");
     w_flags=api->GetFieldOffset("sActionWP","flags");
-    static const unsigned char replace_115[]={0x48,0x8b,0x87,0x30,0x15,0,0};
+    static const unsigned char replace_115[]={0x48,0x8b,0x87,0x30,0x15,0x00,0x00};
     static const unsigned char join_115[]={0x33,0xf6,0xeb,0x32};
-    static const unsigned char create_call_115[]={0xe8,0xfb,0x03,0x01,0};
-    static const unsigned char collision_call_115[]={0xe8,0xc4,0x5e,0x01,0};
-    static const unsigned char edit_read_call_115[]={0xe8,0xc9,0x56,0xf4,0xff};
+    static const unsigned char create_call_115[]={0xe8,0xdb,0x06,0x01,0x00};
+    static const unsigned char collision_call_115[]={0xe8,0x24,0x61,0x01,0x00};
+    static const unsigned char edit_read_call_115[]={0xe8,0xae,0x25,0xf4,0xff};
     static const unsigned char edit_read_entry_115[]={0x40,0x53,0x56,0x57,0x41,0x56,0x48,0x83,0xec,0x28};
-    void *edit_read=(void *)(wait_pie_image+0x204e70);
-    if ((uintptr_t)create!=wait_pie_image+(0x2edd60) ||
-        (uintptr_t)collision!=wait_pie_image+(0x2ef4e0) ||
-        (uintptr_t)trigger!=wait_pie_image+(0x2c0220) ||
-        ((memcmp((void *)(wait_pie_image+0x2ee07e),replace_115,sizeof replace_115) ||
-         memcmp((void *)(wait_pie_image+0x2ee0ed),join_115,sizeof join_115) ||
-         memcmp((void *)(wait_pie_image+0x2dd960),create_call_115,sizeof create_call_115) ||
-         memcmp((void *)(wait_pie_image+0x2d9617),collision_call_115,sizeof collision_call_115) ||
+    void *edit_read=(void *)(wait_pie_image+0x20cd50);
+    if ((uintptr_t)create!=wait_pie_image+(0x2f8c30) ||
+        (uintptr_t)collision!=wait_pie_image+(0x2fa380) ||
+        (uintptr_t)trigger!=wait_pie_image+(0x2cab10) ||
+        ((memcmp((void *)(wait_pie_image+0x2f8f73),replace_115,sizeof replace_115) ||
+         memcmp((void *)(wait_pie_image+0x2f8fdd),join_115,sizeof join_115) ||
+         memcmp((void *)(wait_pie_image+0x2e8550),create_call_115,sizeof create_call_115) ||
+         memcmp((void *)(wait_pie_image+0x2e4257),collision_call_115,sizeof collision_call_115) ||
          memcmp((void *)(wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN-5),edit_read_call_115,sizeof edit_read_call_115) ||
          memcmp(edit_read,edit_read_entry_115,sizeof edit_read_entry_115))) ||
         api->GetFieldOffset("sActionWP","state")!=WAIT_REQUEST_STATE ||
@@ -263,9 +263,9 @@ static void wait_pie_init(void) {
         api->CreateSafeHook(edit_read,wait_action_edit_read_pre,wait_action_edit_read_post,NULL)==DK2ML_OK &&
         api->EnableHook(edit_read)==DK2ML_OK;
     if(wait_pie_ready){
-        wait_replace_resume_115=wait_pie_image+0x2ee085;
-        wait_replace_skip_115=wait_pie_image+0x2ee0ed;
-        wait_pie_ready=contact_patch_115(wait_pie_image+0x2ee07e,replace_115,wait_replace_115_bridge);
+        wait_replace_resume_115=wait_pie_image+0x2f8f7a;
+        wait_replace_skip_115=wait_pie_image+0x2f8fdd;
+        wait_pie_ready=contact_patch_115(wait_pie_image+0x2f8f73,replace_115,wait_replace_115_bridge);
     }
     if(!wait_pie_ready)api->Log("Wait for Clear: independent hold hook installation failed.");
 }
