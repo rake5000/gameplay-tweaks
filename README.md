@@ -1,10 +1,10 @@
-# Rake5000 Gameplay Tweaks
+# Realistic Gameplay Overhaul
 
 Version 0.5.39-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
 ## Version 0.5.39-dev
 
-**Enable debug logging (restart required)** defaults to off. Change it in Modloader under Gameplay Tweaks, or in the in-game Gameplay Tweaks settings at the bottom of Pause On Contact. Both menus use the same setting.
+**Enable debug logging (restart required)** defaults to off. Change it in Modloader under Realistic Gameplay Overhaul, or in the in-game Realistic Gameplay Overhaul settings at the bottom of Pause On Contact. Both menus use the same setting.
 
 For a missing pie point, use `PIE-LIFECYCLE` and `PIE-VISUAL` in `dk2ml.log` to match the server pie ID to the client action ID. The server logs the automatic wait release, normal native completion, other native end calls, explicit deletion and departure from the action queue. The client logs visual changes, visual removal and waypoint deletion.
 
@@ -90,7 +90,7 @@ The maintainer validated development candidate `1fb91c6fd12a7355fd9f4d2a43a31687
 - Requires Door Kickers 2 1.15 and DK2 Modloader 2.0.3 (API v3).
 - Multiplayer compatibility has not been tested. Features requiring a local authoritative server may only operate on the host.
 - Settings are available in the Modloader manager. QOL Tweaks 0.4.0 exposes the six focused tabs through the shared Rake5000 settings window.
-- If using QOL Tweaks, update both together: FOV preview fading is now exclusively provided by QOL Tweaks. Gameplay Tweaks can also run independently.
+- If using QOL Tweaks, update both together: FOV preview fading is now exclusively provided by QOL Tweaks. Realistic Gameplay Overhaul can also run independently.
 - Remove old standalone copies of suite components. Fully restart DK2 after updating.
 
 ## Features
