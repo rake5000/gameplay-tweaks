@@ -11,6 +11,7 @@
 #include "../gameplay_tweaks/hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
+#include "../enemy_autopause/notice_position_115.h"
 
 DK2ML_PLUGIN_MANIFEST(3,"Solid Characters","0.11.0","Rake5000","",116);
 static const DK2ML_API *api;
@@ -26,6 +27,7 @@ static int id_offset;
 static int waypoints_offset,index_offset,points_offset,list_offset,count_offset;
 static int game_time_offset;
 static bool (*imgui_begin)(const char *,bool *,int);
+static void **imgui_context;
 static void (*imgui_end)(void),(*imgui_text)(const char *,...);
 static int notice_flags,slider_type;
 static bool (*imgui_checkbox)(const char *,bool *);
@@ -98,7 +100,8 @@ static void frame(const DK2ML_Event *event,void *user) {
     if(gt_hotkey_poll(&solid_hotkey,api->IsGameFocused()!=0,api->IsGameMenuOpen()!=0)) {
         toggle_solid();changed(NULL,NULL);notice_until=GetTickCount64()+1800;
     }
-    if(GetTickCount64()<notice_until&&api->IsGameFocused()) {
+    if(GetTickCount64()<notice_until&&api->IsGameFocused()&&
+       notice_position_115(imgui_context?*imgui_context:NULL)) {
         if(imgui_begin("Solid Characters##Rake5000SolidCharacters",NULL,notice_flags))
             imgui_text("Solid Characters: %s",enabled?"ON":"OFF");
         imgui_end();
@@ -189,6 +192,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     void *target=api->ResolveSymbol("Human_Server::OnHumanCollision");
     server_slot=api->ResolveSymbol("g_pGameServer");
     imgui_begin=(bool (*)(const char *,bool *,int))api->ResolveSymbol("ImGui::Begin");
+    imgui_context=api->ResolveSymbol("GImGui");
     imgui_checkbox=(bool (*)(const char *,bool *))api->ResolveSymbol("ImGui::Checkbox");
     imgui_slider=(bool (*)(const char *,int,void *,const void *,const void *,const char *,int))api->ResolveSymbol("ImGui::SliderScalar");
     imgui_end=(void (*)(void))api->ResolveSymbol("ImGui::End");

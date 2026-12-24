@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.39-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.40-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.40-dev
+
+The Solid Characters hotkey notification uses the same centered positioning as Pause on Contact. No change to collision, hotkeys or settings.
 
 ## Version 0.5.39-dev
 
