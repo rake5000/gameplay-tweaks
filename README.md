@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.42. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.43. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.43
+
+- Fixed a startup failure when Operator Movement Controls loads before Realistic Gameplay Overhaul.
 
 ## Version 0.5.42
 
