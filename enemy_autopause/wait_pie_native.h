@@ -131,6 +131,13 @@ static bool wait_is_unedited_automatic(void *waypoint) {
            !InterlockedCompareExchange(&wait_manual_code_edits[id],0,0);
 }
 
+static bool wait_is_coordination_code(int code) {
+    for (unsigned i=0;i<4;i++) {
+        if (code==w_codes[i]) return true;
+    }
+    return false;
+}
+
 static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     regs->scratch[0]=0;
@@ -140,7 +147,8 @@ static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
         !regs->rsi || !regs->rcx) return DK2ML_CALL_ORIGINAL;
     void *waypoint=(void *)(uintptr_t)regs->rsi;
     unsigned char *current=(unsigned char *)waypoint+w_action;
-    if (AT(int,current,w_atype)==w_wait && AT(int,current,w_code)==w_waitcode &&
+    int code=AT(int,current,w_code);
+    if (AT(int,current,w_atype)==w_wait && (code==w_waitcode || wait_is_coordination_code(code)) &&
         wait_is_unedited_automatic(waypoint)) {
         regs->scratch[0]=(uintptr_t)current;
         regs->scratch[1]=regs->rcx;
@@ -154,10 +162,19 @@ static void wait_action_edit_read_post(DK2ML_Regs *regs,void *user) {
     if (!current) return;
     void *incoming=(void *)(uintptr_t)regs->scratch[1];
     int type=AT(int,incoming,w_atype);
-    // A look edit can carry the hidden Wait for Clear code over to the
-    // new pie. Keep the synthetic wait and its runtime state intact.
-    if (type>=4 && type<=6 && AT(int,incoming,w_code)==w_waitcode)
-        memcpy(incoming,current,w_action_size);
+    if (type<4 || type>6) return;
+    // A look edit can inherit the automatic hold's code and turn it into
+    // a second active pie. Leave explicit changes to the code to the game.
+    int code=AT(int,current,w_code);
+    int incoming_code=AT(int,incoming,w_code);
+    extern bool gameplay_diagnostics_enabled(void);
+    if (gameplay_diagnostics_enabled()) {
+        const void *waypoint=(const unsigned char *)current-w_action;
+        api->Log("HOLD-EDIT owner=%u hold=%u code=%d look=%d incoming-code=%d result=%s",
+                 AT(uint32_t,current,w_ownerid),AT(uint32_t,waypoint,off_id),code,type,
+                 incoming_code,code==incoming_code?"preserved":"code changed");
+    }
+    if (code==incoming_code) memcpy(incoming,current,w_action_size);
 }
 
 static bool wait_is_automatic(void *entity) {

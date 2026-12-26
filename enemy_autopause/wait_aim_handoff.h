@@ -119,13 +119,6 @@ static void wait_aim_post(DK2ML_Regs *regs,void *user) {
     wait_set_direction((unsigned char *)human+WAIT_HEAD_DIRECTION,direction);
 }
 
-static bool wait_is_coordination_code(int code) {
-    for (unsigned i=0;i<4;i++) {
-        if (code==w_codes[i]) return true;
-    }
-    return false;
-}
-
 /* Keep the same pie through the released hold and its native sync waypoint.
  * The following pie and normal movement take over as soon as these leave. */
 enum { WAIT_SYNC_ACTION = 18, WAIT_SYNC_AIM_MS = 120 };

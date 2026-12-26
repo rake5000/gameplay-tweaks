@@ -1,6 +1,12 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.41-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.42-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.42-dev
+
+- Fixed a second pie point appearing when a look edit inherited an automatic A–D go-code. The trooper keeps the original pie and coordination hold.
+
+With debug logging enabled, `HOLD-EDIT` records the owner, hold, incoming look type and go-code, and whether the edit preserved the hold.
 
 ## Version 0.5.41-dev
 

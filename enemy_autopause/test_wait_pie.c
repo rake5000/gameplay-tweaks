@@ -23,9 +23,11 @@ static uint32_t server_time;
 static void *server=&server_time,**server_slot=&server;
 static bool paused;
 static bool is_paused(void *s) { assert(s==server); return paused; }
+static int w_ownerid=0x30;
+bool gameplay_diagnostics_enabled(void) { return false; }
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
-static int w_ownerid=0x30,w_type=0x18,w_controllable=0x1c;
+static int w_type=0x18,w_controllable=0x1c;
 static int w_head=0,w_next=8,w_owner=16,off_head=0,off_next=8,off_owner=16;
 static int64_t w_good=1;
 static void *human_list,*wait_server_list;
@@ -463,10 +465,12 @@ static void test_automatic_wait_look_edit(void) {
     _Alignas(8) unsigned char edit[0x54];
     unsigned char *current=hold+w_action;
     AT(int,current,w_atype)=7;
-    AT(int,current,w_code)=5;
     AT(unsigned,current,w_flags)=2;
     AT(int16_t,current,w_clear)=484;
-    layout(hold,pie,39,39);
+    layout(hold,pie,74,111);
+    AT(int,pie,w_action+w_atype)=6;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id);
     uint32_t id=AT(uint32_t,hold,off_id);
     InterlockedExchangePointer(&wait_auto_actions[id],hold);
     InterlockedExchange(&wait_manual_code_edits[id],0);
@@ -474,39 +478,62 @@ static void test_automatic_wait_look_edit(void) {
     DK2ML_Regs read=args(WAIT_ACTION_EDIT_READ_RETURN,NULL);
     read.rcx=(uintptr_t)edit;
     read.rsi=(uintptr_t)hold;
-    memcpy(edit,current,sizeof edit);
-    wait_action_edit_read_pre(&read,NULL);
-    AT(int,edit,w_atype)=6;
-    AT(ContactPoint,edit,8)=((ContactPoint){3.608f,0,4.947f});
-    AT(unsigned,edit,w_flags)=0;
-    wait_action_edit_read_post(&read,NULL);
-    assert(!memcmp(edit,current,sizeof edit));
-    assert(items[0]==hold && items[1]==pie && AT(int,pie,w_action+w_atype)==6);
+    // The D hold at route index 74 received a look edit while the original pie was active.
+    const int codes[]={4,1,2,3,5};
+    for (unsigned i=0;i<sizeof codes/sizeof codes[0];i++) {
+        AT(int,current,w_code)=codes[i];
+        for (int type=6;type>=4;--type) {
+            memcpy(edit,current,sizeof edit);
+            wait_action_edit_read_pre(&read,NULL);
+            AT(int,edit,w_atype)=type;
+            AT(ContactPoint,edit,8)=((ContactPoint){1.511f,0,-4.527f});
+            AT(unsigned,edit,w_flags)=4;
+            wait_action_edit_read_post(&read,NULL);
+            assert(!memcmp(edit,current,sizeof edit));
+            assert(items[0]==hold && items[1]==pie && wait_active_pie(pie));
+            assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id));
+        }
+    }
 
-    wait_action_edit_read_pre(&read,NULL);
-    AT(int,edit,w_code)=0;
-    wait_action_edit_read_post(&read,NULL);
-    assert(AT(int,edit,w_code)==0);
+    for (int original_code=4;original_code<=5;++original_code) {
+        // Ordinary edits, including changing or clearing the code, must reach the game.
+        AT(int,current,w_code)=original_code;
+        InterlockedExchangePointer(&wait_auto_actions[id],hold);
+        memcpy(edit,current,sizeof edit);
+        wait_action_edit_read_pre(&read,NULL);
+        AT(int,edit,w_atype)=6;
+        AT(int,edit,w_code)=1;
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==6 && AT(int,edit,w_code)==1);
+        wait_action_edit_read_pre(&read,NULL);
+        AT(int,edit,w_code)=0;
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==6 && AT(int,edit,w_code)==0);
+        wait_action_edit_read_pre(&read,NULL);
+        AT(int,edit,w_code)=original_code;
+        AT(int,edit,w_atype)=8;
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==8);
 
-    InterlockedExchange(&wait_manual_code_edits[id],1);
-    wait_action_edit_read_pre(&read,NULL);
-    AT(int,edit,w_atype)=6;
-    AT(int,edit,w_code)=5;
-    wait_action_edit_read_post(&read,NULL);
-    assert(AT(int,edit,w_atype)==6);
+        InterlockedExchange(&wait_manual_code_edits[id],1);
+        wait_action_edit_read_pre(&read,NULL);
+        AT(int,edit,w_atype)=6;
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==6);
 
-    InterlockedExchange(&wait_manual_code_edits[id],0);
-    stack[0]++;
-    wait_action_edit_read_pre(&read,NULL);
-    wait_action_edit_read_post(&read,NULL);
-    assert(AT(int,edit,w_atype)==6);
+        InterlockedExchange(&wait_manual_code_edits[id],0);
+        stack[0]++;
+        wait_action_edit_read_pre(&read,NULL);
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==6);
 
-    stack[0]--;
-    InterlockedExchangePointer(&wait_auto_actions[id],NULL);
-    wait_action_edit_read_pre(&read,NULL);
-    wait_action_edit_read_post(&read,NULL);
-    assert(AT(int,edit,w_atype)==6);
-    puts("automatic Wait for Clear rejects a pie rewrite with the inherited wait code");
+        stack[0]--;
+        InterlockedExchangePointer(&wait_auto_actions[id],NULL);
+        wait_action_edit_read_pre(&read,NULL);
+        wait_action_edit_read_post(&read,NULL);
+        assert(AT(int,edit,w_atype)==6);
+    }
+    puts("automatic A-D and Wait for Clear holds survive inherited-code look edits; manual orders and code changes preserved");
 }
 
 static void test_active_suppression_rejects_automatic_holds(void) {
