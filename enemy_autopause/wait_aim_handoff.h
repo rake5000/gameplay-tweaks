@@ -131,6 +131,7 @@ static bool wait_is_coordination_code(int code) {
 enum { WAIT_SYNC_ACTION = 18, WAIT_SYNC_AIM_MS = 120 };
 typedef struct {
     void *server;
+    void *human;
     void *hold;
     void *barrier;
     uint32_t hold_id;
@@ -152,30 +153,55 @@ static int wait_aim_release_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
-static void wait_aim_release_post(DK2ML_Regs *regs,void *user) {
-    (void)user;
-    void *hold=(void *)(uintptr_t)regs->scratch[0];
+static void wait_aim_record_release(void *human,bool from_release_hook) {
+    if (!wait_aim_ready) return;
     void *server=*server_slot;
-    if (!hold || !server || AT(int,hold,w_action+w_code)!=w_no_code) return;
-    void *human=wait_aim_owner(hold);
-    if (!human) return;
+    if (!server || !human) return;
     uint32_t owner=AT(uint32_t,human,off_id);
     if (owner>=WAIT_ENTITY_LIMIT) return;
     void **items=wait_action_list(human,2);
-    if (!items || items[0]!=hold) return;
+    void *hold=items?items[0]:NULL;
+    if (!hold || AT(int,hold,w_action+w_atype)!=w_wait ||
+        AT(int,hold,w_action+w_code)!=w_no_code) return;
+    uint32_t id=AT(uint32_t,hold,off_id);
+    if (id>=WAIT_ENTITY_LIMIT ||
+        InterlockedCompareExchangePointer(&wait_auto_actions[id],NULL,NULL)!=hold ||
+        (!from_release_hook && !wait_is_unedited_automatic(hold))) return;
+
     void *barrier=items[1];
     if (barrier && AT(int,barrier,w_action+w_atype)==WAIT_SYNC_ACTION) {
         if (!wait_action_list(human,3) || !wait_can_follow_pie(human,items[2])) return;
     } else {
-        if (!wait_can_follow_pie(human,items[1])) return;
+        if (!from_release_hook || !wait_can_follow_pie(human,items[1])) return;
         barrier=NULL;
     }
-    wait_aim_releases[owner]=(WaitAimRelease){
-        server,hold,barrier,AT(uint32_t,hold,off_id),
-        barrier?AT(uint32_t,barrier,off_id):0,
-        AT(uint32_t,human,WAIT_LOOK_OWNER),
-        AT(uint32_t,server,off_time)+WAIT_SYNC_AIM_MS
+
+    uint32_t now=AT(uint32_t,server,off_time);
+    uint32_t pie=AT(uint32_t,human,WAIT_LOOK_OWNER);
+    WaitAimRelease *release=&wait_aim_releases[owner];
+    if (release->server==server && release->human==human && release->hold==hold &&
+        release->hold_id==id && release->pie_id==pie) {
+        // Sync may be inserted after DisableGoCode returns. Keep the original deadline.
+        if (barrier && !release->barrier && release->deadline-now<=WAIT_SYNC_AIM_MS) {
+            release->barrier=barrier;
+            release->barrier_id=AT(uint32_t,barrier,off_id);
+        }
+        return;
+    }
+    *release=(WaitAimRelease){
+        .server=server,.human=human,.hold=hold,.barrier=barrier,.hold_id=id,
+        .barrier_id=barrier?AT(uint32_t,barrier,off_id):0,
+        .pie_id=pie,.deadline=now+WAIT_SYNC_AIM_MS
     };
+}
+
+static void wait_aim_release_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *hold=(void *)(uintptr_t)regs->scratch[0];
+    if (!hold) return;
+    void *human=wait_aim_owner(hold);
+    void **items=human?wait_action_list(human,2):NULL;
+    if (items && items[0]==hold) wait_aim_record_release(human,true);
 }
 
 static bool wait_aim_releasing(void *human,void *first) {
@@ -183,7 +209,7 @@ static bool wait_aim_releasing(void *human,void *first) {
     uint32_t owner=AT(uint32_t,human,off_id);
     if (!server || !first || owner>=WAIT_ENTITY_LIMIT) return false;
     const WaitAimRelease *release=&wait_aim_releases[owner];
-    if (release->server!=server ||
+    if (release->server!=server || release->human!=human ||
         release->deadline-AT(uint32_t,server,off_time)>WAIT_SYNC_AIM_MS ||
         AT(uint32_t,human,WAIT_LOOK_OWNER)!=release->pie_id) return false;
     uint32_t id=AT(uint32_t,first,off_id);
@@ -240,6 +266,7 @@ static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
 
 static void wait_aim_reset(void) {
     memset(wait_combat_pies,0,sizeof wait_combat_pies);
+    memset(wait_aim_releases,0,sizeof wait_aim_releases);
 }
 
 static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
@@ -260,6 +287,7 @@ static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     }
     if (wait_aim_restore_combat_pie(human,automatic,automatic?items[1]:NULL) ||
         (*flags&(WAIT_AIM_IN_DIR|WAIT_LOCK_AIM_DIR))) return DK2ML_CALL_ORIGINAL;
+    wait_aim_record_release(human,false);
     if (!wait_aim_releasing(human,hold)) {
         if (!automatic) return DK2ML_CALL_ORIGINAL;
         uint32_t id=AT(uint32_t,hold,off_id);

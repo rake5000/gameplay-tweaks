@@ -321,10 +321,12 @@ static void wait_facing_orientation(void *human,int phase) {
 static int wait_facing_update_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     regs->scratch[0]=0;
-    if (!wait_facing_ready || !*server_slot)
-        return DK2ML_CALL_ORIGINAL;
+    if (!*server_slot) return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
     if (!human || AT(int,human,w_type)!=w_good || !(AT(float,human,off_health)>0)) return DK2ML_CALL_ORIGINAL;
+    // Update may pop the completed hold before calling the orientation routine.
+    wait_aim_record_release(human,false);
+    if (!wait_facing_ready) return DK2ML_CALL_ORIGINAL;
     uint32_t owner=AT(uint32_t,human,off_id);
     if (owner>=WAIT_ENTITY_LIMIT) return DK2ML_CALL_ORIGINAL;
     WaitFacingState *state=&wait_facing_states[owner];
@@ -369,21 +371,22 @@ static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
     }
 }
 
-static void wait_facing_init(void) {
+static void wait_facing_init(bool diagnostics) {
     if (!wait_aim_ready) {
-        api->Log("PIE-LIFECYCLE unavailable: automatic wait hook is unavailable");
+        if (diagnostics) api->Log("PIE-LIFECYCLE unavailable: automatic wait hook is unavailable");
         return;
     }
     void *update=api->ResolveSymbol("Human_Server::Update");
     if ((uintptr_t)update!=wait_pie_image+0x2e1b20 ||
-        api->GetFieldOffset("Entity_Common","m_forward")!=0x90 ||
-        api->GetFieldOffset("Human_Server","m_lookDirection")!=0x20c ||
-        w_direction<0 || (unsigned)w_direction+sizeof(ContactPoint)>w_action_size) {
-        api->Log("WAIT-FACING unavailable: 116 diagnostic contract mismatch");
+        api->CreateSafeHook(update,wait_facing_update_pre,diagnostics?wait_facing_update_post:NULL,NULL)!=DK2ML_OK ||
+        api->EnableHook(update)!=DK2ML_OK) {
+        api->Log("Wait for Clear: released hold observation hook unavailable");
         return;
     }
-    wait_facing_ready=api->CreateSafeHook(update,wait_facing_update_pre,wait_facing_update_post,NULL)==DK2ML_OK &&
-                      api->EnableHook(update)==DK2ML_OK;
+    if (!diagnostics) return;
+    wait_facing_ready=api->GetFieldOffset("Entity_Common","m_forward")==0x90 &&
+        api->GetFieldOffset("Human_Server","m_lookDirection")==0x20c &&
+        w_direction>=0 && (unsigned)w_direction+sizeof(ContactPoint)<=w_action_size;
     if (wait_facing_ready) {
         wait_aim_observer=wait_facing_orientation;
         wait_aim_release_observer=wait_pie_lifecycle_release;

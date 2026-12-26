@@ -1,6 +1,11 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.40-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.41-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.41-dev
+
+- Preserve pie aim when automatic coordination hands off to a sync waypoint.
+- Report how many automatic orders Alt+V and Shift+Alt+V actually clear. Debug logging records why a hold was skipped.
 
 ## Version 0.5.40-dev
 

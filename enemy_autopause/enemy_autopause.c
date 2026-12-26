@@ -468,9 +468,12 @@ static void frame(const DK2ML_Event *event,void *user) {
             pan_to_contact(client,chosen,found?&spotter:NULL);
         }
     }
-    int cleared=clear_holds_ready?clear_holds_confirm(server):0;
+    unsigned removed=0;
+    int cleared=clear_holds_ready?clear_holds_confirm(server,&removed):0;
     if(cleared) {
-        snprintf(notification,sizeof notification,"%s",cleared==2?"Automatic go-codes cleared":"Automatic Wait for Clear and go-codes cleared");
+        const char *orders=cleared==2?"automatic go-code":"automatic hold";
+        if(removed)snprintf(notification,sizeof notification,"Cleared %u %s%s",removed,orders,removed==1?"":"s");
+        else snprintf(notification,sizeof notification,"No %ss cleared",orders);
         notification_is_contact=false;
         notification_until=GetTickCount64()+2000;
     }
@@ -610,7 +613,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     wait_aim_init();
 #ifdef GAMEPLAY_SUITE_BUILD
     extern bool gameplay_diagnostics_enabled(void);
-    if(gameplay_diagnostics_enabled())wait_facing_init();
+    clear_holds_diagnostics=gameplay_diagnostics_enabled();
+    wait_facing_init(clear_holds_diagnostics);
 #endif
     if(clear_holds_ready) {
         gt_hotkey_init(&clear_hotkey,settings,L"AutoPause",L"ClearHoldsKey",L"ClearHoldsModifiers");

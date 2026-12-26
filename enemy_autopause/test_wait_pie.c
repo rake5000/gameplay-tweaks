@@ -267,6 +267,41 @@ static void test_wait_aim_sync_release(void) {
     wait_aim_orientation_pre(&orientation,NULL);
     assert(!orientation.scratch[0]);
     assert(AT(unsigned,human,WAIT_MOVE_FLAGS)==8);
+    wait_aim_reset();
+    server_time=0;
+    layout(hold,queued,8,10);
+    items[2]=pie;
+    AT(unsigned,hold,w_action+w_flags)=3;
+    // The update sees an already released hold. Native movement pops it before orientation.
+    wait_aim_record_release(human,false);
+    layout(queued,pie,8,10);
+    orientation=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(orientation.scratch[0]);
+    wait_aim_orientation_post(&orientation,NULL);
+
+    layout(pie,NULL,8,10);
+    orientation=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(!orientation.scratch[0]);
+
+    // The original hook may see the hold before the engine inserts sync.
+    wait_aim_reset();
+    layout(hold,pie,8,10);
+    wait_aim_release_post(&release,NULL);
+    assert(!wait_aim_releases[30].barrier);
+    layout(hold,queued,8,10);
+    items[2]=pie;
+    wait_aim_record_release(human,false);
+    assert(wait_aim_releases[30].barrier==queued);
+    wait_aim_reset();
+
+    // A manually changed hold must not arm the fallback.
+    uint32_t hold_id=AT(uint32_t,hold,off_id);
+    InterlockedExchange(&wait_manual_code_edits[hold_id],1);
+    wait_aim_record_release(human,false);
+    assert(!wait_aim_releases[30].hold);
+    InterlockedExchange(&wait_manual_code_edits[hold_id],0);
     puts("automatic coordination aim survives the native sync handoff");
 }
 
@@ -282,6 +317,11 @@ static void fixture_clear_delete(void *owner,void *waypoint) {
         return;
     }
     assert(false);
+}
+
+static void fixture_clear_refuse(void *owner,void *waypoint) {
+    (void)owner;
+    (void)waypoint;
 }
 
 typedef struct {void *head,*next,*owner;} HumanListNode;
@@ -351,11 +391,11 @@ static void test_clear_holds(void) {
     clear_holds_queue(server,false);
     // A different server must not consume or execute a queued request.
     clear_holds_post_poll_115(&server_time+1);
-    assert(!clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==7);
+    assert(!clear_holds_confirm(server,NULL) && AT(int,units[0],w_actions+w_count)==7);
     clear_holds_queue(server,false);
     clear_holds_reset();
     clear_holds_post_poll_115(server);
-    assert(!clear_holds_confirm(server));
+    assert(!clear_holds_confirm(server,NULL));
 
     int stale=wait_creation_tag();
     paused=true;
@@ -369,8 +409,17 @@ static void test_clear_holds(void) {
     assert(wait_create_pre(&create,NULL)==DK2ML_SKIP_ORIGINAL);
     assert(AT(int,action,WAIT_REQUEST_STATE)==0);
 
+    clear_delete_waypoint=fixture_clear_refuse;
     clear_holds_post_poll_115(server);
-    assert(clear_holds_confirm(server) && !clear_holds_confirm(server));
+    unsigned removed;
+    assert(clear_holds_confirm(server,&removed)==1 && removed==0);
+    assert(AT(int,units[0],w_actions+w_count)==7);
+
+    clear_delete_waypoint=fixture_clear_delete;
+    clear_holds_queue(server,false);
+    clear_holds_post_poll_115(server);
+    assert(clear_holds_confirm(server,&removed)==1 && removed==2);
+    assert(!clear_holds_confirm(server,NULL));
     assert(AT(int,units[0],w_actions+w_count)==5);
     const unsigned remaining[]={1,3,4,5,6};
     for(unsigned i=0;i<5;i++)assert(waypoints[0][i]==markers[remaining[i]]);
@@ -387,7 +436,7 @@ static void test_clear_holds(void) {
     AT(int,units[0],w_actions+w_count)=6;
     clear_holds_queue(server,false);
     clear_holds_post_poll_115(server);
-    assert(clear_holds_confirm(server) && AT(int,units[0],w_actions+w_count)==5);
+    assert(clear_holds_confirm(server,NULL) && AT(int,units[0],w_actions+w_count)==5);
     // Restore automatic Wait for Clear and a go-code alongside manual ones.
     AT(int,units[0],w_actions+w_count)=7;
     waypoints[0][5]=markers[0];waypoints[0][6]=markers[2];
@@ -396,12 +445,15 @@ static void test_clear_holds(void) {
     int generation=wait_creation_tag();
     clear_holds_queue(server,true);
     clear_holds_post_poll_115(server);
-    assert(clear_holds_confirm(server)==2 && wait_creation_tag()==generation);
+    assert(clear_holds_confirm(server,NULL)==2 && wait_creation_tag()==generation);
     assert(AT(int,units[0],w_actions+w_count)==6 && waypoints[0][5]==markers[0]);
     assert(AT(int,markers[0],w_action+w_code)==5);
     clear_holds_queue(server,false);
     clear_holds_post_poll_115(server);
-    assert(clear_holds_confirm(server)==1 && AT(int,units[0],w_actions+w_count)==5);
+    assert(clear_holds_confirm(server,NULL)==1 && AT(int,units[0],w_actions+w_count)==5);
+    clear_holds_queue(server,false);
+    clear_holds_post_poll_115(server);
+    assert(clear_holds_confirm(server,&removed)==1 && removed==0);
     puts("automatic-only clear preserves manual and edited holds, including changes back to the original code");
     puts("automatic-only clear checks ownership, pause independence, payload preservation and request cancellation");
 
