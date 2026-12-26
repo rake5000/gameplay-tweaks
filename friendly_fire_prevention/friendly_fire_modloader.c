@@ -657,12 +657,10 @@ static bool resolve_115_helpers(void) {
     };
     for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)
         if(api->ResolveSymbol(symbols[i].name)!=game_image+symbols[i].rva)return false;
-    static const unsigned char ready_head[]={0x48,0x83,0xec,0x08,0x48,0x8b,0x91,0x98,0x13,0x00,0x00,0x48,0x85,0xd2};
     static const unsigned char idle_head[]={0x48,0x89,0x5c,0x24,0x18,0x56,0x48,0x83,0xec,0x40,0x48,0x8b,0x05,0xf7,0x90,0xe4,0x00};
     static const unsigned char idle_call[]={0xe8,0x61,0xec,0xff,0xff};
     static const unsigned char idle_tail[]={0xe9,0xe5,0xac,0xfe,0xff};
-    if(memcmp(game_image+0x2eacb0,ready_head,sizeof ready_head)||
-       memcmp(game_image+0x2c7cf0,idle_head,sizeof idle_head)||
+    if(memcmp(game_image+0x2c7cf0,idle_head,sizeof idle_head)||
        memcmp(game_image+0x2c908a,idle_call,sizeof idle_call)||
        memcmp(game_image+0x2c8076,idle_tail,sizeof idle_tail)||
        api->GetFieldOffset("Human_Server","m_pEquippedItem")!=0x1398||
@@ -737,8 +735,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(!install_radius_instruction()){
         api->Log("FFP: native radius operand changed; refusing to patch");return 4;
     }
-    /* The shared shoot hook MUST NOT check the original 15-byte prologue:
-       Moving Suppression may already be installed by ModLoader here. */
+    /* Let Modloader chain shared entry hooks. Moving Suppression can already
+       hook shooting, and Operator Movement Controls can already hook ReadyAim. */
     if(!hook_at(0x2b5f50,shoot_pre,shoot_post) ||
        !hook_at(0x2c7cf0,idle_pre,idle_post) ||
        !hook_at(0x2eacb0,ready_pre,NULL) ||
