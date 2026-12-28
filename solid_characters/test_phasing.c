@@ -46,8 +46,8 @@ static void test_relative(void) {
     assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,1,false)==1);
     assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0,false)==0);
     assert(phase_step_scale(p(.55f,0),p(.4f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,1,false)==.5);
-    // Two moving troopers can enter or leave the core at half squeeze speed.
-    // Leader priority or escape policy cannot reintroduce a core block.
+    // Two moving troopers can enter the core at half squeeze speed.
+    // With separation disabled the legacy core pass still applies.
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,false,.5,.2,.4,true,1,true)==.2);
     assert(phase_step_scale(p(-.3f,0),p(-.1f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.4,true,1,true)==.2);
     assert(phase_step_scale(p(.1f,0),p(.3f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.6,true,0,true)==.3);
@@ -57,7 +57,20 @@ static void test_relative(void) {
     assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,.2,true));
     assert(phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(1,0),idle,.2,true));
     assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,false,idle,idle,0,true));
-    puts("Solid Characters: relative soft phasing and unchanged hard policy passed.");
+    // Actual outward motion takes priority over the moving-core penalty,
+    // a stale follower role, or a peer's predicted approach.
+    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,true,1,true)==1);
+    // Escape also works with a standing, engaging friendly and no peer prediction.
+    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,false,0,false)==1);
+    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,false,0,false)==1);
+    assert(phase_friendly_separating(p(.1f,0),p(.1f,.1f),p(0,0),true,true,.5));
+    assert(!phase_friendly_separating(p(.1f,0),p(.1f,0),p(0,0),true,true,.5));
+    assert(!phase_friendly_separating(p(.1f,0),p(-.2f,0),p(0,0),true,true,.5));
+    assert(!phase_friendly_separating(p(.1f,0),p(.2f,0),(Position){0,2,0},true,true,.5));
+    assert(!phase_friendly_separating(p(.6f,0),p(.7f,0),p(0,0),true,true,.5));
+    assert(!phase_friendly_separating(p(.1f,0),p(.2f,0),p(0,0),false,true,.5));
+    assert(!phase_friendly_separating(p(.1f,0),p(.2f,0),p(0,0),true,false,.5));
+    puts("Solid Characters: relative phasing, hard contacts and friendly separation passed.");
 }
 int main(void) {
     test_relative();

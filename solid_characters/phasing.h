@@ -36,6 +36,14 @@ static inline bool phase_separating(Position a,Position b,Position other) {
     double rx=(double)a.x-other.x,rz=(double)a.z-other.z;
     return isfinite(dx)&&isfinite(dz)&&isfinite(rx)&&isfinite(rz)&&dx*rx+dz*rz>=0;
 }
+/* Test against the peer's current position so recovery never depends on
+   the peer's predicted step actually happening. */
+static inline bool phase_friendly_separating(Position a,Position b,Position other,
+                                             bool friendly,bool allow_escape,double outer) {
+    return friendly&&allow_escape&&phase_contact(a,a,other,outer)&&
+           distance_xz(a,b)>=1e-8&&phase_separating(a,b,other);
+}
+
 static inline bool phase_engagement_blocks(bool protect,PhaseAim own,PhaseAim their,
                                            Position a,Position b) {
     PhaseAim aim=own.active?own:their;
@@ -90,6 +98,7 @@ static inline double phase_step_scale(Position a,Position b,Position other,
         bool friendly,bool protect,PhaseAim own,PhaseAim their,int priority,bool allow_escape,
         double outer,double core,double configured,bool peer_valid,double relative_fraction,
         bool moving_troopers) {
+    if(phase_friendly_separating(a,b,other,friendly,allow_escape,outer))return 1;
     if(phase_core_pass(a,b,other,friendly,protect,own,their,core,moving_troopers))
         return configured*.5;
     PhaseResult old=phase_evaluate(a,b,other,friendly,protect,own,their,priority,allow_escape,outer,core);

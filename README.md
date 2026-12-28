@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.43. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.44-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.44-dev
+
+- Overlapping friendlies can pull apart at normal speed when Allow separation is enabled.
 
 ## Version 0.5.43
 

@@ -105,6 +105,7 @@ static PhaseResult phase_pair(const unsigned char *self,const unsigned char *oth
     double outer=body_distance(),core=2.0*friendly_core_radius;
     if(!self||!other||self==other||!phase_contact(start,end,origin,outer))return PHASE_NORMAL;
     PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,true);
+    if(phase_friendly_separating(start,end,origin,p.friendly,escape,outer))return PHASE_NORMAL;
     bool moving=phase_core_pair_moving(self,other,start,end,origin,p.friendly,core);
     if(phase_core_pass(start,end,origin,p.friendly,protect_engaging,p.own,p.their,core,moving))
         return PHASE_SLOW;
