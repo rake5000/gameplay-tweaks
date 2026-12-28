@@ -10,7 +10,7 @@
 enum { GT_CTRL=1, GT_SHIFT=2, GT_ALT=4, GT_DISABLED=8 };
 typedef struct GT_Hotkey {
     int key, modifiers, default_key, default_modifiers;
-    bool was_down, capturing, capture_down[256];
+    bool was_down, capturing, conflict, capture_down[256];
     unsigned frame_serial, draw_serial;
     const DK2ML_API *ui_api;
     const wchar_t *file, *section, *key_name, *modifier_name;
@@ -18,6 +18,8 @@ typedef struct GT_Hotkey {
 #ifdef GT_CAPTURE_BRIDGE
 #include "../enemy_autopause/sdk/include/rake_hotkey_capture.h"
 extern GT_Hotkey *gt_active_capture;
+void gt_register_capture_binding(GT_Hotkey *h);
+bool gt_capture_conflicts(const GT_Hotkey *h,int key,int modifiers);
 #endif
 static inline bool gt_valid_key(int key) {
     return (key==VK_MBUTTON || key==VK_XBUTTON1 || key==VK_XBUTTON2 ||
@@ -86,7 +88,11 @@ static inline bool gt_hotkey_add_options(const DK2ML_API *api,GT_Hotkey *h,
     option.type=DK2ML_OPTION_CHOICE;option.label=mods_label;
     option.tooltip="Select Disabled to disable this hotkey.";
     option.value=&h->modifiers;option.choices=modifiers;option.choiceCount=9;
-    return api->AddOption(&option)==DK2ML_OK;
+    if(api->AddOption(&option)!=DK2ML_OK)return false;
+#ifdef GT_CAPTURE_BRIDGE
+    gt_register_capture_binding(h);
+#endif
+    return true;
 }
 static inline bool gt_hotkey_edge(GT_Hotkey *h,bool down,int modifiers,bool win,bool focused,bool menu) {
     bool edge=down&&!h->was_down;h->was_down=down;
@@ -137,7 +143,7 @@ static inline void gt_capture_begin(GT_Hotkey *h) {
     if(gt_active_capture&&gt_active_capture!=h)gt_active_capture->capturing=false;
     gt_active_capture=h;
 #endif
-    h->capturing=true;h->draw_serial=h->frame_serial;
+    h->capturing=true;h->conflict=false;h->draw_serial=h->frame_serial;
     for(int key=0;key<256;key++)h->capture_down[key]=(GetAsyncKeyState(key)&0x8000)!=0;
 }
 static inline bool gt_capture_key(GT_Hotkey *h,int key,int modifiers,bool win) {
@@ -145,6 +151,9 @@ static inline bool gt_capture_key(GT_Hotkey *h,int key,int modifiers,bool win) {
     if(key==VK_ESCAPE){h->capturing=false;return true;}
     if(win)return false;
     if(!gt_valid_key(key)||modifiers<0||modifiers>=GT_DISABLED)return false;
+#ifdef GT_CAPTURE_BRIDGE
+    if(gt_capture_conflicts(h,key,modifiers)){h->conflict=true;return true;}
+#endif
     h->key=key;h->modifiers=modifiers;
     gt_hotkey_changed(NULL,h);
     return true;
@@ -199,7 +208,10 @@ static inline void gt_draw_binding_at(GT_Hotkey *h,const char *label,const char 
         if(h->capturing)h->capturing=false;
         else if(h->ui_api->IsGameFocused()&&h->ui_api->IsGameMenuOpen())gt_capture_begin(h);
     }
-    if(h->capturing)gt_text("Press a key with optional Ctrl/Shift/Alt. Esc cancels; Clear unbinds.");
+    if(h->capturing){
+        if(h->conflict)gt_text("That shortcut is already assigned in RGO.");
+        gt_text("Press a key with optional Ctrl/Shift/Alt. Esc cancels; Clear unbinds.");
+    }
 }
 
 static inline void gt_draw_binding(GT_Hotkey *h,const char *label,const char *id) {

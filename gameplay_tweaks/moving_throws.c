@@ -11,6 +11,22 @@
 #include "hotkeys.h"
 /* Defined here so the standalone moving-throws regression also links. */
 GT_Hotkey *gt_active_capture;
+static GT_Hotkey *registered_bindings[16];
+static unsigned binding_count;
+
+void gt_register_capture_binding(GT_Hotkey *binding){
+    if(binding_count<sizeof registered_bindings/sizeof registered_bindings[0])
+        registered_bindings[binding_count++]=binding;
+}
+
+bool gt_capture_conflicts(const GT_Hotkey *binding,int key,int modifiers){
+    for(unsigned i=0;i<binding_count;i++){
+        const GT_Hotkey *other=registered_bindings[i];
+        if(other!=binding&&other->key==key&&other->modifiers==modifiers)return true;
+    }
+    return false;
+}
+
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
 #include "smart_throws.h"
 

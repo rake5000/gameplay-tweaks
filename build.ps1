@@ -21,7 +21,7 @@ $sources=@(
  'suppression_moving_research/native_115_bridge.s'
 ) | ForEach-Object {Join-Path $root $_}
 Invoke-Zig (@('cc','-shared','-target','x86_64-windows-gnu','-O2','-Wall','-Wextra','-Werror')+
- $sources+@('-o',(Join-Path $build 'Rake5000GameplayTweaks.dll'),'-luser32','-lwinmm','-lgdi32'))
+ $sources+@('-o',(Join-Path $build 'Rake5000GameplayTweaks.dll'),'-luser32','-lwinmm','-lgdi32','-lcomctl32'))
 
 function Invoke-SuiteTest {
     param([string]$Name,[string[]]$Sources,[string[]]$Libraries=@(),[switch]$AllowWarnings)
@@ -49,4 +49,10 @@ if($RunTests){
         'hvt_control/native_owner_fixture.s','hvt_control/native_hold_fixture.s','hvt_control/native_path_capacity_fixture.s',
         'hvt_control/native_surrender_fixture.s','hvt_control/native_rescue_fixture.s') @('-luser32')
     Invoke-SuiteTest 'test_ffp' @('friendly_fire_prevention/tests/test_glue.c') -AllowWarnings
+}
+
+$settingsIcons=Join-Path $build 'package/textures/gui'
+New-Item -ItemType Directory -Force -Path $settingsIcons | Out-Null
+foreach ($state in 'normal','hover') {
+    Copy-Item -LiteralPath (Join-Path $root "package/textures/gui/rgo_settings_$state.tga") -Destination $settingsIcons -Force
 }

@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.46-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.47-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.47-dev
+
+- Open **RGO** in the mission pause menu to configure the overhaul. The same saved settings are available in Modloader.
 
 ## Version 0.5.46-dev
 
