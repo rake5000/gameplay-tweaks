@@ -66,12 +66,9 @@ static PhaseAim phase_aim(const unsigned char *h,Position origin) {
 }
 typedef struct { bool friendly; PhaseAim own,their; int priority; } PhasePairPolicy;
 static PhasePairPolicy phase_pair_policy(const unsigned char *self,const unsigned char *other,
-        Position start,Position end,Position origin,bool stationary_contact) {
-    PhasePairPolicy p={0};
-    p.friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
+        Position start,Position origin,bool friendly,int priority) {
+    PhasePairPolicy p={.friendly=friendly,.priority=priority};
     if(p.friendly&&protect_engaging){p.own=phase_aim(self,start);if(!p.own.active)p.their=phase_aim(other,origin);}
-    // Preserve the original priority tracking boundary.
-    if(p.friendly&&stationary_contact)p.priority=priority_for(self,other,start,end,origin);
     return p;
 }
 static bool phase_predict_actor(const unsigned char *wp,Position start,int dt,float budget,Position *end) {
@@ -83,6 +80,50 @@ static bool phase_predict_actor(const unsigned char *wp,Position start,int dt,fl
     const unsigned char *param_data=pointer_at(params,list_offset);
     return count>0&&param_count>=count&&phase_predict(start,locations,param_data,count,index,wait,dt,budget,end);
 }
+static TrafficRoute phase_traffic_route(const unsigned char *human,Position origin) {
+    TrafficRoute route={.point={origin},.count=1};
+    int type;
+    memcpy(&type,human+human_type_offset,4);
+    if(type!=trooper_kind||phase_cmd_is_standing(human))return route;
+    memcpy(&route.speed,human+PH_MOVE_SPEED,4);
+    if(!isfinite(route.speed)||route.speed<=0)return route;
+    for(unsigned i=1;i<TRAFFIC_SAMPLES;i++) {
+        Position sample;
+        if(!phase_predict_actor(human+waypoints_offset,origin,0,(float)(i*traffic_sample_spacing),&sample)||
+           distance_xz(route.point[i-1],sample)<1e-5)break;
+        route.point[route.count++]=sample;
+    }
+    return route;
+}
+
+static double phase_traffic_reach(void) {
+    return 2*(TRAFFIC_SAMPLES-1)*traffic_sample_spacing+.22;
+}
+
+static int phase_traffic_priority(const unsigned char *self,const unsigned char *other,
+                                  Position start,Position origin,Position *merge) {
+    if(!leader_priority||!phase_cmd_is_standing||!server_slot||!*server_slot||
+       distance_xz(start,origin)>phase_traffic_reach()||fabs(start.y-origin.y)>.8)return 0;
+    unsigned a_owner,b_owner,aid,bid;
+    memcpy(&a_owner,self+owner_mask_offset,4);memcpy(&b_owner,other+owner_mask_offset,4);
+    if(!(a_owner&b_owner))return 0;
+    memcpy(&aid,self+id_offset,4);memcpy(&bid,other+id_offset,4);
+    // Canonical identity makes both movement and collision callbacks share one decision.
+    bool first=aid<bid||(aid==bid&&(uintptr_t)self<(uintptr_t)other);
+    const unsigned char *a=first?self:other,*b=first?other:self;
+    unsigned low=first?aid:bid,high=first?bid:aid;
+    Position pa=first?start:origin,pb=first?origin:start;
+    TrafficPair *pair=&traffic_pairs[(low*131u+high)%1024];
+    if(pair->a!=(uintptr_t)a||pair->b!=(uintptr_t)b||pair->aid!=low||pair->bid!=high)
+        *pair=(TrafficPair){.a=(uintptr_t)a,.b=(uintptr_t)b,.aid=low,.bid=high};
+    TrafficRoute routes[]={phase_traffic_route(a,pa),phase_traffic_route(b,pb)};
+    int now;
+    memcpy(&now,(const unsigned char *)*server_slot+game_time_offset,4);
+    int role=traffic_priority(&pair->hold,routes,body_distance(),now);
+    *merge=pair->hold.merge;
+    return first?role:-role;
+}
+
 /* A movement sweep proves the caller requested a step. For its peer use
    the same command-standing gate as UpdateWaypointsMove, not IsMoving:
    a collision can report no motion while a move command is still active.
@@ -104,8 +145,14 @@ static PhaseResult phase_pair(const unsigned char *self,const unsigned char *oth
                               Position start,Position end,Position origin) {
     double outer=body_distance(),core=2.0*friendly_core_radius;
     if(!self||!other||self==other||!phase_contact(start,end,origin,outer))return PHASE_NORMAL;
-    PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,true);
-    if(phase_friendly_separating(start,end,origin,p.friendly,escape,outer))return PHASE_NORMAL;
+    bool friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
+    Position merge={0};
+    int priority=friendly?phase_traffic_priority(self,other,start,origin,&merge):0;
+    PhasePairPolicy p=phase_pair_policy(self,other,start,origin,friendly,priority);
+    if(phase_friendly_separating(start,end,origin,p.friendly,escape,outer)||
+       phase_leader_pass(start,end,p.friendly,protect_engaging,p.own,p.their,p.priority))
+        return PHASE_NORMAL;
+    if(traffic_yields(priority,start,end,origin,merge,outer))return PHASE_BLOCKED;
     bool moving=phase_core_pair_moving(self,other,start,end,origin,p.friendly,core);
     if(phase_core_pass(start,end,origin,p.friendly,protect_engaging,p.own,p.their,core,moving))
         return PHASE_SLOW;
@@ -158,13 +205,24 @@ static int phase_budget_pre(DK2ML_Regs *r,void *user) {
         float peer_budget=0;
         bool peer_valid=phase_peer_budget(other,dt,&peer_budget);
         double candidate_reach=reach+(peer_valid?peer_budget:0);
-        if(fabs((double)origin.x-start.x)>candidate_reach||fabs((double)origin.z-start.z)>candidate_reach)continue;
+        double scan_reach=leader_priority?fmax(candidate_reach,phase_traffic_reach()):candidate_reach;
+        double dx=fabs((double)origin.x-start.x),dz=fabs((double)origin.z-start.z);
+        if(dx>scan_reach||dz>scan_reach)continue;
+        bool friendly=phase_friendly_actor(self)&&phase_friendly_actor(other);
+        Position merge={0};
+        int priority=friendly?phase_traffic_priority(self,other,start,origin,&merge):0;
+        if(priority<0&&!phase_friendly_separating(start,end,origin,friendly,escape,outer)&&
+           traffic_yields(priority,start,end,origin,merge,outer)) {
+            scale=0;
+            break;
+        }
+        if(dx>candidate_reach||dz>candidate_reach)continue;
         bool stationary_contact=phase_contact(start,end,origin,outer);
         Position peer_end=origin;
         if(peer_valid)peer_valid=phase_peer_end(other,origin,dt,peer_budget,&peer_end);
         double fraction=peer_valid?phase_relative_fraction(start,end,origin,peer_end,outer):0;
         if(!stationary_contact&&fraction<=0)continue;
-        PhasePairPolicy p=phase_pair_policy(self,other,start,end,origin,stationary_contact);
+        PhasePairPolicy p=phase_pair_policy(self,other,start,origin,friendly,priority);
         double core=2.0*friendly_core_radius;
         bool moving=phase_core_pair_moving(self,other,start,end,origin,p.friendly,core);
         double pair_scale=phase_step_scale(start,end,origin,p.friendly,protect_engaging,p.own,p.their,

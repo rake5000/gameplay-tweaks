@@ -1,4 +1,4 @@
-#include "phasing.h"
+#include "traffic.h"
 #include <assert.h>
 #include <stdio.h>
 static Position p(float x,float z){return (Position){x,0,z};}
@@ -44,13 +44,14 @@ static void test_relative(void) {
     assert(phase_step_scale(p(0,0),p(.2f,0),p(.3f,0),true,true,idle,idle,0,true,.5,.2,.5,true,0,false)==0);
     assert(phase_step_scale(p(0,0),p(.1f,0),p(.4f,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,0,false)==0);
     assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,1,false)==1);
-    assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0,false)==0);
+    assert(phase_step_scale(p(.4f,0),p(.2f,0),p(0,0),true,true,idle,idle,1,true,.5,.3,.5,true,0,false)==1);
     assert(phase_step_scale(p(.55f,0),p(.4f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,true,1,false)==.5);
     // Two moving troopers can enter the core at half squeeze speed.
-    // With separation disabled the legacy core pass still applies.
+    // The chosen leader bypasses the yielding actor's squeeze. The
+    // normal core pass still applies when neither actor has priority.
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,false,.5,.2,.4,true,1,true)==.2);
-    assert(phase_step_scale(p(-.3f,0),p(-.1f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.4,true,1,true)==.2);
-    assert(phase_step_scale(p(.1f,0),p(.3f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.6,true,0,true)==.3);
+    assert(phase_step_scale(p(-.3f,0),p(-.1f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.4,true,1,true)==1);
+    assert(phase_step_scale(p(.1f,0),p(.3f,0),p(0,0),true,true,idle,idle,-1,false,.5,.2,.6,true,0,true)==.3);
     assert(phase_step_scale(p(.4f,0),p(.3f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.4,true,1,false)==0);
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),false,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
@@ -72,8 +73,66 @@ static void test_relative(void) {
     assert(!phase_friendly_separating(p(.1f,0),p(.2f,0),p(0,0),true,false,.5));
     puts("Solid Characters: relative phasing, hard contacts and friendly separation passed.");
 }
+static void test_traffic(void) {
+    TrafficRoute routes[2]={
+        {.point={{-.36f,0,-.36f},{-.18f,0,-.18f},{0,0,0},{0,0,.18f},{-.18f,0,.36f}},.count=5,.speed=1},
+        {.point={{.36f,0,-.36f},{.18f,0,-.18f},{0,0,0},{0,0,.18f},{.18f,0,.36f}},.count=5,.speed=2},
+    };
+    TrafficHold hold={0};
+    Position merge;
+    double remaining[2];
+    assert(traffic_find_merge(routes,.5,&merge,remaining));
+    assert(fabs(remaining[0]-remaining[1])<.001);
+    assert(traffic_priority(&hold,routes,.5,100)==-1);
+    // Keep the leader through the exit turn even if the other becomes faster.
+    routes[0].speed=3;
+    routes[1].point[0]=p(.1f,.19f);
+    routes[1].point[1]=p(.2f,.34f);
+    assert(traffic_priority(&hold,routes,.5,150)==-1);
+    assert(traffic_priority(&hold,routes,.5,450)==-1);
+    assert(traffic_priority(&hold,routes,.5,950)==0);
+    assert(traffic_priority(&hold,routes,.5,970)==0);
+    // A leader who stops or waits is no longer eligible.
+    routes[1].count=1;
+    assert(traffic_priority(&hold,routes,.5,980)==0&&hold.role==0);
+
+    const double ahead[]={.2,.35},level[]={.3,.3};
+    hold=(TrafficHold){.arrived={true,true},.arrival={100,50}};
+    routes[0].speed=1;routes[1].speed=2;
+    assert(traffic_choose_leader(routes,ahead,&hold)==1);
+    assert(traffic_choose_leader(routes,level,&hold)==-1);
+    routes[0].speed=routes[1].speed;
+    assert(traffic_choose_leader(routes,level,&hold)==-1);
+    hold.arrival[0]=hold.arrival[1];
+    assert(traffic_choose_leader(routes,level,&hold)==1);
+
+    // Reaching the merge first is tracked before the second trooper arrives.
+    hold=(TrafficHold){0};
+    routes[0]=(TrafficRoute){.point={{0,0,-1.26f},{0,0,-1.06f},{0,0,-.86f},{0,0,-.66f},{0,0,-.46f},{0,0,-.26f},{0,0,-.06f}},.count=7,.speed=1};
+    routes[1]=(TrafficRoute){.point={{.3f,0,-.42f},{.15f,0,-.24f},{0,0,-.06f},{0,0,.12f}},.count=4,.speed=1};
+    assert(traffic_priority(&hold,routes,.5,100)==0&&hold.arrived[1]&&!hold.arrived[0]);
+    routes[0]=routes[1];
+    assert(traffic_priority(&hold,routes,.5,120)==-1);
+    // The cleared leader releases the pair and cannot reacquire it from a divergent exit.
+    hold.entered=true;
+    routes[1]=(TrafficRoute){.point={{0,0,1},{0,0,1.18f}},.count=2,.speed=1};
+    assert(traffic_priority(&hold,routes,.5,160)==0&&hold.role==0);
+
+    // Head-on paths are outside the leader rule.
+    routes[0]=(TrafficRoute){.point={{-.18f,0,0},{0,0,0},{.18f,0,0}},.count=3,.speed=1};
+    routes[1]=(TrafficRoute){.point={{.18f,0,0},{0,0,0},{-.18f,0,0}},.count=3,.speed=1};
+    assert(traffic_priority(&hold,routes,.5,100)==0);
+    // Yield before overlap at a shared merge and allow steps out of overlap.
+    assert(traffic_yields(-1,p(0,-.45f),p(0,-.3f),p(0,.35f),p(0,0),.5));
+    assert(!traffic_yields(1,p(0,-.45f),p(0,-.3f),p(0,.35f),p(0,0),.5));
+    assert(!traffic_yields(-1,p(0,-.2f),p(0,-.35f),p(0,0),p(0,0),.5));
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,1,true,.5,.2,.5,true,1,true)==0);
+    puts("Solid Characters: leader election, turn retention and yield passed.");
+}
+
 int main(void) {
     test_relative();
+    test_traffic();
     assert(fabsf(phase_radius(.273f)-.25f)<.001f);
     assert(fabsf(phase_core(.37f,.25f)-.25f)<.001f);
     assert(phase_core(-1,.25f)==0);
@@ -109,9 +168,6 @@ int main(void) {
     assert(phase_predict(p(0,0),points,params,3,0,0,16,1.5f,&end)&&end.x==1&&end.z==0);
     assert(phase_predict(p(0,0),points,params,3,0,100,16,1.5f,&end)&&end.x==0&&end.z==0);
     assert(!phase_predict(p(0,0),points,params,3,-1,0,16,1.5f,&end));
-    /* Existing queue and swept geometry contracts remain callable. */
-    TrafficHold hold={0};
-    assert(traffic_priority(&hold,p(0,0),p(.4f,0),1,0,1,0,1)==-1);
     puts("Solid Characters: radii, full/soft contact, engagement, independent retreat, core, separation, leader and path prediction passed.");
     return 0;
 }

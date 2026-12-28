@@ -8,6 +8,7 @@
 #include "sliding.h"
 #include "../gameplay_tweaks/waypoint_movement.h"
 #include "phasing.h"
+#include "traffic.h"
 #include "../gameplay_tweaks/hotkeys.h"
 #include "../enemy_autopause/sdk/include/rake_settings_api.h"
 #include "../enemy_autopause/sdk/include/rake_settings_heading.h"
@@ -38,60 +39,6 @@ static wchar_t settings[MAX_PATH];
 static void *pointer_at(const void *p,int offset) {void *v;memcpy(&v,(const char *)p+offset,sizeof v);return v;}
 typedef struct {uintptr_t a,b;unsigned aid,bid;TrafficHold hold;} TrafficPair;
 static TrafficPair traffic_pairs[1024];
-static bool path_heading(const unsigned char *human,Position origin,double *x,double *z) {
-    const unsigned char *wp=human+waypoints_offset,*points=wp+points_offset;
-    int index,count;memcpy(&index,wp+index_offset,4);memcpy(&count,points+count_offset,4);
-    const Position *locations=pointer_at(points,list_offset);
-    if(!locations||index<0||index>=count)return false;
-    bool found=false;
-    for(int i=index;i<count&&i<index+16;i++) {
-        *x=(double)locations[i].x-origin.x;*z=(double)locations[i].z-origin.z;
-        if(hypot(*x,*z)>.01)found=true;
-        if(hypot(*x,*z)>=.30)return true;
-    }
-    return found;
-}
-// +1: this moving teammate leads; -1: it follows. Never give rear priority
-// over another owner/faction, a stationary person, or opposing traffic.
-static int priority_for(const unsigned char *self,const unsigned char *other,Position start,Position end,Position other_pos) {
-    if(!leader_priority||owner_mask_offset<0||!self||!other||!server_slot||!*server_slot)return 0;
-    unsigned a_owner,b_owner,aid,bid;
-    memcpy(&a_owner,self+owner_mask_offset,4);memcpy(&b_owner,other+owner_mask_offset,4);
-    if(!(a_owner&b_owner))return 0;
-    // Use local requested motion for the caller. The other trooper need
-    // not have an active route: a rear waiting person must not pin the front man.
-    double ax=(double)end.x-start.x,az=(double)end.z-start.z,bx=0,bz=0;
-    if(hypot(ax,az)<.00001&&!path_heading(self,start,&ax,&az)){ax=0;az=0;}
-    if(!path_heading(other,other_pos,&bx,&bz)){bx=0;bz=0;}
-    if(hypot(ax,az)<.00001&&hypot(bx,bz)<.00001)return 0;
-    memcpy(&aid,self+id_offset,4);memcpy(&bid,other+id_offset,4);
-    // Canonical identity means both callback orders share one decision.
-    bool first=aid<bid||(aid==bid&&(uintptr_t)self<(uintptr_t)other);
-    const unsigned char *a=first?self:other,*b=first?other:self;
-    unsigned low=first?aid:bid,high=first?bid:aid;
-    Position pa=first?start:other_pos,pb=first?other_pos:start;
-    double adx=first?ax:bx,adz=first?az:bz,bdx=first?bx:ax,bdz=first?bz:az;
-    TrafficPair *pair=&traffic_pairs[(low*131u+high)%1024];
-    if(pair->a!=(uintptr_t)a||pair->b!=(uintptr_t)b||pair->aid!=low||pair->bid!=high)
-        *pair=(TrafficPair){.a=(uintptr_t)a,.b=(uintptr_t)b,.aid=low,.bid=high};
-    int now;memcpy(&now,(const unsigned char *)*server_slot+game_time_offset,4);
-    int role=traffic_priority(&pair->hold,pa,pb,adx,adz,bdx,bdz,now);
-    if(!role&&distance_xz(pa,pb)<=body_distance()+.10) {
-        double al=hypot(adx,adz),bl=hypot(bdx,bdz);
-        double ux=(al>.00001?adx/al:0)+(bl>.00001?bdx/bl:0);
-        double uz=(al>.00001?adz/al:0)+(bl>.00001?bdz/bl:0),ul=hypot(ux,uz);
-        bool opposing=al>.00001&&bl>.00001&&(adx*bdx+adz*bdz)/(al*bl)<0;
-        if(ul>.0001&&!opposing) {
-            ux/=ul;uz/=ul;
-            double along=(pb.x-pa.x)*ux+(pb.z-pa.z)*uz;
-            if(fabs(along)<.08) {
-                role=1;
-                pair->hold=(TrafficHold){.role=role,.last_time=now,.axis_x=ux,.axis_z=uz};
-            }
-        }
-    }
-    return first?role:-role;
-}
 #include "phasing_native.h"
 static void changed(const DK2ML_Option *,void *);
 static void toggle_solid(void) {enabled=!enabled;memset(traffic_pairs,0,sizeof traffic_pairs);}
@@ -254,7 +201,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.tooltip="Reduce unrealistic character overlap while allowing characters to squeeze past each other.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.label="Leader priority through turns";option.tooltip="Give leading troopers movement priority so teammates following behind do not obstruct them when moving around corners.";option.value=&leader_priority;
+    option.label="Leader priority through turns";option.tooltip="When routes merge, the trooper ahead passes first. Speed and arrival order break ties. The other trooper yields through the turn.";option.value=&leader_priority;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     option.label="Allow characters to move apart";
     option.tooltip="Allow overlapping characters to move apart to prevent them from getting stuck.";

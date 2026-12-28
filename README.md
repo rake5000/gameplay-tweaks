@@ -1,6 +1,11 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.44-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.45-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.45-dev
+
+- When two teammates converge on the same passage, the one ahead goes first. Speed and arrival order break ties.
+- The leader keeps moving at full speed past the yielding teammate, including through turns.
 
 ## Version 0.5.44-dev
 
