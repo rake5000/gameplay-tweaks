@@ -201,7 +201,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     option.tooltip="Reduce unrealistic character overlap while allowing characters to squeeze past each other.";
     option.value=&enabled;option.onChange=changed;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
-    option.label="Leader priority through turns";option.tooltip="When routes merge, the trooper ahead passes first. Speed and arrival order break ties. The other trooper yields through the turn.";option.value=&leader_priority;
+    option.label="Leader priority through turns";option.tooltip="When routes merge, the trooper ahead passes first. Speed and arrival order break ties. The other trooper keeps moving at squeeze speed until the overlap clears.";option.value=&leader_priority;
     if(api->AddOption(&option)!=DK2ML_OK)return 3;
     option.label="Allow characters to move apart";
     option.tooltip="Allow overlapping characters to move apart to prevent them from getting stuck.";

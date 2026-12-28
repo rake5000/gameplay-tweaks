@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.45-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.46-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 0.5.46-dev
+
+- Followers keep moving at squeeze speed while their leader pulls ahead through a turn.
 
 ## Version 0.5.45-dev
 

@@ -53,17 +53,17 @@ static void test_relative(void) {
     assert(phase_step_scale(p(-.3f,0),p(-.1f,0),p(0,0),true,true,idle,idle,1,false,.5,.2,.4,true,1,true)==1);
     assert(phase_step_scale(p(.1f,0),p(.3f,0),p(0,0),true,true,idle,idle,-1,false,.5,.2,.6,true,0,true)==.3);
     assert(phase_step_scale(p(.4f,0),p(.3f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
-    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.4,true,1,false)==0);
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.4,true,1,false)==0);
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),false,true,idle,idle,0,true,.5,.2,.4,true,1,true)==.4);
     assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,.2,true));
     assert(phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(1,0),idle,.2,true));
     assert(!phase_core_pass(p(.3f,0),p(.1f,0),p(0,0),true,false,idle,idle,0,true));
-    // Actual outward motion takes priority over the moving-core penalty,
-    // a stale follower role, or a peer's predicted approach.
-    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,true,1,true)==1);
+    // Without a leader assignment, actual outward motion takes priority
+    // over the moving-core penalty or a peer's predicted approach.
+    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.5,true,1,true)==1);
     // Escape also works with a standing, engaging friendly and no peer prediction.
     assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,aim(1,0),idle,0,true,.5,.2,.5,false,0,false)==1);
-    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,false,0,false)==1);
+    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,0,true,.5,.2,.5,false,0,false)==1);
     assert(phase_friendly_separating(p(.1f,0),p(.1f,.1f),p(0,0),true,true,.5));
     assert(!phase_friendly_separating(p(.1f,0),p(.1f,0),p(0,0),true,true,.5));
     assert(!phase_friendly_separating(p(.1f,0),p(-.2f,0),p(0,0),true,true,.5));
@@ -122,12 +122,15 @@ static void test_traffic(void) {
     routes[0]=(TrafficRoute){.point={{-.18f,0,0},{0,0,0},{.18f,0,0}},.count=3,.speed=1};
     routes[1]=(TrafficRoute){.point={{.18f,0,0},{0,0,0},{-.18f,0,0}},.count=3,.speed=1};
     assert(traffic_priority(&hold,routes,.5,100)==0);
-    // Yield before overlap at a shared merge and allow steps out of overlap.
-    assert(traffic_yields(-1,p(0,-.45f),p(0,-.3f),p(0,.35f),p(0,0),.5));
-    assert(!traffic_yields(1,p(0,-.45f),p(0,-.3f),p(0,.35f),p(0,0),.5));
-    assert(!traffic_yields(-1,p(0,-.2f),p(0,-.35f),p(0,0),p(0,0),.5));
+    // The pair moves at different speeds through core and soft contact.
+    // The follower's speed returns to normal outside contact.
+    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,idle,idle,1,true,.5,.2,.5,true,0,true)==1);
+    assert(phase_step_scale(p(.1f,0),p(.15f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,true,0,true)==.25);
+    assert(phase_step_scale(p(.4f,0),p(.45f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,true,0,true)==.5);
+    assert(phase_step_scale(p(.55f,0),p(.6f,0),p(0,0),true,true,idle,idle,-1,true,.5,.2,.5,true,0,true)==1);
     assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,1,true,.5,.2,.5,true,1,true)==0);
-    puts("Solid Characters: leader election, turn retention and yield passed.");
+    assert(phase_step_scale(p(.3f,0),p(.1f,0),p(0,0),true,true,aim(-1,0),idle,-1,true,.5,.2,.5,true,1,true)==0);
+    puts("Solid Characters: leader election, turn retention and follower squeeze passed.");
 }
 
 int main(void) {

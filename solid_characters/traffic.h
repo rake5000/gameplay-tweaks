@@ -143,12 +143,3 @@ static int traffic_priority(TrafficHold *hold,const TrafficRoute routes[2],doubl
     hold->entered=distance_xz(hold->progress,merge)<outer*.65;
     return hold->role;
 }
-
-static bool traffic_yields(int role,Position start,Position end,Position leader,
-                           Position merge,double outer) {
-    if(role>=0||distance_xz(start,end)<1e-8)return false;
-    bool overlap=phase_contact(start,start,leader,outer);
-    if(overlap&&phase_separating(start,end,leader))return false;
-    return phase_contact(start,end,leader,outer)||
-           (!phase_separating(start,end,merge)&&phase_contact(start,end,merge,outer*.65));
-}

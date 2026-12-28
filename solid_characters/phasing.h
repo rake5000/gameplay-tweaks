@@ -94,17 +94,24 @@ static inline double phase_relative_fraction(Position a,Position b,Position othe
     if(sx*sx+sz*sz>=rr)return 0;
     return fmax(0,fmin(1,(dx*ax+dz*az)/aa));
 }
-static inline bool phase_leader_pass(Position a,Position b,bool friendly,
+static inline bool phase_priority_pass(Position a,Position b,bool friendly,
         bool protect,PhaseAim own,PhaseAim their,int priority) {
-    return friendly&&priority>0&&!phase_engagement_blocks(protect,own,their,a,b);
+    return friendly&&priority!=0&&!phase_engagement_blocks(protect,own,their,a,b);
 }
 
 static inline double phase_step_scale(Position a,Position b,Position other,
         bool friendly,bool protect,PhaseAim own,PhaseAim their,int priority,bool allow_escape,
         double outer,double core,double configured,bool peer_valid,double relative_fraction,
         bool moving_troopers) {
-    if(phase_friendly_separating(a,b,other,friendly,allow_escape,outer)||
-       phase_leader_pass(a,b,friendly,protect,own,their,priority))return 1;
+    if(phase_priority_pass(a,b,friendly,protect,own,their,priority)) {
+        if(priority>0)return 1;
+        // The follower keeps moving but gives the leader room to pull ahead.
+        // Shared velocity does not cancel the squeeze while they overlap.
+        if(phase_contact(a,b,other,core))return configured*.5;
+        if(phase_contact(a,b,other,outer)||relative_fraction>0)return configured;
+        return 1;
+    }
+    if(phase_friendly_separating(a,b,other,friendly,allow_escape,outer))return 1;
     if(phase_core_pass(a,b,other,friendly,protect,own,their,core,moving_troopers))
         return configured*.5;
     PhaseResult old=phase_evaluate(a,b,other,friendly,protect,own,their,priority,allow_escape,outer,core);
