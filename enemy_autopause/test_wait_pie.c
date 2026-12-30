@@ -567,6 +567,41 @@ static void test_active_suppression_rejects_automatic_holds(void) {
     puts("active suppression rejects automatic waits and coordination go-codes");
 }
 
+static unsigned pin_notifications;
+static void record_pin(void *owner,void *waypoint,unsigned target_id) {
+    assert(owner==human && waypoint==pie && target_id==81);
+    ++pin_notifications;
+}
+
+static void test_player_pin_notification(void) {
+    gameplay_contact_set_pie_created(record_pin);
+    _Alignas(8) unsigned char action[0x54]={0};
+    AT(int,action,w_atype)=6;
+    AT(unsigned,action,4)=81;
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)action;
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    wait_create_post(&create,NULL);
+    assert(pin_notifications==0); // Native creation failed.
+
+    create.rax=(uintptr_t)pie;
+    wait_create_post(&create,NULL);
+    assert(pin_notifications==1);
+
+    create.r9=1; // Branch creation.
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    wait_create_post(&create,NULL);
+    assert(pin_notifications==1);
+
+    create.r9=0;
+    --stack[0]; // Different caller, such as plan load.
+    assert(wait_create_pre(&create,NULL)==DK2ML_CALL_ORIGINAL);
+    wait_create_post(&create,NULL);
+    assert(pin_notifications==1);
+
+    gameplay_contact_set_pie_created(NULL);
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -633,5 +668,6 @@ int main(void) {
     test_clear_holds();
     test_automatic_wait_look_edit();
     test_active_suppression_rejects_automatic_holds();
+    test_player_pin_notification();
     return 0;
 }

@@ -23,6 +23,11 @@ static int w_flags;
 static int64_t w_no_code;
 static void (*wait_trigger)(void *);
 static _Thread_local void *wait_creating;
+static void (*wait_pie_created)(void *owner, void *pin, unsigned target);
+
+void gameplay_contact_set_pie_created(void (*callback)(void *, void *, unsigned)) {
+    wait_pie_created=callback;
+}
 static volatile LONG wait_creation_generation;
 
 static int wait_creation_tag(void) {
@@ -71,10 +76,17 @@ static bool wait_suppressing(void *human) {
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     (void)user;
     regs->scratch[0]=0;
-    if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_CREATE_EVENT_RETURN ||
+    regs->scratch[3]=0;
+    if (!regs->stack || regs->stack[0]!=wait_pie_image+WAIT_CREATE_EVENT_RETURN ||
         (uint8_t)regs->r9 || (uint8_t)regs->stack[5]) return DK2ML_CALL_ORIGINAL;
     void *action=(void *)(uintptr_t)regs->r8;
-    if (!action || AT(int,action,w_atype)!=w_wait) return DK2ML_CALL_ORIGINAL;
+    if (!action) return DK2ML_CALL_ORIGINAL;
+    int type=AT(int,action,w_atype);
+    if (wait_pie_created && type>=4 && type<=6) {
+        regs->scratch[2]=regs->rcx;
+        regs->scratch[3]=AT(unsigned,action,4); // sActionWP::targetId
+    }
+    if (!wait_pie_ready || type!=w_wait) return DK2ML_CALL_ORIGINAL;
     int tag=AT(int,action,WAIT_REQUEST_STATE);
     if (((unsigned)tag&0xffff0000u)!=AUTO_WAIT_REQUEST) return DK2ML_CALL_ORIGINAL;
 
@@ -95,7 +107,10 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
     (void)user;
     void *entity=(void *)(uintptr_t)regs->rax;
     if (regs->scratch[0]) wait_creating=(void *)(uintptr_t)regs->scratch[1];
-    if (!wait_pie_ready || !entity) return;
+    if (!entity) return;
+    if (wait_pie_created && regs->scratch[3])
+        wait_pie_created((void *)(uintptr_t)regs->scratch[2],entity,(unsigned)regs->scratch[3]);
+    if (!wait_pie_ready) return;
 
     uint32_t id=AT(uint32_t,entity,off_id);
     if (id<WAIT_ENTITY_LIMIT) {
@@ -264,6 +279,7 @@ static void wait_pie_init(void) {
          memcmp((void *)(wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN-5),edit_read_call_115,sizeof edit_read_call_115) ||
          memcmp(edit_read,edit_read_entry_115,sizeof edit_read_entry_115))) ||
         api->GetFieldOffset("sActionWP","state")!=WAIT_REQUEST_STATE ||
+        api->GetFieldOffset("sActionWP","targetId")!=4 ||
         w_action_size!=0x54 || w_flags!=0x34 || w_action!=0x13c ||
         w_actions!=0x1528 || w_list!=8 || w_count!=0x10 ||
         w_route!=0x148 || w_points!=0x28 || w_index!=0x14 ||

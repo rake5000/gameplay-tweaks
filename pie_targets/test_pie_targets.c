@@ -28,7 +28,8 @@ static void *fake_resolve(const char *s){
   {"GameClient::UpdateCamera",0x1a67e0},{"g_pGameClient",0x110ede0},
   {"g_pGameServer",0x1110df8},{"g_pGameInput",0x10e4870},
   {"GameInput::Captured_RClickDrag",0x148850},{"Human_Client::GetType",0xb32d0},
-  {"Human_Server::GetType",0x2dbda0},{"GameRenderer::BatchHighlightedObjects",0x1661b0}
+  {"Human_Server::GetType",0x2dbda0},{"GameRenderer::BatchHighlightedObjects",0x1661b0},
+  {"ActionWP_Server::OnClientChangedAction",0x2ca730}
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)if(!strcmp(s,symbols[i].name))return (void*)(pie_image+symbols[i].rva);
  if(!strcmp(s,"Entity_Client::IsHiddenInFog"))return (void*)fake_hidden;
@@ -57,6 +58,18 @@ static DK2ML_Status fake_publish(const char *name,uint32_t version,const void *v
 }
 static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u){
  assert(type==DK2ML_EVENT_FRAME&&fn==pie_frame&&!u);subscribed++;return DK2ML_OK;
+}
+static DK2ML_PreFn edit_pre;
+static DK2ML_PostFn edit_post;
+static DK2ML_Status fake_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user){
+ assert((uintptr_t)target==pie_image+0x2ca730&&!user);
+ edit_pre=pre;
+ edit_post=post;
+ return DK2ML_OK;
+}
+static DK2ML_Status fake_enable(void *target){
+ assert((uintptr_t)target==pie_image+0x2ca730&&edit_pre&&edit_post);
+ return DK2ML_OK;
 }
 static unsigned evacuation_delete_calls;
 static void fake_evacuation_delete(void *owner,void *action){
@@ -93,6 +106,75 @@ static void test_pie_evacuation(void){
  assert(pie_u32(h+0x1538)==5);
  pie_delete_waypoint=NULL;
  puts("Pie evacuation: targeted native deletion, multiple anchors, unrelated actions retained, repeated cleanup and refusal.");
+}
+static void test_pin_then_extract(uintptr_t client,uintptr_t server){
+ unsigned char owner[0x1558]={0},target[0x1558]={0};
+ unsigned char owner_template[0x400]={0},target_template[0x400]={0};
+ unsigned char actions[6][0x190]={{0}};
+ uintptr_t owner_ptr=(uintptr_t)owner,target_ptr=(uintptr_t)target;
+ uintptr_t server_vtable[]={0,pie_image+0x2dbda0};
+ uintptr_t pin=(uintptr_t)actions[0],active=(uintptr_t)actions[1];
+ uintptr_t same_anchor=(uintptr_t)actions[2],past=(uintptr_t)actions[3];
+ uintptr_t hold=(uintptr_t)actions[4],future=(uintptr_t)actions[5];
+ uintptr_t list[6];
+
+ put64(owner_ptr,(uintptr_t)server_vtable);put64(target_ptr,(uintptr_t)server_vtable);
+ put64(owner_ptr+0x20,(uintptr_t)owner_template);put64(target_ptr+0x20,(uintptr_t)target_template);
+ put32(owner_ptr+0x10,1);put32(target_ptr+0x10,2);
+ putfloat(owner_ptr+0x28,100);putfloat(target_ptr+0x28,100);
+ put32(owner_ptr+0x13c,1);put32(owner_ptr+0x15c,8);
+ put64(owner_ptr+0x1530,(uintptr_t)list);
+ put64(client+0x28,1);put64(server+0x28,1);
+ put64(server+0x2e8+8,owner_ptr);put64(server+0x2e8+16,target_ptr);
+
+ for(unsigned scenario=0;scenario<6;scenario++){
+  unsigned type=1+scenario%3;
+  put32((uintptr_t)target_template+0x100,type);
+  target_template[0x37d]=type==1;
+  put32(target_ptr+0x138,type);
+  list[0]=pin;list[1]=active;list[2]=same_anchor;
+  list[3]=past;list[4]=hold;list[5]=future;
+  put32(owner_ptr+0x1538,6);
+  for(unsigned i=0;i<6;i++){
+   put32(list[i]+0x13c,6);put32(list[i]+0x16c,1);
+   put32(list[i]+0x140,0);put32(list[i]+0x184,8);
+  }
+  put32(active+0x184,7);put32(active+0x170,2);
+  put32(past+0x184,6);
+  put32(hold+0x13c,7);
+  put32(future+0x184,9);
+  pie_delete_waypoint=fake_evacuation_delete;
+  evacuation_delete_calls=0;
+
+  // A rejected creation, unlisted branch pin and ordinary edit preserve the old pie.
+  gameplay_pie_created(owner,NULL,2);
+  put32(pin+0x140,2);
+  put64(owner_ptr+0x1530,(uintptr_t)(list+1));put32(owner_ptr+0x1538,5);
+  gameplay_pie_created(owner,(void*)pin,2);
+  put64(owner_ptr+0x1530,(uintptr_t)list);put32(owner_ptr+0x1538,6);
+  DK2ML_Regs edit={.rcx=pin};
+  assert(edit_pre(&edit,NULL)==DK2ML_CALL_ORIGINAL);
+  edit_post(&edit,NULL);
+  assert(evacuation_delete_calls==0&&pie_u32(owner_ptr+0x1538)==6);
+
+  if(scenario>=3){
+   put32(pin+0x140,0);
+   assert(edit_pre(&edit,NULL)==DK2ML_CALL_ORIGINAL);
+   put32(pin+0x140,2); // Native edit commits the new target.
+   edit_post(&edit,NULL);
+  }else{
+   gameplay_pie_created(owner,(void*)pin,2);
+  }
+  assert(evacuation_delete_calls==2&&pie_u32(owner_ptr+0x1538)==4);
+  assert(list[0]==pin&&list[1]==past&&list[2]==hold&&list[3]==future);
+
+  put32(target_ptr+0x138,4);
+  gameplay_pie_rescue_115(target);
+  assert(evacuation_delete_calls==3&&pie_u32(owner_ptr+0x1538)==3);
+  assert(list[0]==past&&list[1]==hold&&list[2]==future);
+ }
+ pie_delete_waypoint=NULL;
+ puts("Pie replacement and extraction: creation and retarget for HVTs, hostages and civilians; rejected pins, past and future pies and holds.");
 }
 static void test_pie_highlight(void){
  unsigned char waypoint[0x250]={0};
@@ -133,7 +215,8 @@ int main(void){
  assert(c&&s&&h&&op&&a&&t&&ot&&sh&&vt);pie_hidden=fake_hidden;
  DK2ML_API api={0};api.ResolveSymbol=fake_resolve;api.GetConfigDir=fake_config;api.AddOption=fake_option;
  api.PublishInterface=fake_publish;api.Subscribe=fake_subscribe;api.Log=fake_log;api.GetGameVersion=fake_game_version;
- api.GetFieldOffset=fake_field;api.IsReplaying=fake_replaying;pie_api=&api;
+ api.GetFieldOffset=fake_field;api.IsReplaying=fake_replaying;
+ api.CreateSafeHook=fake_hook;api.EnableHook=fake_enable;pie_api=&api;
  put64(pie_image+0x110ede0,c);put64(pie_image+0x1110df8,s);put32(c+0x7e208,8);put32(c+0x290,1);
  put64(h+0x20,t);put64(op+0x20,ot);put64(op,vt);put64(vt+8,pie_image+0xb32d0);put32(op+0x32c,1);*(unsigned char*)(op+0x333)=1;
  putfloat(h+0x28,100);putfloat(op+0x28,100);put32(op+0x10,1);put32(h+0x10,2);put32(sh+0x10,2);put32(a+0x220,1);
@@ -177,7 +260,10 @@ int main(void){
  memcpy((void*)(pie_site+sizeof pie_original_115),tails,sizeof tails);
  memcpy((void*)(pie_image+0x2f9e50),deletion,sizeof deletion);
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
+ const unsigned char edit_entry[]={0x48,0x8b,0xc4,0x55,0x53,0x41,0x56,0x48,0x8d,0x68,0xa1,0x48,0x81,0xec,0x90,0,0};
+ memcpy((void*)(pie_image+0x2ca730),edit_entry,sizeof edit_entry);
  assert(gameplay_pie_init(&api,NULL)==0&&options==2&&published==1&&subscribed==1&&pie_evacuation_ready);
+ assert(edit_pre&&edit_post);
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
  *(unsigned char*)(pie_site+5)^=1;
  assert(!pie_install());*(unsigned char*)(pie_site+5)^=1;
@@ -192,6 +278,8 @@ int main(void){
  put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_115((void*)h,(void*)a)==0);replaying=0;
  put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_115((void*)h,(void*)a)==2);put64(c+0xfe300+0x18,0);
  puts("Pie 116: native target parity, guarded continuations and RSI/EDI bridge passed.");
+ pie_installed=true;
+ test_pin_then_extract(c,s);
  test_pie_highlight();
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/foreign-owner exclusions and multiplayer admission; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");

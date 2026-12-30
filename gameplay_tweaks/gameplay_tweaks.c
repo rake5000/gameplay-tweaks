@@ -86,7 +86,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_legacy_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","0.5.48-dev","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","0.5.49-dev","Rake5000","",116);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -110,6 +110,8 @@ extern int gameplay_moving_throws_init(const DK2ML_API *);
 extern int gameplay_pie_init(const DK2ML_API *,const DK2ML_PluginInfo *);
 extern void gameplay_hvt_set_pie_rescue_115(void (*)(void *));
 extern void gameplay_pie_rescue_115(void *);
+extern void gameplay_contact_set_pie_created(void (*)(void *,void *,unsigned));
+extern void gameplay_pie_created(void *,void *,unsigned);
 // Standalone Reinforcement Overlay checks this export to avoid loading with older suites.
 DK2ML_EXPORT void Rake5000GameplayTweaksWithoutOverlay(void){}
 
@@ -167,6 +169,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         return 1;
     }
     gameplay_hvt_set_pie_rescue_115(gameplay_pie_rescue_115);
+    gameplay_contact_set_pie_created(gameplay_pie_created);
     if(!gameplay_install_waypoint_movement(loader)){
         gameplay_friendly_fire_rollback();
         loader->Log("Gameplay Tweaks initialization failed at the waypoint movement boundary.");
@@ -175,6 +178,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
         loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
     if(!register_gameplay_menu(loader))loader->Log("RGO mission settings unavailable. Use Modloader settings.");
-    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 0.5.48-dev.");
+    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 0.5.49-dev.");
     return 0;
 }
