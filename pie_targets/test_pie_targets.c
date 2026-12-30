@@ -61,13 +61,32 @@ static DK2ML_Status fake_subscribe(DK2ML_EventType type,DK2ML_EventFn fn,void *u
 }
 static DK2ML_PreFn edit_pre;
 static DK2ML_PostFn edit_post;
+static bool deletion_trace_enabled;
+static int fake_deletion_trace(DK2ML_Regs *regs,void *user){
+ (void)regs;(void)user;
+ return DK2ML_CALL_ORIGINAL;
+}
 static DK2ML_Status fake_hook(void *target,DK2ML_PreFn pre,DK2ML_PostFn post,void *user){
- assert((uintptr_t)target==pie_image+0x2ca730&&!user);
+ assert(!user);
+ if((uintptr_t)target==pie_image+DELETE_ACTION_WAYPOINT_RVA){
+  assert(pie_evacuation_ready&&(void*)pie_delete_waypoint==target);
+  assert(pre==fake_deletion_trace&&!post);
+  assert(!memcmp(target,delete_action_waypoint_entry,sizeof delete_action_waypoint_entry));
+  // Match the live loader: registering the safe hook replaces the prologue.
+  *(unsigned char*)target=0xe9;
+  return DK2ML_OK;
+ }
+ assert((uintptr_t)target==pie_image+0x2ca730);
  edit_pre=pre;
  edit_post=post;
  return DK2ML_OK;
 }
 static DK2ML_Status fake_enable(void *target){
+ if((uintptr_t)target==pie_image+DELETE_ACTION_WAYPOINT_RVA){
+  assert(*(unsigned char*)target==0xe9);
+  deletion_trace_enabled=true;
+  return DK2ML_OK;
+ }
  assert((uintptr_t)target==pie_image+0x2ca730&&edit_pre&&edit_post);
  return DK2ML_OK;
 }
@@ -262,8 +281,11 @@ int main(void){
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
  const unsigned char edit_entry[]={0x48,0x8b,0xc4,0x55,0x53,0x41,0x56,0x48,0x8d,0x68,0xa1,0x48,0x81,0xec,0x90,0,0};
  memcpy((void*)(pie_image+0x2ca730),edit_entry,sizeof edit_entry);
- assert(gameplay_pie_init(&api,NULL)==0&&options==2&&published==1&&subscribed==1&&pie_evacuation_ready);
- assert(edit_pre&&edit_post);
+ assert(gameplay_pie_init(&api,fake_deletion_trace)==0&&options==2&&published==1&&subscribed==1);
+ assert(deletion_trace_enabled&&pie_evacuation_ready&&edit_pre&&edit_post);
+ assert((uintptr_t)pie_delete_waypoint==pie_image+DELETE_ACTION_WAYPOINT_RVA);
+ assert(pie_byte((uintptr_t)pie_delete_waypoint)==0xe9);
+ puts("Pie startup: replacement and evacuation bound before diagnostics detour the deletion entry.");
  memcpy((void*)pie_site,pie_original_115,sizeof pie_original_115);
  *(unsigned char*)(pie_site+5)^=1;
  assert(!pie_install());*(unsigned char*)(pie_site+5)^=1;

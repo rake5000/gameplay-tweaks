@@ -130,6 +130,10 @@ static int wait_pie_lifecycle_delete_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
+DK2ML_PreFn gameplay_contact_pie_deletion_trace(void) {
+    return wait_facing_ready ? wait_pie_lifecycle_delete_pre : NULL;
+}
+
 enum {
     WAIT_CLIENT_TYPE=0x1f0, WAIT_CLIENT_LOOK=0x1f8, WAIT_CLIENT_OWNER=0x220,
     WAIT_CLIENT_FLAGS=0x224, WAIT_CLIENT_CODE=0x228, WAIT_CLIENT_ORIGIN=0x22c,
@@ -399,12 +403,8 @@ static void wait_facing_init(bool diagnostics) {
             !memcmp((void *)(wait_pie_image+0x2cb214),completion,sizeof completion) &&
             api->CreateSafeHook(end,wait_pie_lifecycle_end_pre,NULL,NULL)==DK2ML_OK &&
             api->EnableHook(end)==DK2ML_OK;
-        void *deletion=(void *)(wait_pie_image+DELETE_ACTION_WAYPOINT_RVA);
-        bool deletion_ready=!memcmp(deletion,delete_action_waypoint_entry,sizeof delete_action_waypoint_entry) &&
-            api->CreateSafeHook(deletion,wait_pie_lifecycle_delete_pre,NULL,NULL)==DK2ML_OK &&
-            api->EnableHook(deletion)==DK2ML_OK;
-        api->Log("PIE-LIFECYCLE 116 diagnostics: wait=ready queue=ready end=%s delete=%s",
-                 end_ready?"ready":"unavailable",deletion_ready?"ready":"unavailable");
+        api->Log("PIE-LIFECYCLE 116 diagnostics: wait=ready queue=ready end=%s",
+                 end_ready?"ready":"unavailable");
     }
     api->Log("WAIT-FACING 116 diagnostics %s",wait_facing_ready?"ready":"unavailable");
 

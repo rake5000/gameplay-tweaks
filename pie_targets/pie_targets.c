@@ -295,8 +295,8 @@ static void pie_frame(const DK2ML_Event *e,void *u){
  if(!pie_installed)pie_api->Log("Pie Targeting disabled: target block changed or conflicts with another mod.");
  if(!pie_install_highlight())pie_api->Log("Pie target overlay removal unavailable: renderer block changed or conflicts with another mod.");
 }
-int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
- (void)info;pie_api=loader;
+int gameplay_pie_init(const DK2ML_API *loader,DK2ML_PreFn deletion_trace){
+ pie_api=loader;
  if(!gameplay_is_115(loader))return 1;
  uintptr_t capture=(uintptr_t)pie_api->ResolveSymbol("GameInput::Captured_RClickDrag");
  uintptr_t human=(uintptr_t)pie_api->ResolveSymbol("Human_Client::GetType");
@@ -342,11 +342,18 @@ int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  o.value=&pie_enabled;o.onChange=pie_changed;
  if(pie_api->AddOption(&o)!=DK2ML_OK)return 1;
  if(pie_api->PublishInterface("Rake5000.Settings.PieTargets",R5K_SETTINGS_API_VERSION,&pie_settings)!=DK2ML_OK)return 1;
- {
-  pie_evacuation_ready=pie_bind_deletion();
-  if(!pie_evacuation_ready)pie_api->Log("Pie evacuation deletion: native binding unavailable.");
-  if(!pie_evacuation_ready||!pie_bind_pin_edits())
-   pie_api->Log("Pie Targeting: replacement on pin edits unavailable.");
+ pie_evacuation_ready=pie_bind_deletion();
+ if(!pie_evacuation_ready)pie_api->Log("Pie evacuation deletion: native binding unavailable.");
+ if(!pie_evacuation_ready||!pie_bind_pin_edits())
+  pie_api->Log("Pie Targeting: replacement on pin edits unavailable.");
+ if(deletion_trace){
+  // The trace detours the same entry point used by both deletion paths.
+  // Bind the original entry before Modloader replaces its prologue.
+  void *entry=(void*)pie_delete_waypoint;
+  bool ready=pie_evacuation_ready&&
+             pie_api->CreateSafeHook(entry,deletion_trace,NULL,NULL)==DK2ML_OK&&
+             pie_api->EnableHook(entry)==DK2ML_OK;
+  pie_api->Log("PIE-LIFECYCLE 116 diagnostics: delete=%s",ready?"ready":"unavailable");
  }
  return pie_api->Subscribe(DK2ML_EVENT_FRAME,pie_frame,NULL)!=DK2ML_OK;
 }
