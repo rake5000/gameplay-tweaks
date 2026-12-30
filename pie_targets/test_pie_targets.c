@@ -5,6 +5,8 @@
 extern unsigned pie_native_predicate(void*);
 extern unsigned pie_exercise_bridge_115(void *,void *);
 extern void pie_test_accept_115(void),pie_test_reject_115(void);
+extern unsigned pie_exercise_highlight(void *waypoint,void *site);
+extern void pie_test_highlight_resume(void),pie_test_highlight_skip(void);
 static void put64(uintptr_t p,uint64_t v){memcpy((void*)p,&v,8);}
 static void put32(uintptr_t p,uint32_t v){memcpy((void*)p,&v,4);}
 static void putfloat(uintptr_t p,float v){memcpy((void*)p,&v,4);}
@@ -26,7 +28,7 @@ static void *fake_resolve(const char *s){
   {"GameClient::UpdateCamera",0x1a67e0},{"g_pGameClient",0x110ede0},
   {"g_pGameServer",0x1110df8},{"g_pGameInput",0x10e4870},
   {"GameInput::Captured_RClickDrag",0x148850},{"Human_Client::GetType",0xb32d0},
-  {"Human_Server::GetType",0x2dbda0}
+  {"Human_Server::GetType",0x2dbda0},{"GameRenderer::BatchHighlightedObjects",0x1661b0}
  };
  for(unsigned i=0;i<sizeof symbols/sizeof *symbols;i++)if(!strcmp(s,symbols[i].name))return (void*)(pie_image+symbols[i].rva);
  if(!strcmp(s,"Entity_Client::IsHiddenInFog"))return (void*)fake_hidden;
@@ -91,6 +93,38 @@ static void test_pie_evacuation(void){
  assert(pie_u32(h+0x1538)==5);
  pie_delete_waypoint=NULL;
  puts("Pie evacuation: targeted native deletion, multiple anchors, unrelated actions retained, repeated cleanup and refusal.");
+}
+static void test_pie_highlight(void){
+ unsigned char waypoint[0x250]={0};
+ uintptr_t site=pie_image+0x166890;
+ const unsigned char code[]={
+  0xf6,0x83,0x24,0x02,0x00,0x00,0x01,0x0f,0x85,0xba,0x04,0x00,0x00,
+  0x48,0x8d,0x8b,0xf0,0x01,0x00,0x00,0x83,0x39,0x00,0x75,0x0d
+ };
+ const unsigned char next[]={0x48,0x8b,0x83,0xd8,0x01,0x00,0x00};
+ memcpy((void*)site,code,sizeof code);
+ memcpy((void*)(pie_image+0x166d57),next,sizeof next);
+ *(unsigned char*)site^=1;
+ assert(!pie_install_highlight());
+ *(unsigned char*)site^=1;
+ assert(pie_install_highlight());
+ assert((uintptr_t)pie_highlight_resume==pie_image+0x1668a4);
+ assert((uintptr_t)pie_highlight_skip==pie_image+0x166d57);
+ pie_highlight_resume=(void*)pie_test_highlight_resume;
+ pie_highlight_skip=(void*)pie_test_highlight_skip;
+ DWORD protection,ignored;
+ assert(VirtualProtect((void*)site,sizeof code,PAGE_EXECUTE_READ,&protection));
+ put32((uintptr_t)waypoint+0x1f4,17);
+ const unsigned actions[]={0,3,4,5,6,7,13,40};
+ for(unsigned i=0;i<sizeof actions/sizeof *actions;i++){
+  put32((uintptr_t)waypoint+0x1f0,actions[i]);
+  assert(pie_exercise_highlight(waypoint,(void*)site)==!(actions[i]>=4&&actions[i]<=6));
+  assert(pie_u32((uintptr_t)waypoint+0x1f4)==17);
+ }
+ waypoint[0x224]=1;
+ assert(!pie_exercise_highlight(waypoint,(void*)site));
+ assert(VirtualProtect((void*)site,sizeof code,protection,&ignored));
+ puts("Pie highlights: skip look actions, retain target IDs and preserve other highlights.");
 }
 int main(void){
  test_pie_evacuation();
@@ -158,6 +192,7 @@ int main(void){
  put32(t+0x100,3);replaying=1;assert(pie_exercise_bridge_115((void*)h,(void*)a)==0);replaying=0;
  put64(c+0xfe300+0x18,1);assert(pie_exercise_bridge_115((void*)h,(void*)a)==2);put64(c+0xfe300+0x18,0);
  puts("Pie 116: native target parity, guarded continuations and RSI/EDI bridge passed.");
+ test_pie_highlight();
  test_native_target_tracking();
  puts("PASS: extracted vanilla predicate reproduces civilian/VIP/surrender exclusions; real bridge admits eligible targets and preserves r8-r11/xmm2; disabled option matches vanilla for every type/VIP/surrender combination; hidden/dead/rescued/self/stale/foreign-owner exclusions and multiplayer admission; settings persistence, SDK registration and guarded one-block installation; native moving-target/owner and locked-direction tracking.");
  return 0;

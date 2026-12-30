@@ -43,3 +43,26 @@ pie_test_reject_115:
 
 pie_bad_register:
     ud2
+
+.globl pie_exercise_highlight
+pie_exercise_highlight:
+    push %rbx
+    sub $32,%rsp
+    mov %rcx,%rbx
+    call *%rdx
+    add $32,%rsp
+    pop %rbx
+    ret
+
+.globl pie_test_highlight_resume
+pie_test_highlight_resume:
+    lea 0x1f0(%rbx),%rax
+    cmp %rax,%rcx
+    jne pie_bad_register
+    mov $1,%eax
+    ret
+
+.globl pie_test_highlight_skip
+pie_test_highlight_skip:
+    xor %eax,%eax
+    ret

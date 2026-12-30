@@ -19,6 +19,8 @@ static bool (*pie_checkbox)(const char*,bool*);
 static void (*pie_text)(const char*,...);
 void *pie_accept,*pie_reject;
 extern void pie_target_bridge_115(void);
+void *pie_highlight_resume,*pie_highlight_skip;
+extern void pie_highlight_bridge(void);
 static bool pie_read(uintptr_t p,void *out,size_t size){SIZE_T got=0;return p&&ReadProcessMemory(GetCurrentProcess(),(void*)p,out,size,&got)&&got==size;}
 static uintptr_t pie_ptr(uintptr_t p){uintptr_t v=0;pie_read(p,&v,8);return v;}
 static unsigned pie_u32(uintptr_t p){unsigned v=0;pie_read(p,&v,4);return v;}
@@ -170,26 +172,51 @@ static void reset_module_settings(void){
 static const R5K_ResettableSettingsModule pie_settings={
  {sizeof(R5K_ResettableSettingsModule),"Pie Targeting",pie_draw},reset_module_settings
 };
-static bool pie_install(void){
- unsigned char original[sizeof pie_original_115];
- const unsigned char *expected=pie_original_115;
- size_t size=sizeof pie_original_115;
- if(!pie_read(pie_site,original,size)||memcmp(original,expected,size))return false;
- unsigned char jump[sizeof pie_original_115];memset(jump,0x90,size);
- const unsigned char prefix[]={0xff,0x25,0,0,0,0};memcpy(jump,prefix,6);
- void *bridge=(void*)pie_target_bridge_115;
- memcpy(jump+6,&bridge,8);
- pie_accept=(void*)(pie_site+size);pie_reject=(void*)(pie_site+(42));
+static bool pie_install_bridge(uintptr_t site,const unsigned char *expected,size_t size,void (*bridge)(void)){
+ unsigned char original[sizeof pie_original_115],jump[sizeof pie_original_115];
+ const unsigned char prefix[]={0xff,0x25,0,0,0,0};
+ if(size<sizeof prefix+sizeof bridge||size>sizeof original||
+    !pie_read(site,original,size)||memcmp(original,expected,size))return false;
+ memset(jump,0x90,size);
+ memcpy(jump,prefix,sizeof prefix);
+ memcpy(jump+sizeof prefix,&bridge,sizeof bridge);
  DWORD protection,ignored;
- if(!VirtualProtect((void*)pie_site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
- memcpy((void*)pie_site,jump,size);
- VirtualProtect((void*)pie_site,size,protection,&ignored);
- FlushInstructionCache(GetCurrentProcess(),(void*)pie_site,size);return true;
+ if(!VirtualProtect((void*)site,size,PAGE_EXECUTE_READWRITE,&protection))return false;
+ memcpy((void*)site,jump,size);
+ VirtualProtect((void*)site,size,protection,&ignored);
+ FlushInstructionCache(GetCurrentProcess(),(void*)site,size);
+ return true;
+}
+static bool pie_install(void){
+ pie_accept=(void*)(pie_site+sizeof pie_original_115);
+ pie_reject=(void*)(pie_site+42);
+ return pie_install_bridge(pie_site,pie_original_115,sizeof pie_original_115,pie_target_bridge_115);
+}
+static bool pie_install_highlight(void){
+ // BatchHighlightedObjects applies a pulsing overlay to a waypoint's target.
+ // Skip only look actions in this render loop. The waypoint keeps its target ID.
+ uintptr_t renderer=(uintptr_t)pie_api->ResolveSymbol("GameRenderer::BatchHighlightedObjects");
+ if(renderer!=pie_image+0x1661b0)return false;
+ uintptr_t site=renderer+0x6e0,skip=renderer+0xba7;
+ static const unsigned char original[]={
+  0xf6,0x83,0x24,0x02,0x00,0x00,0x01, // test waypoint flags
+  0x0f,0x85,0xba,0x04,0x00,0x00,      // continue with next waypoint
+  0x48,0x8d,0x8b,0xf0,0x01,0x00,0x00  // lea rcx, waypoint action
+ };
+ static const unsigned char resume_bytes[]={0x83,0x39,0x00,0x75,0x0d};
+ static const unsigned char skip_bytes[]={0x48,0x8b,0x83,0xd8,0x01,0x00,0x00};
+ uintptr_t resume=site+sizeof original;
+ if(!pie_diag_bytes(resume,resume_bytes,sizeof resume_bytes)||
+    !pie_diag_bytes(skip,skip_bytes,sizeof skip_bytes))return false;
+ pie_highlight_resume=(void*)resume;
+ pie_highlight_skip=(void*)skip;
+ return pie_install_bridge(site,original,sizeof original,pie_highlight_bridge);
 }
 static void pie_frame(const DK2ML_Event *e,void *u){
  (void)e;(void)u;static bool attempted;if(attempted)return;attempted=true;
  pie_installed=pie_install();
  if(!pie_installed)pie_api->Log("Pie Targeting disabled: target block changed or conflicts with another mod.");
+ if(!pie_install_highlight())pie_api->Log("Pie target overlay removal unavailable: renderer block changed or conflicts with another mod.");
 }
 int gameplay_pie_init(const DK2ML_API *loader,const DK2ML_PluginInfo *info){
  (void)info;pie_api=loader;

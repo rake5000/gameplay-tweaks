@@ -52,3 +52,18 @@ pie_target_bridge_115:
     mov %r14d,%edi
     jmp *pie_reject(%rip)
 
+
+.globl pie_highlight_bridge
+pie_highlight_bridge:
+    testb $1,0x224(%rbx)
+    jnz .Lpie_highlight_skip
+    lea 0x1f0(%rbx),%rcx
+    # Look actions 4-6 keep their target but skip its pulsing render batch.
+    cmpl $4,(%rcx)
+    jb .Lpie_highlight_resume
+    cmpl $6,(%rcx)
+    jbe .Lpie_highlight_skip
+.Lpie_highlight_resume:
+    jmp *pie_highlight_resume(%rip)
+.Lpie_highlight_skip:
+    jmp *pie_highlight_skip(%rip)
