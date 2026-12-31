@@ -1,8 +1,8 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.51. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.0. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.51
+## Version 1.0.0
 
 - Pause On Contact keeps your previous screen center in view when support reveals an enemy and both points fit. If they can’t both fit, it shows the enemy.
 - Open RGO in the mission pause menu to change the same settings available in the Modloader manager.
