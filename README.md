@@ -1,10 +1,13 @@
 # Realistic Gameplay Overhaul
 
-Version 0.5.51-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 0.5.51. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 0.5.51-dev
+## Version 0.5.51
 
-- Pause On Contact keeps the previous screen center in view when support reveals an enemy and both points fit. If they cannot both fit, the camera shows the enemy.
+- Pause On Contact keeps your previous screen center in view when support reveals an enemy and both points fit. If they can’t both fit, it shows the enemy.
+- Open RGO in the mission pause menu to change the same settings available in the Modloader manager.
+- Teammates give way to the lead trooper in narrow passages. Followers keep moving through turns, and overlapping teammates can separate at normal speed when Allow separation is enabled.
+- Pinned pie targets no longer pulse. Replaced pie points no longer return after the pinned person is evacuated.
 
 ## Version 0.5.50-dev
 
