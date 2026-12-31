@@ -414,7 +414,7 @@ static void frame(const DK2ML_Event *event,void *user) {
     uint32_t target_id=UINT32_MAX;
     double target_distance=HUGE_VAL;
     ContactPoint chosen={0},ignored,center={0};
-    camera_points(client,(ContactPoint){0},&ignored,&center);
+    const bool center_available=camera_points(client,(ContactPoint){0},&ignored,&center);
     unsigned count=0;
     void *head=AT(void *,human_list,off_head);
     void *node=AT(void *,human_list,off_next);
@@ -465,7 +465,10 @@ static void frame(const DK2ML_Event *event,void *user) {
             if(!found&&framing_mode!=FRAME_ENEMY_ONLY&&partial_find_spotter(server,target_id,&spotter,&spotter_id)){
                 found=true;
             }
-            pan_to_contact(client,chosen,found?&spotter:NULL);
+            // Support-only contacts use the point that was already centered.
+            const ContactPoint *anchor=center_available?&center:NULL;
+            if(found)anchor=&spotter;
+            pan_to_contact(client,chosen,anchor);
         }
     }
     unsigned removed=0;
@@ -589,7 +592,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
         if(api->AddOption(&option)!=DK2ML_OK)return 6;
     }
     option.type=DK2ML_OPTION_CHOICE;option.label="Camera framing mode";
-    option.tooltip="Choose how strongly the camera prioritizes the enemy over the spotting trooper, from minimal camera movement to centering on the enemy.";
+    option.tooltip="Choose how strongly the camera prioritizes the enemy. When no trooper spots the enemy, framing uses the current screen center as the second point.";
     option.value=&framing_mode;option.choices=framing_names;option.choiceCount=FRAME_MODE_COUNT;
     if(api->AddOption(&option)!=DK2ML_OK)return 6;
     option.type=DK2ML_OPTION_BOOL;option.choices=NULL;option.choiceCount=0;
