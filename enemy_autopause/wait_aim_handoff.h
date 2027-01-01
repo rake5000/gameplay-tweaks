@@ -271,16 +271,26 @@ static bool follow_reload_look(void *human) {
     if (!items || !items[0]) return false;
     void *look=items[0];
     int type=AT(int,look,w_action+w_atype);
+    bool native_reload=false;
     if ((type==1 || type==8) && AT(int,look,w_action+w_code)==w_no_code &&
-        wait_active_action(look) && wait_action_list(human,2)) look=items[1];
+        wait_active_action(look) && wait_action_list(human,2)) {
+        int state=AT(int,look,w_action+WAIT_REQUEST_STATE);
+        native_reload=type==1 && state>=1 && state<=3 &&
+                      AT(uint32_t,look,w_action+w_ownerid)==AT(uint32_t,human,off_id);
+        look=items[1];
+    }
     if (!wait_active_pie(look) || AT(int,look,w_action+w_code)!=w_no_code ||
         AT(uint32_t,look,w_action+w_ownerid)!=AT(uint32_t,human,off_id) ||
         !gameplay_reload_allows_look((uintptr_t)human)) return false;
 
     unsigned *flags=(unsigned *)((unsigned char *)human+WAIT_MOVE_FLAGS);
     uint32_t owner=AT(uint32_t,human,WAIT_LOOK_OWNER);
-    if ((*flags&WAIT_LOCK_AIM_DIR) || (owner && owner!=AT(uint32_t,look,off_id)) ||
-        (!owner && (*flags&WAIT_LOCK_VIEW_DIR))) return false;
+    if (owner && owner!=AT(uint32_t,look,off_id)) return false;
+    unsigned locks=*flags&(WAIT_LOCK_VIEW_DIR|WAIT_LOCK_AIM_DIR);
+    // ActionReload owns both anonymous locks while stopped. Other actions
+    // retain exclusive control of their aim and any anonymous view lock.
+    bool reload_locked=native_reload && !owner && locks==(WAIT_LOCK_VIEW_DIR|WAIT_LOCK_AIM_DIR);
+    if (!reload_locked && ((locks&WAIT_LOCK_AIM_DIR) || (!owner && locks))) return false;
     void *brain=AT(void *,human,WAIT_BRAIN);
     if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN ||
         wait_has_live_target(brain)) return false;
@@ -293,7 +303,9 @@ static bool follow_reload_look(void *human) {
     *flags&=~WAIT_LOCK_VIEW_DIR;
     reload_look_in_direction(human,&direction);
     *flags|=view_lock;
+    if (reload_locked) *flags&=~WAIT_LOCK_AIM_DIR;
     wait_aim_in_direction(human,&direction);
+    *flags|=locks&WAIT_LOCK_AIM_DIR;
     return true;
 }
 

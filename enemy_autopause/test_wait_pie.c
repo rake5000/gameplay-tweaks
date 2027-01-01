@@ -25,9 +25,9 @@ static bool paused;
 static bool is_paused(void *s) { assert(s==server); return paused; }
 static int w_ownerid=0x30;
 bool gameplay_diagnostics_enabled(void) { return false; }
-static bool moving_reload;
-bool gameplay_can_move_reload(uintptr_t h) { return h && moving_reload; }
-bool gameplay_reload_allows_look(uintptr_t h) { return h && moving_reload; }
+static bool reload_active;
+bool gameplay_reload_preserves_look(uintptr_t h) { return h && reload_active; }
+bool gameplay_reload_allows_look(uintptr_t h) { return h && reload_active; }
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
 static int w_type=0x18,w_controllable=0x1c;
@@ -615,6 +615,7 @@ static void fixture_reload_look(void *owner,const ContactPoint *direction) {
 }
 
 static void fixture_reload_aim(void *owner,const ContactPoint *direction) {
+    assert(!(AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR));
     assert(owner==human && direction->x==reload_heading.x && direction->z==reload_heading.z);
     assert(AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_VIEW_DIR);
 }
@@ -624,7 +625,7 @@ static void test_reload_look(void) {
     memset(hold,0,sizeof hold);
     memset(pie,0,sizeof pie);
     memset(brain,0,sizeof brain);
-    moving_reload=true;
+    reload_active=true;
     wait_aim_ready=true;
     wait_pie_ready=true;
     wait_pie_direction=fixture_pie_direction;
@@ -667,11 +668,21 @@ static void test_reload_look(void) {
     DK2ML_Regs orientation={.rcx=(uintptr_t)human};
     wait_aim_orientation_pre(&orientation,NULL);
     assert(reload_looks==1 && reload_heading.x==1);
+    // Vanilla temporary crouch, stopped, with both reload locks held.
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=0x39;
+    AT(uint32_t,hold,w_action+w_ownerid)=3;
+    AT(int,hold,w_action+WAIT_REQUEST_STATE)=2;
+    assert(follow_reload_look(human) && AT(unsigned,human,WAIT_MOVE_FLAGS)==0x39);
+    AT(int,hold,w_action+WAIT_REQUEST_STATE)=0;
+    assert(!follow_reload_look(human));
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=44;
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=WAIT_LOCK_VIEW_DIR;
     layout(pie,NULL,3,8);
     AT(int,pie,w_action+w_atype)=6;
     AT(ContactPoint,pie,w_action+8)=((ContactPoint){0,0,-2});
     wait_aim_orientation_pre(&orientation,NULL);
-    assert(reload_looks==2 && reload_heading.z==-1);
+    assert(reload_looks==3 && reload_heading.z==-1);
     AT(unsigned,pie,w_action+w_flags)=3;
     assert(!follow_reload_look(human));
     AT(unsigned,pie,w_action+w_flags)=2;
@@ -680,9 +691,9 @@ static void test_reload_look(void) {
     AT(uint32_t,human,WAIT_LOOK_OWNER)=44;
     layout(NULL,NULL,4,8);
     assert(!follow_reload_look(human));
-    moving_reload=false;
+    reload_active=false;
     layout(pie,NULL,4,8);
-    assert(!follow_reload_look(human) && reload_looks==2);
+    assert(!follow_reload_look(human) && reload_looks==3);
 }
 
 int main(void) {

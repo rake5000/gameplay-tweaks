@@ -185,12 +185,16 @@ static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
 }
 /* The shared waypoint hooks call these on the simulation thread. */
-bool gameplay_can_move_reload(uintptr_t h) {
+bool gameplay_reload_preserves_look(uintptr_t h) {
+    return eligible_magazine(h);
+}
+
+static bool gameplay_can_move_reload(uintptr_t h) {
     return enabled && h && has_route_to_walk(h) && eligible_magazine(h);
 }
 
 bool gameplay_reload_allows_look(uintptr_t h) {
-    if(!enabled || !h || !PTR(h,0x1398) || U32(PTR(h,0x1398),0x2c)!=10) return false;
+    if(!h || !PTR(h,0x1398) || U32(PTR(h,0x1398),0x2c)!=10) return false;
     if(!magazine_reloading(h)) return false;
     for(unsigned i=0;i<64;i++) {
         FacingWatch *watch=&facing_watch[i];
@@ -201,8 +205,8 @@ bool gameplay_reload_allows_look(uintptr_t h) {
         if(cleanup_native_reload_locks(h,watch->reload_locks)) watch->reload_locks=0;
         return true;
     }
-    /* A direct reload command can start without an ActionReload waypoint. */
-    return has_route_to_walk(h) && !(U32(h,0x1fc)&1);
+    /* Native and direct magazine reloads use the same live look order. */
+    return true;
 }
 
 static bool crouch_walking_at_reload(uintptr_t h,uintptr_t a) {

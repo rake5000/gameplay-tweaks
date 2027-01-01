@@ -297,6 +297,8 @@ int main(void) {
 
     enabled=false;
     U32(item,0x2c)=10;
-    assert(!gameplay_can_move_reload(h) && !gameplay_reload_allows_look(h));
+    assert(!gameplay_can_move_reload(h) && gameplay_reload_preserves_look(h));
+    assert(gameplay_reload_allows_look(h));
+    assert(reload_pre(&reload,NULL)==DK2ML_CALL_ORIGINAL);
 
 }

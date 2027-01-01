@@ -22,7 +22,7 @@ static bool wait_pie_ready;
 static int w_flags;
 static int64_t w_no_code;
 static void (*wait_trigger)(void *);
-extern bool gameplay_can_move_reload(uintptr_t human);
+extern bool gameplay_reload_preserves_look(uintptr_t human);
 extern bool gameplay_reload_allows_look(uintptr_t human);
 static _Thread_local void *wait_creating;
 static void (*wait_pie_created)(void *owner, void *pin, unsigned target);
@@ -77,7 +77,7 @@ static bool wait_suppressing(void *human) {
 
 static bool reload_preserves_look(void *human,void *action) {
     return action && AT(int,action,w_atype)==1 && AT(int,action,w_code)==w_no_code &&
-           gameplay_can_move_reload((uintptr_t)human);
+           gameplay_reload_preserves_look((uintptr_t)human);
 }
 
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
@@ -239,7 +239,7 @@ static int wait_collision_pre(DK2ML_Regs *regs, void *user) {
     if (wait_active_pie(items[0]) && AT(int,items[0],w_action+w_code)==w_no_code &&
         wait_action_list(human,2) && (hold==items[1] || (terminal && hold==items[0])) &&
         (wait_is_automatic(items[1]) ||
-         (hold==items[1] && items[1] && !(AT(unsigned,items[1],w_action+w_flags)&3) &&
+         (items[1] && !(AT(unsigned,items[1],w_action+w_flags)&3) &&
           reload_preserves_look(human,(unsigned char *)items[1]+w_action)))) {
         regs->scratch[0]=(uintptr_t)items[0];
         hold=items[1];
