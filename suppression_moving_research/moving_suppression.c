@@ -508,6 +508,14 @@ static void suppression_trace_reload(uintptr_t h,uintptr_t a,uintptr_t item) {
 }
 #endif
 
+static bool aim_at_suppression_point(uintptr_t h,uintptr_t a) {
+    float direction[3]={F32(a,0x150)-F32(h,0x6c),0,F32(a,0x158)-F32(h,0x74)};
+    if(!isfinite(direction[0]) || !isfinite(direction[2]) ||
+       direction[0]*direction[0]+direction[2]*direction[2]<=0.000001f) return false;
+    aim_in_direction((void *)h,direction);
+    return true;
+}
+
 /* Use the original native command callback and firearm state machine, but do
    not queue CmdSuppressArea's movement, posture, view-lock or weapon swaps. */
 static int action_pre(DK2ML_Regs *r,void *user) {
@@ -539,6 +547,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
         *(uint8_t *)(a+0x139)=1;
     }
     move_origin((void *)a);
+    if(stage==0 && !(U32(h,0x1fc)&0x18)) aim_at_suppression_point(h,a);
     uintptr_t command=find_command(h,id);
     if(command && (PTR(h,0x1398)!=item || U32(item,0x2c)<3)) {
         suppression_trace("cancel-weapon-change",h,a,0);
@@ -630,14 +639,6 @@ static int area_pre(DK2ML_Regs *r,void *user) {
     U32(h,0x1fc)|=0x10;
     return DK2ML_CALL_ORIGINAL;
 }
-static bool aim_at_suppression_point(uintptr_t h,uintptr_t a) {
-    float direction[3]={F32(a,0x150)-F32(h,0x6c),0,F32(a,0x158)-F32(h,0x74)};
-    if(!isfinite(direction[0]) || !isfinite(direction[2]) ||
-       direction[0]*direction[0]+direction[2]*direction[2]<=0.000001f) return false;
-    aim_in_direction((void *)h,direction);
-    return true;
-}
-
 static void area_post(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t h=r->scratch[0];if(!h)return;
     firing_human=r->scratch[1];
@@ -759,16 +760,16 @@ static int orientation_pre(DK2ML_Regs *r,void *user) {
     if(!enabled || !managed(a) || (U32(a,0x170)&3)!=2 || owner(a)!=h ||
        !walking_primary(h)) return DK2ML_CALL_ORIGINAL;
 
-    // During a reload the area command may be suspended or absent. Follow
-    // the live waypoint each tick so an edit or cancellation takes priority.
     uintptr_t item=PTR(h,0x1398);
-    if(suppression_reloading(U32(item,0x2c))) {
-        if(U32(a,0x13c)!=SUPPRESSION || U32(a,0x174) || U32(a,0x168)!=firing_slot(h) ||
-           (U32(h,0x1fc)&0x18) || !fixed_target(a) || !aim_at_suppression_point(h,a))
-            return DK2ML_CALL_ORIGINAL;
+    if(!suppression_reloading(U32(item,0x2c)) && find_command(h,U32(a,0x10)))
         return DK2ML_SKIP_ORIGINAL;
-    }
-    return find_command(h,U32(a,0x10)) ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL;
+
+    // Follow the active waypoint until the area command can take over.
+    // The weapon can become ready before the command is queued again.
+    if(U32(a,0x13c)!=SUPPRESSION || U32(a,0x174) || U32(a,0x168)!=firing_slot(h) ||
+       (U32(h,0x1fc)&0x18) || !fixed_target(a) || !aim_at_suppression_point(h,a))
+        return DK2ML_CALL_ORIGINAL;
+    return DK2ML_SKIP_ORIGINAL;
 }
 /* Build 113's menu and path-facing routines were inlined. The bridges operate
    only at the two guarded native sites, and leave all other paths untouched. */

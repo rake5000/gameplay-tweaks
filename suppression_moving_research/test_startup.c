@@ -46,6 +46,14 @@ static void fake_disable(void *a) {
     assert(end_pre(&r,NULL)==DK2ML_SKIP_ORIGINAL);U32(a,0x170)|=1;disabled++;
 }
 static void fake_move(void *a){(void)a;}
+static float aim_direction[3];
+static unsigned aim_updates;
+static void record_aim(void *actor,const void *direction) {
+    assert(actor==human);
+    memcpy(aim_direction,direction,sizeof aim_direction);
+    ++aim_updates;
+}
+
 static void setup(void) {
     static unsigned char *memory,*server;
     if(!memory){memory=calloc(1,globals->server+sizeof(uintptr_t));server=calloc(1,0x2e8+12000*8);assert(memory&&server);}
@@ -64,6 +72,8 @@ static void setup(void) {
     PTR(weapon,0x20)=PTR(sidearm,0x20)=(uintptr_t)template;U32(weapon,0x2c)=3;U32(sidearm,0x2c)=3;
     enabled=all_firearms=true;process_area=(void *)0x12345678;process_equip=(void *)0x23456789;
     create_command=fake_create;create_priority_command=fake_priority;remove_command=fake_remove;disable_action=fake_disable;move_origin=fake_move;
+    aim_in_direction=record_aim;
+    aim_updates=0;
     created=removed=disabled=0;
 }
 static void tick(void) {
@@ -82,38 +92,36 @@ static void transitions_do_not_cancel(void) {
         assert(created==1);
     }
 }
-static float reload_direction[3];
-static unsigned reload_aims;
-static void record_reload_aim(void *actor,const void *direction) {
-    assert(actor==human);
-    memcpy(reload_direction,direction,sizeof reload_direction);
-    ++reload_aims;
-}
-
 static void test_reload_tracking(void) {
     DK2ML_Regs orientation={.rcx=(uintptr_t)human};
-    aim_in_direction=record_reload_aim;
     for(unsigned queued=0;queued<2;++queued) {
         setup();
-        if(queued) tick();
-        reload_aims=0;
+        if(queued) {
+            tick();
+            assert(aim_updates==1 && aim_direction[0]==10 && aim_direction[2]==20);
+        }
         U32(weapon,0x2c)=8;
         tick();
         assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
-        assert(reload_direction[0]==10 && reload_direction[2]==20);
+        assert(aim_direction[0]==10 && aim_direction[2]==20);
         F32(human,0x6c)=3;
         U32(weapon,0x2c)=10;
         assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
-        assert(reload_direction[0]==7);
+        assert(aim_direction[0]==7);
         F32(action,0x150)=-5;
         U32(weapon,0x2c)=11;
         assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
-        assert(reload_direction[0]==-8 && created==queued);
+        assert(aim_direction[0]==-8 && created==queued);
+        assert(aim_updates==4);
+        U32(weapon,0x2c)=5;
+        assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(aim_direction[0]==-8 && aim_updates==(queued ? 4u : 5u));
+        tick();
+        assert(created==1 && orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+        unsigned updates=aim_updates;
         fake_disable(action);
-        assert(orientation_pre(&orientation,NULL)==DK2ML_CALL_ORIGINAL);
-        assert(reload_aims==3);
+        assert(orientation_pre(&orientation,NULL)==DK2ML_CALL_ORIGINAL && aim_updates==updates);
     }
-    aim_in_direction=NULL;
 }
 
 static void pending_reload_and_priority_work(void) {
