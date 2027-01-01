@@ -28,11 +28,11 @@ bool gameplay_diagnostics_enabled(void) { return false; }
 static bool reload_active;
 bool gameplay_reload_preserves_look(uintptr_t h) { return h && reload_active; }
 bool gameplay_reload_allows_look(uintptr_t h) { return h && reload_active; }
+static int w_type=0x18,w_controllable=0x1c;
+static int64_t w_good=1;
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
-static int w_type=0x18,w_controllable=0x1c;
 static int w_head=0,w_next=8,w_owner=16,off_head=0,off_next=8,off_owner=16;
-static int64_t w_good=1;
 static void *human_list,*wait_server_list;
 #include "clear_holds_native.h"
 
@@ -701,6 +701,7 @@ static void test_throw_keeps_look(void) {
     memset(hold,0,sizeof hold);
     memset(pie,0,sizeof pie);
     layout(pie,hold,2,8);
+    AT(int,human,w_type)=(int)w_good;
     AT(int,hold,w_action+w_atype)=WAIT_GRENADE_ACTION;
     AT(int,pie,w_action+w_atype)=6;
     AT(unsigned,pie,w_action+w_flags)=2;
