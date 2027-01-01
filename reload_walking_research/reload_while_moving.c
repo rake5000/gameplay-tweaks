@@ -29,6 +29,7 @@ static void (*queue_crouch)(void *,bool);
 static _Thread_local uintptr_t running_transition_human;
 static _Thread_local uintptr_t running_transition_action;
 static _Thread_local bool running_transition_was_moving;
+static _Thread_local uintptr_t walking_look_reload;
 #define U32(p,o) (*(uint32_t *)((uintptr_t)(p)+(o)))
 #define PTR(p,o) (*(uintptr_t *)((uintptr_t)(p)+(o)))
 #define CUSTOM_RELOAD 0x524c
@@ -183,6 +184,27 @@ static void reset_facing_watch(const DK2ML_Event *event,void *user) {
 static bool has_route_to_walk(uintptr_t h) {
     return U32(h,0x15c)<U32(h,0x180);
 }
+/* The shared waypoint hooks call these on the simulation thread. */
+bool gameplay_can_move_reload(uintptr_t h) {
+    return enabled && h && has_route_to_walk(h) && eligible_magazine(h);
+}
+
+bool gameplay_reload_allows_look(uintptr_t h) {
+    if(!enabled || !h || !PTR(h,0x1398) || U32(PTR(h,0x1398),0x2c)!=10) return false;
+    if(!magazine_reloading(h)) return false;
+    for(unsigned i=0;i<64;i++) {
+        FacingWatch *watch=&facing_watch[i];
+        if(watch->human!=h) continue;
+        if(watch->id!=U32(h,0x10) || watch->item!=PTR(h,0x1398)) return false;
+        /* Orientation can precede the first movement cleanup after takeover.
+           Consume the reload's locks once, before the live look is evaluated. */
+        if(cleanup_native_reload_locks(h,watch->reload_locks)) watch->reload_locks=0;
+        return true;
+    }
+    /* A direct reload command can start without an ActionReload waypoint. */
+    return has_route_to_walk(h) && !(U32(h,0x1fc)&1);
+}
+
 static bool crouch_walking_at_reload(uintptr_t h,uintptr_t a) {
     if(!eligible_magazine(h) ||
        (U32(h,0x1fc)&0x60)!=0x20 || (U32(a,0x170)&3)!=2 ||
@@ -225,9 +247,20 @@ static int collision_pre(DK2ML_Regs *r,void *u) {
     (void)u;
     r->scratch[0]=running_transition_human;r->scratch[1]=running_transition_action;
     r->scratch[2]=running_transition_was_moving;
+    r->scratch[3]=walking_look_reload;
+    walking_look_reload=0;
     running_transition_human=0;running_transition_action=0;
     running_transition_was_moving=false;
     uintptr_t h=r->rcx,a=r->rdx;
+    /* This callback precedes the shared queue swap. Remember only a moving
+       look followed immediately by the colliding reload, for this call. */
+    if(h && a && U32(a,0x13c)==1 && U32(a,0x174)==0 && !(U32(h,0x1fc)&0x41) &&
+       gameplay_can_move_reload(h) && U32(h,0x1538)>=2 && PTR(h,0x1530)) {
+        uintptr_t list=PTR(h,0x1530),look=PTR(list,0);
+        if(PTR(list,8)==a && look && U32(look,0x13c)>=4 && U32(look,0x13c)<=6 &&
+           (U32(look,0x170)&3)==2 && U32(look,0x174)==0)
+            walking_look_reload=a;
+    }
     if(enabled && a && U32(a,0x13c)==1 && U32(a,0x174)==0 &&
        owner(a)==h && eligible(h) && (U32(h,0x1fc)&0x40) &&
        U32(h,0x204)==70 && U32(h,0x208)==0) {
@@ -246,6 +279,7 @@ static void collision_post(DK2ML_Regs *r,void *u) {
     }
     running_transition_human=r->scratch[0];running_transition_action=r->scratch[1];
     running_transition_was_moving=r->scratch[2]!=0;
+    walking_look_reload=r->scratch[3];
 }
 static void changed(const DK2ML_Option *o,void *u) {
     (void)o;(void)u;
@@ -366,7 +400,9 @@ static int reload_pre(DK2ML_Regs *r,void *u) {
         if(crouch_walking) U32(h,0x1fc)=(U32(h,0x1fc)&~1u)|stop;
         return DK2ML_CALL_ORIGINAL;
     }
-    if(U32(h,0x200)==0) inherited_locks|=U32(h,0x1fc)&~previous_flags&0x18;
+    uint32_t acquired=U32(h,0x1fc)&~previous_flags;
+    inherited_locks|=acquired&(U32(h,0x200)==0 ? 0x18u : 0x10u);
+    if(walking_look_reload==a && has_route_to_walk(h)) U32(h,0x1fc)&=~1u;
     U32(a,0x188)=CUSTOM_RELOAD;
     release_retired_pie_view(h);
     if(!w)w=watch_facing(h);

@@ -263,4 +263,40 @@ int main(void) {
     assert(gameplay_reload_completed_run(h,123)==2);
     puts("PASS: completed reload visual sync requires a live owned magazine and Run marker");
 
+    memset(facing_watch,0,sizeof facing_watch);
+    U32(h,0x1218)=U32(h,0x121c)=0;
+    U32(h,0x15c)=2; U32(h,0x180)=8;
+    U32(h,0x1fc)=0x18; U32(h,0x200)=2;
+    U32(a,0x13c)=6;
+    U32(item,0x2c)=10;
+    assert(gameplay_can_move_reload(h));
+    FacingWatch *watch=watch_facing(h);
+    assert(watch);
+    watch->reload_locks=0x10;
+    assert(gameplay_reload_allows_look(h));
+    assert(!watch->reload_locks && U32(h,0x1fc)==8 && U32(h,0x200)==2);
+    U32(h,0x1fc)|=0x10;
+    U32(item,0x2c)=5;
+    finish_facing_watch(h);
+    assert(!gameplay_reload_allows_look(h) && U32(h,0x1fc)==0x18);
+    _Alignas(8) unsigned char pie[0x190]={0};
+    uintptr_t route[]={(uintptr_t)pie,a};
+    PTR(h,0x1530)=(uintptr_t)route;
+    U32(h,0x1538)=2;
+    U32(pie,0x13c)=6; U32(pie,0x170)=2;
+    U32(a,0x13c)=1; U32(a,0x188)=0; U32(a,0x170)=0;
+    U32(h,0x200)=0; U32(h,0x1fc)=0; U32(item,0x2c)=3;
+    process_reload=begin_guarded_reload;
+    collision_pre(&collision,NULL);
+    assert(walking_look_reload==a);
+    route[0]=a; route[1]=(uintptr_t)pie;
+    U32(a,0x170)=2; U32(h,0x1fc)=1;
+    assert(reload_pre(&reload,NULL)==DK2ML_SKIP_ORIGINAL && !(U32(h,0x1fc)&1));
+    collision_post(&collision,NULL);
+    assert(!walking_look_reload && gameplay_reload_allows_look(h));
+
+    enabled=false;
+    U32(item,0x2c)=10;
+    assert(!gameplay_can_move_reload(h) && !gameplay_reload_allows_look(h));
+
 }

@@ -22,6 +22,8 @@ static bool wait_pie_ready;
 static int w_flags;
 static int64_t w_no_code;
 static void (*wait_trigger)(void *);
+extern bool gameplay_can_move_reload(uintptr_t human);
+extern bool gameplay_reload_allows_look(uintptr_t human);
 static _Thread_local void *wait_creating;
 static void (*wait_pie_created)(void *owner, void *pin, unsigned target);
 
@@ -73,6 +75,11 @@ static bool wait_suppressing(void *human) {
         AT(int,items[0],w_action+w_atype)==WAIT_SUPPRESSIVE_FIRE_ACTION_115;
 }
 
+static bool reload_preserves_look(void *human,void *action) {
+    return action && AT(int,action,w_atype)==1 && AT(int,action,w_code)==w_no_code &&
+           gameplay_can_move_reload((uintptr_t)human);
+}
+
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     (void)user;
     regs->scratch[0]=0;
@@ -86,7 +93,19 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
         regs->scratch[2]=regs->rcx;
         regs->scratch[3]=AT(unsigned,action,4); // sActionWP::targetId
     }
-    if (!wait_pie_ready || type!=w_wait) return DK2ML_CALL_ORIGINAL;
+    if (!wait_pie_ready) return DK2ML_CALL_ORIGINAL;
+    void *human=(void *)(uintptr_t)regs->rcx;
+    if (reload_preserves_look(human,action)) {
+        void **items=wait_action_list(human,1);
+        if (items && wait_active_pie(items[0]) && AT(int,items[0],w_action+w_code)==w_no_code) {
+            // Use the existing native replacement guard without tagging a reload as a hold.
+            regs->scratch[0]=2;
+            regs->scratch[1]=(uintptr_t)wait_creating;
+            wait_creating=human;
+        }
+        return DK2ML_CALL_ORIGINAL;
+    }
+    if (type!=w_wait) return DK2ML_CALL_ORIGINAL;
     int tag=AT(int,action,WAIT_REQUEST_STATE);
     if (((unsigned)tag&0xffff0000u)!=AUTO_WAIT_REQUEST) return DK2ML_CALL_ORIGINAL;
 
@@ -112,14 +131,15 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
         wait_pie_created((void *)(uintptr_t)regs->scratch[2],entity,(unsigned)regs->scratch[3]);
     if (!wait_pie_ready) return;
 
+    bool automatic=regs->scratch[0]==1;
     uint32_t id=AT(uint32_t,entity,off_id);
     if (id<WAIT_ENTITY_LIMIT) {
         InterlockedExchange(&wait_aim_recovering[id], 0);
         InterlockedExchange(&wait_manual_code_edits[id], 0);
-        InterlockedExchangePointer(&wait_auto_actions[id], regs->scratch[0] ? entity : NULL);
-        if (regs->scratch[0]) InterlockedExchange(&wait_auto_recorded, 1);
+        InterlockedExchangePointer(&wait_auto_actions[id], automatic ? entity : NULL);
+        if (automatic) InterlockedExchange(&wait_auto_recorded, 1);
     }
-    if (!regs->scratch[0]) return;
+    if (!automatic) return;
 
     // Terminal creation inserts at the front. Give an in-progress action
     // or an active pie's manual go-code priority over the new hold.
@@ -218,7 +238,9 @@ static int wait_collision_pre(DK2ML_Regs *regs, void *user) {
     // can now become first if that item is a pie with no pending go-code.
     if (wait_active_pie(items[0]) && AT(int,items[0],w_action+w_code)==w_no_code &&
         wait_action_list(human,2) && (hold==items[1] || (terminal && hold==items[0])) &&
-        wait_is_automatic(items[1])) {
+        (wait_is_automatic(items[1]) ||
+         (hold==items[1] && items[1] && !(AT(unsigned,items[1],w_action+w_flags)&3) &&
+          reload_preserves_look(human,(unsigned char *)items[1]+w_action)))) {
         regs->scratch[0]=(uintptr_t)items[0];
         hold=items[1];
         regs->scratch[1]=(uintptr_t)hold;

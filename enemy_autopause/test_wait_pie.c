@@ -25,6 +25,9 @@ static bool paused;
 static bool is_paused(void *s) { assert(s==server); return paused; }
 static int w_ownerid=0x30;
 bool gameplay_diagnostics_enabled(void) { return false; }
+static bool moving_reload;
+bool gameplay_can_move_reload(uintptr_t h) { return h && moving_reload; }
+bool gameplay_reload_allows_look(uintptr_t h) { return h && moving_reload; }
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
 static int w_type=0x18,w_controllable=0x1c;
@@ -602,6 +605,86 @@ static void test_player_pin_notification(void) {
     gameplay_contact_set_pie_created(NULL);
 }
 
+static ContactPoint reload_heading;
+static unsigned reload_looks;
+
+static void fixture_reload_look(void *owner,const ContactPoint *direction) {
+    assert(owner==human && !(AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_VIEW_DIR));
+    reload_heading=*direction;
+    ++reload_looks;
+}
+
+static void fixture_reload_aim(void *owner,const ContactPoint *direction) {
+    assert(owner==human && direction->x==reload_heading.x && direction->z==reload_heading.z);
+    assert(AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_VIEW_DIR);
+}
+
+static void test_reload_look(void) {
+    memset(human,0,sizeof human);
+    memset(hold,0,sizeof hold);
+    memset(pie,0,sizeof pie);
+    memset(brain,0,sizeof brain);
+    moving_reload=true;
+    wait_aim_ready=true;
+    wait_pie_ready=true;
+    wait_pie_direction=fixture_pie_direction;
+    reload_look_in_direction=fixture_reload_look;
+    wait_aim_in_direction=fixture_reload_aim;
+    AT(void *,human,WAIT_BRAIN)=brain;
+    AT(int,brain,WAIT_BRAIN_TYPE)=WAIT_PLAYER_BRAIN;
+    AT(uint32_t,human,off_id)=AT(uint32_t,pie,w_action+w_ownerid)=3;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id)=44;
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=WAIT_LOCK_VIEW_DIR;
+    AT(int,pie,w_action+w_atype)=4;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(ContactPoint,pie,w_action+8)=((ContactPoint){1,0,0});
+    AT(int,hold,w_action+w_atype)=1;
+    AT(uint32_t,hold,off_id)=45;
+    layout(pie,hold,2,8);
+
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)(hold+w_action);
+    wait_create_pre(&create,NULL);
+    assert(wait_keep_active_115(human));
+    create.rax=(uintptr_t)hold;
+    wait_create_post(&create,NULL);
+    assert(!wait_creating && !wait_auto_actions[45]);
+
+    DK2ML_Regs collision=args(0,hold);
+    AT(int,hold,w_action+w_code)=3;
+    wait_collision_pre(&collision,NULL);
+    assert(items[0]==pie);
+    AT(int,hold,w_action+w_code)=0;
+    wait_collision_pre(&collision,NULL);
+    assert(items[0]==hold);
+    wait_collision_post(&collision,NULL);
+    assert(items[0]==pie && items[1]==hold);
+    wait_collision_pre(&collision,NULL);
+    AT(unsigned,hold,w_action+w_flags)=2;
+    wait_collision_post(&collision,NULL);
+    assert(items[0]==hold && items[1]==pie);
+
+    DK2ML_Regs orientation={.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(reload_looks==1 && reload_heading.x==1);
+    layout(pie,NULL,3,8);
+    AT(int,pie,w_action+w_atype)=6;
+    AT(ContactPoint,pie,w_action+8)=((ContactPoint){0,0,-2});
+    wait_aim_orientation_pre(&orientation,NULL);
+    assert(reload_looks==2 && reload_heading.z==-1);
+    AT(unsigned,pie,w_action+w_flags)=3;
+    assert(!follow_reload_look(human));
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=48;
+    assert(!follow_reload_look(human));
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=44;
+    layout(NULL,NULL,4,8);
+    assert(!follow_reload_look(human));
+    moving_reload=false;
+    layout(pie,NULL,4,8);
+    assert(!follow_reload_look(human) && reload_looks==2);
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -669,5 +752,6 @@ int main(void) {
     test_automatic_wait_look_edit();
     test_active_suppression_rejects_automatic_holds();
     test_player_pin_notification();
+    test_reload_look();
     return 0;
 }

@@ -5,6 +5,7 @@ enum {
     WAIT_MOVE_FLAGS = 0x1fc,
     WAIT_LOOK_OWNER = 0x200,
     WAIT_AIM_IN_DIR = 0x04,
+    WAIT_LOCK_VIEW_DIR = 0x08,
     WAIT_LOCK_AIM_DIR = 0x10,
     WAIT_AIM_DIRECTION = 0x234,
     WAIT_HEAD_DIRECTION = 0x25c,
@@ -18,6 +19,7 @@ static bool wait_aim_ready;
 /* Optional read-only observer: 0=entry, 1=blend, 2=protect. */
 static void (*wait_aim_observer)(void *,int);
 static void *(*wait_aim_owner)(void *);
+static void (*reload_look_in_direction)(void *,const ContactPoint *);
 static void (*wait_aim_in_direction)(void *,const ContactPoint *);
 static void (*wait_pie_direction)(const void *,ContactPoint *,float *);
 
@@ -262,11 +264,45 @@ static void wait_aim_reset(void) {
     memset(wait_aim_releases,0,sizeof wait_aim_releases);
 }
 
+/* The same waypoint may be edited in place, replaced or deleted between ticks.
+   Read only the executing order, including a look behind the reload/run marker. */
+static bool follow_reload_look(void *human) {
+    void **items=wait_action_list(human,1);
+    if (!items || !items[0]) return false;
+    void *look=items[0];
+    int type=AT(int,look,w_action+w_atype);
+    if ((type==1 || type==8) && AT(int,look,w_action+w_code)==w_no_code &&
+        wait_active_action(look) && wait_action_list(human,2)) look=items[1];
+    if (!wait_active_pie(look) || AT(int,look,w_action+w_code)!=w_no_code ||
+        AT(uint32_t,look,w_action+w_ownerid)!=AT(uint32_t,human,off_id) ||
+        !gameplay_reload_allows_look((uintptr_t)human)) return false;
+
+    unsigned *flags=(unsigned *)((unsigned char *)human+WAIT_MOVE_FLAGS);
+    uint32_t owner=AT(uint32_t,human,WAIT_LOOK_OWNER);
+    if ((*flags&WAIT_LOCK_AIM_DIR) || (owner && owner!=AT(uint32_t,look,off_id)) ||
+        (!owner && (*flags&WAIT_LOCK_VIEW_DIR))) return false;
+    void *brain=AT(void *,human,WAIT_BRAIN);
+    if (!brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN ||
+        wait_has_live_target(brain)) return false;
+
+    ContactPoint direction;
+    if (!wait_read_pie_direction((unsigned char *)look+w_action,&direction)) return false;
+    // CmdLookInDirection ignores locked views. Borrow only this order's lock
+    // for the call and leave ownership and normal waypoint retirement intact.
+    unsigned view_lock=*flags&WAIT_LOCK_VIEW_DIR;
+    *flags&=~WAIT_LOCK_VIEW_DIR;
+    reload_look_in_direction(human,&direction);
+    *flags|=view_lock;
+    wait_aim_in_direction(human,&direction);
+    return true;
+}
+
 static int wait_aim_orientation_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     if (!wait_aim_ready) return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
     if (wait_aim_observer) wait_aim_observer(human,0);
+    if (follow_reload_look(human)) return DK2ML_CALL_ORIGINAL;
     unsigned *flags=(unsigned *)((unsigned char *)human+WAIT_MOVE_FLAGS);
     void **items=wait_action_list(human,2);
     void *hold=items?items[0]:NULL;
@@ -320,11 +356,13 @@ static void wait_aim_init(void) {
     void *timer=api->ResolveSymbol("ActionWP_Server::ActionWaitForGoCode");
     void *owner=api->ResolveSymbol("ActionWP_Server::GetOwner");
     void *direction=api->ResolveSymbol("sActionWP::GetLookAtDir");
+    void *look=api->ResolveSymbol("Human_Server::CmdLookInDirection");
     void *aim=api->ResolveSymbol("Human_Server::CmdAimInDirection");
     void *orientation=api->ResolveSymbol("Human_Server::UpdateOrientationOnWaypoints");
     void *release=api->ResolveSymbol("ActionWP_Server::DisableGoCode");
     static const unsigned char fallback_115[]={0xf6,0x83,0xfc,0x01,0x00,0x00,0x14};
-    if ((uintptr_t)timer!=wait_pie_image+(0x2cffd0) || (uintptr_t)owner!=wait_pie_image+(0x2caac0) ||
+    if ((uintptr_t)look!=wait_pie_image+0x2eab30 ||
+        (uintptr_t)timer!=wait_pie_image+(0x2cffd0) || (uintptr_t)owner!=wait_pie_image+(0x2caac0) ||
         (uintptr_t)direction!=wait_pie_image+(0x20d540) || (uintptr_t)aim!=wait_pie_image+(0x2eab90) ||
         (uintptr_t)orientation!=wait_pie_image+(0x2e4f20) || (uintptr_t)release!=wait_pie_image+(0x2d00f0) ||
         (memcmp((void *)(wait_pie_image+0x2e558d),fallback_115,sizeof fallback_115)) ||
@@ -345,6 +383,7 @@ static void wait_aim_init(void) {
         return;
     }
     wait_aim_owner=(void *(*)(void *))owner;
+    reload_look_in_direction=(void (*)(void *,const ContactPoint *))look;
     wait_aim_in_direction=(void (*)(void *,const ContactPoint *))aim;
     wait_pie_direction=(void (*)(const void *,ContactPoint *,float *))direction;
     wait_aim_ready=api->CreateSafeHook(timer,wait_aim_pre,wait_aim_post,NULL)==DK2ML_OK &&
