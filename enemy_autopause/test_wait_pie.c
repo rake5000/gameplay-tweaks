@@ -480,7 +480,7 @@ static void test_automatic_wait_look_edit(void) {
 
     DK2ML_Regs read=args(WAIT_ACTION_EDIT_READ_RETURN,NULL);
     read.rcx=(uintptr_t)edit;
-    read.rsi=(uintptr_t)hold;
+    read.rbx=(uintptr_t)hold;
     // The D hold at route index 74 received a look edit while the original pie was active.
     const int codes[]={4,1,2,3,5};
     for (unsigned i=0;i<sizeof codes/sizeof codes[0];i++) {
@@ -740,6 +740,41 @@ static void test_throw_keeps_look(void) {
     assert(!turn.scratch[0]);
 }
 
+static void *fake_create_throw(void *owner,int type,void *action,bool branch,bool preview) {
+    assert(owner==human && type==w_good && !branch && !preview);
+    assert(AT(int,action,w_atype)==WAIT_GRENADE_ACTION);
+    assert(!(AT(unsigned,action,w_flags)&3) && !AT(uint32_t,action,WAIT_REQUEST_STATE));
+    assert(wait_keep_active_115(human));
+    return hold;
+}
+
+static void test_grenade_conversion_becomes_separate_order(void) {
+    _Alignas(8) unsigned char pool[0x300]={0},incoming[0x54]={0};
+    void *saved_server=server;
+    server=pool;
+    AT(void *,pool,0x2f0)=human;
+    memset(human,0,sizeof human);
+    memset(pie,0,sizeof pie);
+    layout(pie,NULL,2,8);
+    AT(uint32_t,human,off_id)=AT(uint32_t,pie,w_action+w_ownerid)=1;
+    AT(int,human,w_type)=(int)w_good;
+    AT(int,pie,w_action+w_atype)=6;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(int,incoming,w_atype)=WAIT_GRENADE_ACTION;
+    AT(unsigned,incoming,w_flags)=2;
+    AT(uint32_t,incoming,WAIT_REQUEST_STATE)=7;
+    wait_create_waypoint=fake_create_throw;
+    DK2ML_Regs edit=args(WAIT_ACTION_EDIT_READ_RETURN,incoming);
+    edit.rbx=(uintptr_t)pie;
+    edit.rcx=(uintptr_t)incoming;
+    wait_action_edit_read_pre(&edit,NULL);
+    wait_action_edit_read_post(&edit,NULL);
+    assert(AT(int,incoming,w_atype)==6 && AT(unsigned,incoming,w_flags)==2);
+    assert(!wait_creating);
+    wait_create_waypoint=NULL;
+    server=saved_server;
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -809,5 +844,6 @@ int main(void) {
     test_player_pin_notification();
     test_reload_look();
     test_throw_keeps_look();
+    test_grenade_conversion_becomes_separate_order();
     return 0;
 }
