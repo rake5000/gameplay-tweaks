@@ -25,7 +25,6 @@ static void (*wait_trigger)(void *);
 extern bool gameplay_reload_preserves_look(uintptr_t human);
 extern bool gameplay_reload_allows_look(uintptr_t human);
 static _Thread_local void *wait_creating;
-static void *(*wait_create_waypoint)(void *,int,void *,bool,bool);
 static void (*wait_pie_created)(void *owner, void *pin, unsigned target);
 
 void gameplay_contact_set_pie_created(void (*callback)(void *, void *, unsigned)) {
@@ -209,21 +208,14 @@ static bool wait_is_coordination_code(int code) {
 static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     regs->scratch[0]=0;
-    regs->scratch[2]=0;
-    // The edit receiver decodes a temporary sActionWP. RBX holds the
+    // The edit receiver decodes a temporary sActionWP. RSI holds the
     // existing server waypoint at this call, before native replacement.
     if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN ||
-        !regs->rbx || !regs->rcx) return DK2ML_CALL_ORIGINAL;
-    void *waypoint=(void *)(uintptr_t)regs->rbx;
+        !regs->rsi || !regs->rcx) return DK2ML_CALL_ORIGINAL;
+    void *waypoint=(void *)(uintptr_t)regs->rsi;
     unsigned char *current=(unsigned char *)waypoint+w_action;
     int code=AT(int,current,w_code);
-    int type=AT(int,current,w_atype);
-    if (type>=4 && type<=6 && code==w_no_code && !(AT(unsigned,current,w_flags)&1)) {
-        regs->scratch[2]=(uintptr_t)waypoint;
-        regs->scratch[1]=regs->rcx;
-        return DK2ML_CALL_ORIGINAL;
-    }
-    if (type==w_wait && (code==w_waitcode || wait_is_coordination_code(code)) &&
+    if (AT(int,current,w_atype)==w_wait && (code==w_waitcode || wait_is_coordination_code(code)) &&
         wait_is_unedited_automatic(waypoint)) {
         regs->scratch[0]=(uintptr_t)current;
         regs->scratch[1]=regs->rcx;
@@ -231,39 +223,11 @@ static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
-static void wait_split_throw_edit(void *waypoint,void *incoming) {
-    if (!wait_create_waypoint || !*server_slot || AT(int,incoming,w_code)!=w_no_code) return;
-    void *current=(unsigned char *)waypoint+w_action;
-    uint32_t owner=AT(uint32_t,current,w_ownerid);
-    if (!owner || owner>=WAIT_ENTITY_LIMIT) return;
-    void *human=AT(void *,*server_slot,0x2e8+owner*sizeof(void *));
-    if (!human || AT(uint32_t,human,off_id)!=owner || !action_preserves_look(human,incoming)) return;
-    int count=AT(int,human,w_actions+w_count);
-    void **items=wait_action_list(human,1);
-    if (!items || count>256) return;
-    int index=0;
-    while (index<count && items[index]!=waypoint) ++index;
-    if (index==count) return;
-
-    _Alignas(8) unsigned char grenade[0x54];
-    memcpy(grenade,incoming,sizeof grenade);
-    AT(unsigned,grenade,w_flags)&=~3u;
-    AT(uint32_t,grenade,WAIT_REQUEST_STATE)=0;
-    void *previous=wait_creating;
-    wait_creating=human;
-    void *created=wait_create_waypoint(human,AT(int,human,w_type),grenade,false,false);
-    wait_creating=previous;
-    if (created) memcpy(incoming,current,sizeof grenade);
-}
-
 static void wait_action_edit_read_post(DK2ML_Regs *regs,void *user) {
     (void)user;
-    void *waypoint=(void *)(uintptr_t)regs->scratch[2];
-    void *incoming=(void *)(uintptr_t)regs->scratch[1];
-    if (waypoint && AT(int,incoming,w_atype)==WAIT_GRENADE_ACTION)
-        wait_split_throw_edit(waypoint,incoming);
     const void *current=(const void *)(uintptr_t)regs->scratch[0];
     if (!current) return;
+    void *incoming=(void *)(uintptr_t)regs->scratch[1];
     int type=AT(int,incoming,w_atype);
     if (type<4 || type>6) return;
     // A look edit can inherit the automatic hold's code and turn it into
@@ -381,7 +345,6 @@ static void wait_pie_init(void) {
         api->Log("Wait for Clear: independent holds unavailable: native contract mismatch");
         return;
     }
-    wait_create_waypoint=(void *(*)(void *,int,void *,bool,bool))create;
     wait_trigger=(void (*)(void *))trigger;
     wait_pie_ready=
         api->CreateSafeHook(throw_command,wait_throw_turn_pre,wait_throw_turn_post,NULL)==DK2ML_OK &&

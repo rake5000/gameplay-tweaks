@@ -1,10 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.6-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.7-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
 
-## Version 1.0.6-dev
+## Version 1.0.7-dev
 
-- Choosing a grenade from the waypoint menu preserves the existing pie point or strafe heading.
+- Fixed duplicate grenade waypoints and overlapping previews when dragging a grenade target from an existing pie or strafe waypoint.
 
 ## Version 1.0.5-dev
 
