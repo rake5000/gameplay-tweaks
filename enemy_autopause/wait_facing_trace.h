@@ -20,7 +20,10 @@ typedef struct {
 } WaitFacingSample;
 typedef struct {
     void *server,*human;
-    uint32_t tick;
+    uint32_t tick,observed_lock,diverging_pie,diverging_since;
+    uint32_t decision_hold,decision_pie;
+    const char *decision;
+    bool divergence_reported;
     bool before_valid,last_valid;
     unsigned entries,blends,protects;
     WaitFacingSample before,last;
@@ -30,23 +33,57 @@ static bool wait_facing_ready;
 static unsigned wait_facing_lines;
 static WaitFacingState wait_facing_states[WAIT_ENTITY_LIMIT];
 
+// Copy names on the client thread. Server callbacks never follow client pointers.
+typedef struct { char text[52]; } WaitName;
+static WaitName wait_names[WAIT_ENTITY_LIMIT];
+static SRWLOCK wait_name_lock=SRWLOCK_INIT;
+static bool wait_names_ready;
+static const char *(*wait_localize)(const char *,bool,const char *);
+
+static WaitName wait_name(uint32_t owner) {
+    WaitName name={"?"};
+    if (owner>=WAIT_ENTITY_LIMIT) return name;
+    AcquireSRWLockShared(&wait_name_lock);
+    if (wait_names[owner].text[0]) name=wait_names[owner];
+    ReleaseSRWLockShared(&wait_name_lock);
+    return name;
+}
+
+static void wait_cache_name(void *human) {
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (!owner || owner>=WAIT_ENTITY_LIMIT) return;
+    AcquireSRWLockShared(&wait_name_lock);
+    bool cached=wait_names[owner].text[0]!=0;
+    ReleaseSRWLockShared(&wait_name_lock);
+    if (cached) return;
+    const char *name=(const char *)human+0x220;
+    if (!*name || !memchr(name,0,sizeof(WaitName))) return;
+    if (*name=='@' && wait_localize) {
+        const char *translated=wait_localize(name,false,NULL);
+        if (translated && *translated && strnlen(translated,sizeof(WaitName))<sizeof(WaitName))
+            name=translated;
+    }
+    WaitName copy={0};
+    for (unsigned i=0;name[i] && i<sizeof copy.text-1;i++)
+        copy.text[i]=(unsigned char)name[i]<32?' ':name[i];
+    AcquireSRWLockExclusive(&wait_name_lock);
+    wait_names[owner]=copy;
+    ReleaseSRWLockExclusive(&wait_name_lock);
+    api->Log("PIE-OWNER owner=%u name=%s",owner,copy.text);
+}
+
 typedef struct {
     void *server,*human,*pie;
     uint32_t pie_id,hold_id;
     bool left_queue,completed;
 } WaitPieLifecycle;
 static WaitPieLifecycle wait_pie_lifecycles[WAIT_ENTITY_LIMIT];
-static unsigned wait_pie_lifecycle_lines;
 
 static void wait_pie_lifecycle_log(const char *event,uint32_t owner,
                                   const WaitPieLifecycle *tracked,int detail,int extra) {
-    if (wait_pie_lifecycle_lines>=WAIT_FACING_LIMIT) return;
-    ++wait_pie_lifecycle_lines;
-    api->Log("PIE-LIFECYCLE %s t=%u wall=%llu owner=%u hold=%u pie=%u detail=%d extra=%d",
+    api->Log("PIE-LIFECYCLE %s t=%u wall=%llu owner=%u name=%s hold=%u pie=%u detail=%d extra=%d",
         event,AT(uint32_t,tracked->server,off_time),(unsigned long long)GetTickCount64(),
-        owner,tracked->hold_id,tracked->pie_id,detail,extra);
-    if (wait_pie_lifecycle_lines==WAIT_FACING_LIMIT)
-        api->Log("PIE-LIFECYCLE map record limit reached (600)");
+        owner,wait_name(owner).text,tracked->hold_id,tracked->pie_id,detail,extra);
 }
 
 static void wait_pie_lifecycle_track(void *human,uint32_t owner,uint32_t hold_id,uint32_t pie_id) {
@@ -96,7 +133,7 @@ static void wait_pie_lifecycle_release(void *hold,int16_t before,int16_t after) 
 static int wait_pie_lifecycle_end_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *pie=(void *)(uintptr_t)regs->rcx;
-    if (!pie || !*server_slot || wait_pie_lifecycle_lines>=WAIT_FACING_LIMIT) return DK2ML_CALL_ORIGINAL;
+    if (!pie || !*server_slot) return DK2ML_CALL_ORIGINAL;
     int type=AT(int,pie,w_action+w_atype);
     if (type<4 || type>6) return DK2ML_CALL_ORIGINAL;
     void *human=wait_aim_owner(pie);
@@ -141,18 +178,18 @@ enum {
 };
 typedef struct {
     void *waypoint,*visual;
+    ULONGLONG logged_at;
     int type,code;
     unsigned flags;
     uint32_t owner;
     ContactPoint origin,look;
 } WaitClientPie;
 static WaitClientPie wait_client_pies[WAIT_ENTITY_LIMIT];
-static unsigned wait_client_pie_lines;
 
 static void wait_client_pie_post(DK2ML_Regs *regs,void *user) {
     (void)user;
     void *waypoint=(void *)(uintptr_t)regs->scratch[0];
-    if (!waypoint || wait_client_pie_lines>=WAIT_FACING_LIMIT) return;
+    if (!waypoint) return;
     uint32_t id=AT(uint32_t,waypoint,off_id);
     if (!id || id>=WAIT_ENTITY_LIMIT) return;
     WaitClientPie *last=&wait_client_pies[id];
@@ -167,16 +204,18 @@ static void wait_client_pie_post(DK2ML_Regs *regs,void *user) {
         .origin=AT(ContactPoint,waypoint,WAIT_CLIENT_ORIGIN),
         .look=AT(ContactPoint,waypoint,WAIT_CLIENT_LOOK)
     };
-    if (last->waypoint==waypoint && last->visual==next.visual &&
+    bool same=last->waypoint==waypoint && last->visual==next.visual &&
         last->type==type && last->code==next.code && last->flags==next.flags &&
-        last->owner==next.owner && !memcmp(&last->origin,&next.origin,sizeof next.origin) &&
+        last->owner==next.owner;
+    if (same && !memcmp(&last->origin,&next.origin,sizeof next.origin) &&
         !memcmp(&last->look,&next.look,sizeof next.look)) return;
+    next.logged_at=GetTickCount64();
+    // Coalesce drag samples only. Always emit changes to the visual or action state.
+    if (same && (next.flags&4) && next.logged_at-last->logged_at<100) return;
     *last=pie?next:(WaitClientPie){0};
-    ++wait_client_pie_lines;
-    api->Log("PIE-VISUAL wall=%llu owner=%u action=%u type=%d code=%d flags=%x visual=%u origin=(%.3f,%.3f) look=(%.3f,%.3f)",
-             (unsigned long long)GetTickCount64(),next.owner,id,type,next.code,next.flags,next.visual!=NULL,
+    api->Log("PIE-VISUAL wall=%llu owner=%u name=%s action=%u type=%d code=%d flags=%x visual=%u origin=(%.3f,%.3f) look=(%.3f,%.3f)",
+             (unsigned long long)next.logged_at,next.owner,wait_name(next.owner).text,id,type,next.code,next.flags,next.visual!=NULL,
              next.origin.x,next.origin.z,next.look.x,next.look.z);
-    if (wait_client_pie_lines==WAIT_FACING_LIMIT) api->Log("PIE-VISUAL map record limit reached (600)");
 }
 
 static int wait_client_pie_pre(DK2ML_Regs *regs,void *user) {
@@ -185,10 +224,7 @@ static int wait_client_pie_pre(DK2ML_Regs *regs,void *user) {
     return DK2ML_CALL_ORIGINAL;
 }
 
-static unsigned wait_client_lifecycle_lines;
-
 static int wait_client_lifecycle_pre(DK2ML_Regs *regs,void *user) {
-    if (wait_client_lifecycle_lines>=WAIT_FACING_LIMIT) return DK2ML_CALL_ORIGINAL;
     void *waypoint=(void *)(uintptr_t)regs->rcx;
     if (!waypoint) return DK2ML_CALL_ORIGINAL;
     uint32_t id=AT(uint32_t,waypoint,off_id);
@@ -197,27 +233,29 @@ static int wait_client_lifecycle_pre(DK2ML_Regs *regs,void *user) {
     bool visual=AT(void *,waypoint,WAIT_CLIENT_LOOK_VISUAL)!=NULL;
     const char *event=user;
     if (!visual && strcmp(event,"client-delete")) return DK2ML_CALL_ORIGINAL;
-    ++wait_client_lifecycle_lines;
-    api->Log("PIE-VISUAL %s wall=%llu owner=%u action=%u type=%d visual=%u",
-        event,(unsigned long long)GetTickCount64(),AT(uint32_t,waypoint,WAIT_CLIENT_OWNER),
+    uint32_t owner=AT(uint32_t,waypoint,WAIT_CLIENT_OWNER);
+    if (!strcmp(event,"client-delete")) wait_client_pies[id]=(WaitClientPie){0};
+    else wait_client_pies[id].visual=NULL;
+    api->Log("PIE-VISUAL %s wall=%llu owner=%u name=%s action=%u type=%d visual=%u",
+        event,(unsigned long long)GetTickCount64(),owner,wait_name(owner).text,
         id,type,visual);
-    if (wait_client_lifecycle_lines==WAIT_FACING_LIMIT)
-        api->Log("PIE-VISUAL client lifecycle map record limit reached (600)");
     return DK2ML_CALL_ORIGINAL;
 }
 
+static bool wait_diagnostics_active;
 static void wait_facing_reset(void) {
-    wait_pie_lifecycle_lines=0;
+    if (!wait_diagnostics_active) return;
+    AcquireSRWLockExclusive(&wait_name_lock);
+    memset(wait_names,0,sizeof wait_names);
+    ReleaseSRWLockExclusive(&wait_name_lock);
     memset(wait_pie_lifecycles,0,sizeof wait_pie_lifecycles);
-    wait_client_lifecycle_lines=0;
-    wait_client_pie_lines=0;
     memset(wait_client_pies,0,sizeof wait_client_pies);
     if (!wait_facing_ready) return;
     wait_facing_lines=0;
     memset(wait_facing_states,0,sizeof wait_facing_states);
 }
 
-static bool wait_facing_take(void *human,WaitFacingSample *s,bool force) {
+static bool wait_facing_take(void *human,WaitFacingSample *s) {
     *s=(WaitFacingSample){0};
     int count=AT(int,human,w_actions+w_count);
     void **items=wait_action_list(human,1);
@@ -239,7 +277,6 @@ static bool wait_facing_take(void *human,WaitFacingSample *s,bool force) {
             (!pie || a->id==s->lock)) pie=item;
     }
     bool relevant=hold && pie;
-    if (!relevant && !force) return false;
     if (hold) {
         s->hold=AT(uint32_t,hold,off_id);
         s->timer=AT(int16_t,hold,w_action+w_clear);
@@ -299,7 +336,7 @@ static void wait_facing_log(const char *phase,uint32_t now,uint32_t owner,
              "flags=%08x recovery=%ld target=%u/%d orientation=%u blend=%u protect=%u "
              "queue=%u/%d/%d/%x,%u/%d/%d/%x,%u/%d/%d/%x "
              "body=(%.3f,%.3f) look-goal=(%.3f,%.3f) aim=(%.3f,%.3f) "
-             "aim-goal=(%.3f,%.3f) head=(%.3f,%.3f) pie-raw=(%.3f,%.3f)",
+             "aim-goal=(%.3f,%.3f) head=(%.3f,%.3f) pie-raw=(%.3f,%.3f) name=%s",
         phase,now,owner,s->hold,s->pie,s->lock,s->timer,s->cursor,s->count,
         s->flags,s->recovery,s->target,(int)s->target_alive,
         state->entries,state->blends,state->protects,
@@ -308,17 +345,95 @@ static void wait_facing_log(const char *phase,uint32_t now,uint32_t owner,
         s->queue[2].id,s->queue[2].type,s->queue[2].code,s->queue[2].flags,
         (double)s->body.x,(double)s->body.z,(double)s->look_goal.x,(double)s->look_goal.z,
         (double)s->aim.x,(double)s->aim.z,(double)s->aim_goal.x,(double)s->aim_goal.z,
-        (double)s->head.x,(double)s->head.z,(double)s->pie_direction.x,(double)s->pie_direction.z);
+        (double)s->head.x,(double)s->head.z,(double)s->pie_direction.x,(double)s->pie_direction.z,wait_name(owner).text);
     if (wait_facing_lines==WAIT_FACING_LIMIT) api->Log("WAIT-FACING map record limit reached (600)");
 }
 
+static void wait_trace_lock(WaitFacingState *state,uint32_t owner,uint32_t lock,
+                            const WaitFacingSample *sample,const char *phase) {
+    uint32_t old=state->observed_lock;
+    if (old==lock) return;
+    state->observed_lock=lock;
+    const char *change=!old?"acquired":!lock?"lost":"replaced";
+    api->Log("PIE-LOCK %s t=%u owner=%u name=%s old=%u new=%u phase=%s front=%u type=%d hold=%u pie=%u target=%u",
+        change,AT(uint32_t,state->server,off_time),owner,wait_name(owner).text,old,lock,phase,
+        sample->queue[0].id,sample->queue[0].type,sample->hold,sample->pie,sample->target);
+}
+
+static void wait_trace_recovery(void *human,void *hold,void *pie,const char *reason) {
+    uint32_t owner=AT(uint32_t,human,off_id);
+    if (owner>=WAIT_ENTITY_LIMIT || !*server_slot) return;
+    WaitFacingState *state=&wait_facing_states[owner];
+    if (state->human!=human || state->server!=*server_slot) return;
+    uint32_t hold_id=hold?AT(uint32_t,hold,off_id):0;
+    uint32_t pie_id=pie?AT(uint32_t,pie,off_id):0;
+    bool restored=!strcmp(reason,"restored");
+    if (!restored && state->decision && state->decision_hold==hold_id &&
+        state->decision_pie==pie_id && !strcmp(state->decision,reason)) return;
+    state->decision=reason;
+    state->decision_hold=hold_id;
+    state->decision_pie=pie_id;
+    uint32_t lock=AT(uint32_t,human,WAIT_LOOK_OWNER);
+    if (restored) wait_trace_lock(state,owner,lock,&state->before,"combat-recovery");
+    api->Log("PIE-RECOVERY t=%u owner=%u name=%s hold=%u pie=%u lock=%u result=%s reason=%s",
+        AT(uint32_t,state->server,off_time),owner,wait_name(owner).text,hold_id,pie_id,lock,
+        restored?"restored":"skipped",reason);
+}
+
+static void wait_trace_divergence(WaitFacingState *state,uint32_t owner,uint32_t now,
+                                  const WaitFacingSample *sample) {
+    void *human=state->human;
+    int count=AT(int,human,w_actions+w_count);
+    void **items=wait_action_list(human,1);
+    void *pie=NULL;
+    if (!sample->target_alive && items && count<=4096) {
+        for (int i=0;i<count;i++) {
+            void *item=items[i];
+            if (!wait_active_pie(item) || AT(uint32_t,item,w_action+w_ownerid)!=owner) continue;
+            if (!pie) pie=item;
+            if (AT(uint32_t,item,off_id)==sample->lock) {
+                pie=item;
+                break;
+            }
+        }
+    }
+    ContactPoint dir;
+    float length=hypotf(sample->aim.x,sample->aim.z);
+    if (!pie || !isfinite(length) || length<=0.0001f ||
+        !wait_read_pie_direction((unsigned char *)pie+w_action,&dir)) {
+        state->diverging_pie=0;
+        return;
+    }
+    float dot=(dir.x*sample->aim.x+dir.z*sample->aim.z)/length;
+    uint32_t id=AT(uint32_t,pie,off_id);
+    if (!isfinite(dot) || dot>=0.8660254f || !id) {
+        state->diverging_pie=0;
+        return;
+    }
+    if (state->diverging_pie!=id) {
+        state->diverging_pie=id;
+        state->diverging_since=now;
+        state->divergence_reported=false;
+    }
+    uint32_t elapsed=now-state->diverging_since;
+    if (elapsed<=200 || state->divergence_reported) return;
+    state->divergence_reported=true;
+    api->Log("PIE-DIVERGENCE t=%u owner=%u name=%s pie=%u lock=%u hold=%u front=%u type=%d ms=%u degrees=%.1f aim=(%.3f,%.3f) expected=(%.3f,%.3f)",
+        now,owner,wait_name(owner).text,id,sample->lock,sample->hold,sample->queue[0].id,
+        sample->queue[0].type,elapsed,acosf(fmaxf(-1.0f,dot))*57.29578f,
+        sample->aim.x,sample->aim.z,dir.x,dir.z);
+}
+
 static void wait_facing_orientation(void *human,int phase) {
-    if (!wait_facing_ready || wait_facing_lines>=WAIT_FACING_LIMIT || !*server_slot) return;
+    if (!wait_facing_ready || !*server_slot) return;
     uint32_t owner=AT(uint32_t,human,off_id);
     if (owner>=WAIT_ENTITY_LIMIT) return;
     WaitFacingState *state=&wait_facing_states[owner];
     if (state->human!=human || state->server!=*server_slot) return;
-    if (phase==0) ++state->entries;
+    if (phase==0) {
+        wait_trace_lock(state,owner,AT(uint32_t,human,WAIT_LOOK_OWNER),&state->before,"before-orientation");
+        ++state->entries;
+    }
     else if (phase==1) ++state->blends;
     else if (phase==2) ++state->protects;
 }
@@ -338,7 +453,8 @@ static int wait_facing_update_pre(DK2ML_Regs *regs,void *user) {
         *state=(WaitFacingState){.human=human,.server=*server_slot};
     state->entries=state->blends=state->protects=0;
     /* Capture the pre-update snapshot even if a hold is added during the update. */
-    state->before_valid=wait_facing_take(human,&state->before,true);
+    state->before_valid=wait_facing_take(human,&state->before);
+    wait_trace_lock(state,owner,state->before.lock,&state->before,"before-update");
     wait_pie_lifecycle_check_queue(human,owner);
     if (state->before_valid)
         wait_pie_lifecycle_track(human,owner,state->before.hold,state->before.pie);
@@ -355,12 +471,15 @@ static void wait_facing_update_post(DK2ML_Regs *regs,void *user) {
     if (state->human!=human || state->server!=*server_slot ||
         AT(uint32_t,human,off_id)!=owner) return;
     WaitFacingSample after;
-    bool valid=wait_facing_take(human,&after,state->before_valid || state->last_valid);
+    bool valid=wait_facing_take(human,&after);
+    uint32_t now=AT(uint32_t,*server_slot,off_time);
+    wait_trace_lock(state,owner,after.lock,&after,"during-update");
+    wait_trace_divergence(state,owner,now,&after);
+    if (!after.hold) state->decision=NULL;
     wait_pie_lifecycle_check_queue(human,owner);
     if (valid) wait_pie_lifecycle_track(human,owner,after.hold,after.pie);
     if (wait_facing_lines>=WAIT_FACING_LIMIT) return;
     if (!valid && !state->before_valid && !state->last_valid) return;
-    uint32_t now=AT(uint32_t,*server_slot,off_time);
     bool changed=!state->last_valid || valid!=state->last_valid ||
         wait_facing_state_changed(&state->last,&after) ||
         wait_facing_state_changed(&state->before,&after);
@@ -388,11 +507,17 @@ static void wait_facing_init(bool diagnostics) {
         return;
     }
     if (!diagnostics) return;
+    wait_diagnostics_active=true;
+    wait_names_ready=api->GetFieldOffset("Human_Client","m_humanId")==0x220;
+    void *localize=api->ResolveSymbol("?GetTextForId@Loca@@YAPEBDPEBD_N1@Z");
+    if ((uintptr_t)localize==wait_pie_image+0x1a3ad0)
+        wait_localize=(const char *(*)(const char *,bool,const char *))localize;
     wait_facing_ready=api->GetFieldOffset("Entity_Common","m_forward")==0x90 &&
         api->GetFieldOffset("Human_Server","m_lookDirection")==0x20c &&
         w_direction>=0 && (unsigned)w_direction+sizeof(ContactPoint)<=w_action_size;
     if (wait_facing_ready) {
         wait_aim_observer=wait_facing_orientation;
+        wait_recovery_observer=wait_trace_recovery;
         wait_aim_release_observer=wait_pie_lifecycle_release;
         /* In 1.16 DoAction calls this end routine when the pie update returns true.
          * Observe the caller because the routine also accepts other end requests. */

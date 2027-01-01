@@ -295,6 +295,7 @@ typedef struct {
     uint32_t hold_id,pie_id;
 } WaitCombatPie;
 static WaitCombatPie wait_combat_pies[WAIT_ENTITY_LIMIT];
+static void (*wait_recovery_observer)(void *human,void *hold,void *pie,const char *reason);
 
 static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
     uint32_t owner=AT(uint32_t,human,off_id);
@@ -305,6 +306,10 @@ static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
     if (!hold || !wait_active_pie(pie) || !brain ||
         AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN ||
         (AT(unsigned,human,WAIT_MOVE_FLAGS)&WAIT_LOCK_AIM_DIR)) {
+        if (wait_recovery_observer && (previous->pie || (hold && pie)))
+            wait_recovery_observer(human,hold,pie,!hold?"hold-ended":
+                !wait_active_pie(pie)?"pie-inactive":
+                !brain || AT(int,brain,WAIT_BRAIN_TYPE)!=WAIT_PLAYER_BRAIN?"no-player-brain":"aim-locked");
         *previous=(WaitCombatPie){0};
         return false;
     }
@@ -313,17 +318,29 @@ static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
         previous->hold_id!=hold_id || previous->pie_id!=pie_id || (lock && lock!=pie_id))
         *previous=(WaitCombatPie){0};
     if (wait_has_live_target(brain)) {
+        if (wait_recovery_observer) wait_recovery_observer(human,hold,pie,"combat-target");
         if (lock==pie_id) *previous=(WaitCombatPie){human,hold,pie,hold_id,pie_id};
         return false;
     }
-    if (!previous->pie || lock) return false;
+    if (!previous->pie || lock) {
+        if (wait_recovery_observer)
+            wait_recovery_observer(human,hold,pie,lock==pie_id?"already-locked":
+                                   lock?"other-owner":"no-matching-combat-pie");
+        return false;
+    }
 
-    // Combat can clear the lock while the same pie is still executing behind
-    // the automatic hold. Restore only the pie observed before target loss.
-    *previous=(WaitCombatPie){0};
+    // Combat cleanup can drop the lock again during the same clear countdown.
+    // Keep the observed pair until the hold, pie or lock owner changes.
     ContactPoint direction;
-    if (!wait_read_pie_direction((unsigned char *)pie+w_action,&direction)) return false;
+    bool valid=wait_read_pie_direction((unsigned char *)pie+w_action,&direction);
+    if (!valid || AT(int,hold,w_action+w_code)!=w_waitcode)
+        *previous=(WaitCombatPie){0};
+    if (!valid) {
+        if (wait_recovery_observer) wait_recovery_observer(human,hold,pie,"invalid-direction");
+        return false;
+    }
     AT(uint32_t,human,WAIT_LOOK_OWNER)=pie_id;
+    if (wait_recovery_observer) wait_recovery_observer(human,hold,pie,"restored");
     if (wait_aim_observer) wait_aim_observer(human,1);
     wait_aim_in_direction(human,&direction);
     if (AT(int,hold,w_action+w_code)==w_waitcode)

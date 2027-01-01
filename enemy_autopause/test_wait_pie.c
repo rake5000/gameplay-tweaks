@@ -32,6 +32,8 @@ static int w_type=0x18,w_controllable=0x1c;
 static int64_t w_good=1;
 #include "wait_pie_native.h"
 #include "wait_aim_handoff.h"
+static int w_direction=8;
+#include "wait_facing_trace.h"
 static int w_head=0,w_next=8,w_owner=16,off_head=0,off_next=8,off_owner=16;
 static void *human_list,*wait_server_list;
 #include "clear_holds_native.h"
@@ -187,15 +189,34 @@ static void test_wait_aim_completion(void) {
     assert(orient.scratch[0] && aim_commands==4);
     wait_aim_orientation_post(&orient,NULL);
 
+    // Fati lost the same lock again with 450 ms left and D still queued.
+    layout(hold,pie,44,49);
+    AT(int,queued,w_action+w_atype)=7;
+    AT(int,queued,w_action+w_code)=4;
+    AT(int16_t,hold,w_action+w_clear)=450;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=0x0d;
+    orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id));
+    assert(aim_commands==5 && !orient.scratch[0]);
+    AT(unsigned,human,WAIT_MOVE_FLAGS)=9;
+    wait_aim_orientation_pre(&orient,NULL);
+    assert(orient.scratch[0] && aim_commands==5);
+    wait_aim_orientation_post(&orient,NULL);
+    assert(items[0]==hold && items[1]==pie && items[2]==queued);
+    assert(AT(int,queued,w_action+w_code)==4 && AT(int16_t,hold,w_action+w_clear)==450);
+    layout(hold,pie,8,10);
+
     AT(void *,brain,WAIT_FIREARM_TARGET)=target;
     wait_aim_orientation_pre(&orient,NULL);
     AT(void *,brain,WAIT_FIREARM_TARGET)=NULL;
     AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id)+1;
     wait_aim_orientation_pre(&orient,NULL);
-    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id)+1 && aim_commands==4);
+    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id)+1 && aim_commands==5);
     AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
     wait_aim_orientation_pre(&orient,NULL);
-    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==4);
+    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==5);
 
     AT(void *,brain,WAIT_FIREARM_TARGET)=target;
     AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,pie,off_id);
@@ -204,14 +225,14 @@ static void test_wait_aim_completion(void) {
     AT(void *,brain,WAIT_FIREARM_TARGET)=NULL;
     AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
     wait_aim_orientation_pre(&orient,NULL);
-    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==4);
+    assert(!AT(uint32_t,human,WAIT_LOOK_OWNER) && aim_commands==5);
 
     AT(void *,brain,WAIT_FIREARM_TARGET)=target;
     AT(int,hold,w_action+w_code)=1;
     InterlockedExchangePointer(&wait_auto_actions[AT(uint32_t,hold,off_id)],NULL);
     orient=(DK2ML_Regs){.rcx=(uintptr_t)human};
     wait_aim_orientation_pre(&orient,NULL);
-    assert(!orient.scratch[0] && aim_commands==4);  // An ordinary Alpha is untouched.
+    assert(!orient.scratch[0] && aim_commands==5);  // An ordinary Alpha is untouched.
 
     AT(int,hold,w_action+w_code)=0;
     AT(float,target,off_health)=100;
@@ -816,7 +837,80 @@ static void test_direct_look_conversion(void) {
     wait_create_waypoint=NULL;
 }
 
+static unsigned divergence_logs,visual_logs,lock_logs,recovery_logs;
+static void trace_log(const char *format,...) {
+    if (strstr(format,"PIE-DIVERGENCE")) ++divergence_logs;
+    if (strstr(format,"PIE-VISUAL")) ++visual_logs;
+    if (strstr(format,"PIE-LOCK")) ++lock_logs;
+    if (strstr(format,"PIE-RECOVERY")) ++recovery_logs;
+}
+
+static void test_pie_trace(void) {
+    static const DK2ML_API logger={.Log=trace_log};
+    api=&logger;
+    wait_diagnostics_active=true;
+    wait_facing_ready=true;
+    wait_facing_reset();
+    AT(uint32_t,human,off_id)=568;
+    memcpy(human+0x220,"Fati",5);
+    wait_cache_name(human);
+    assert(!strcmp(wait_name(568).text,"Fati"));
+    layout(hold,pie,44,49);
+    AT(int,hold,w_action+w_atype)=7;
+    AT(uint32_t,pie,off_id)=581;
+    AT(uint32_t,pie,w_action+w_ownerid)=568;
+    AT(int,pie,w_action+w_atype)=6;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(ContactPoint,pie,w_action+8)=((ContactPoint){0,0,-1});
+    wait_pie_direction=fixture_pie_direction;
+    WaitFacingState *state=&wait_facing_states[568];
+    state->server=server;
+    state->human=human;
+    WaitFacingSample sample={.aim={1,0,0},.lock=581};
+    wait_trace_lock(state,568,581,&sample,"test");
+    wait_trace_lock(state,568,581,&sample,"test");
+    wait_trace_lock(state,568,582,&sample,"test");
+    wait_trace_lock(state,568,0,&sample,"test");
+    assert(lock_logs==3);
+    wait_trace_recovery(human,hold,pie,"combat-target");
+    wait_trace_recovery(human,hold,pie,"combat-target");
+    assert(recovery_logs==1);
+    wait_trace_divergence(state,568,100,&sample);
+    wait_trace_divergence(state,568,300,&sample);
+    assert(!divergence_logs);
+    sample.target_alive=true;
+    wait_trace_divergence(state,568,301,&sample);
+    sample.target_alive=false;
+    wait_trace_divergence(state,568,400,&sample);
+    assert(!divergence_logs);
+    wait_trace_divergence(state,568,601,&sample);
+    wait_trace_divergence(state,568,700,&sample);
+    assert(divergence_logs==1);
+    sample.aim=(ContactPoint){0.4f,0,-0.92f};
+    wait_trace_divergence(state,568,701,&sample);
+    assert(!state->diverging_pie);
+
+    _Alignas(8) unsigned char client[0x280]={0};
+    AT(uint32_t,client,off_id)=581;
+    AT(int,client,WAIT_CLIENT_TYPE)=6;
+    AT(uint32_t,client,WAIT_CLIENT_OWNER)=568;
+    DK2ML_Regs regs={.rcx=(uintptr_t)client};
+    wait_client_pie_pre(&regs,NULL);
+    for (int i=0;i<605;i++) {
+        AT(int,client,WAIT_CLIENT_CODE)=i%2;
+        wait_client_pie_post(&regs,NULL);
+        wait_client_pie_post(&regs,NULL);
+    }
+    assert(visual_logs==605);
+    wait_client_lifecycle_pre(&regs,"client-delete");
+    assert(visual_logs==606 && !wait_client_pies[581].waypoint);
+    wait_facing_reset();
+    assert(!strcmp(wait_name(568).text,"?"));
+    puts("pie trace lock changes, names, recovery, divergence and visual lifetime passed");
+}
+
 int main(void) {
+    wait_facing_init(false);
     wait_pie_init();
     wait_aim_init();
     wait_pie_ready=true;
@@ -886,5 +980,6 @@ int main(void) {
     test_reload_look();
     test_throw_keeps_look();
     test_direct_look_conversion();
+    test_pie_trace();
     return 0;
 }

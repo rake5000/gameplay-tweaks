@@ -21,6 +21,11 @@ static void diagnostics_save(const DK2ML_Option *option,void *user) {
         diagnostics_option=GetPrivateProfileIntW(L"Diagnostics",L"DebugLogging",0,diagnostics_config)==1;
 }
 
+void gameplay_diagnostics_reset(void) {
+    diagnostics_option=false;
+    diagnostics_save(NULL,NULL);
+}
+
 void gameplay_diagnostics_draw(bool (*checkbox)(const char *,bool *)) {
     if(checkbox(diagnostics_label,&diagnostics_option))diagnostics_save(NULL,NULL);
 }
@@ -86,7 +91,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_legacy_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","1.0.9","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","1.0.10-dev","Rake5000","",116);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -182,6 +187,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
         loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
     if(!register_gameplay_menu(loader))loader->Log("RGO mission settings unavailable. Use Modloader settings.");
-    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 1.0.9.");
+    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 1.0.10-dev.");
     return 0;
 }

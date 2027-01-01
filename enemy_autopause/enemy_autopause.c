@@ -193,6 +193,10 @@ static void draw_module_settings(void) {
 #endif
 }
 static void reset_module_settings(void){
+#ifdef GAMEPLAY_SUITE_BUILD
+ extern void gameplay_diagnostics_reset(void);
+ gameplay_diagnostics_reset();
+#endif
  enabled=sound_enabled=pan_enabled=wait_enabled=coord_enabled=auto_zoom_out=true;
  text_enabled=CONTACT_TEXT_DEFAULT;
  gt_hotkey_reset(&pause_hotkey);gt_hotkey_reset(&wait_hotkey);
@@ -423,6 +427,10 @@ static void frame(const DK2ML_Event *event,void *user) {
         node=AT(void *,node,off_next);
         if (!human) continue;
         void *definition=AT(void *,human,off_template);
+#ifdef GAMEPLAY_SUITE_BUILD
+        if (wait_names_ready && definition && AT(int32_t,definition,off_human_type)==w_good)
+            wait_cache_name(human);
+#endif
         if (!definition || AT(int32_t,definition,off_human_type)!=badguy ||
             !(AT(float,human,off_health)>0) || AT(bool,human,off_surrendered)) continue;
         uint32_t id=AT(uint32_t,human,off_id);

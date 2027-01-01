@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.9. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.10-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 1.0.10-dev
+
+- Troopers recover their active pie point if they lose aim twice after combat during automatic Wait for Clear.
 
 ## Version 1.0.9
 
@@ -92,6 +96,8 @@ The Solid Characters hotkey notification uses the same centered positioning as P
 ## Version 0.5.39-dev
 
 **Enable debug logging (restart required)** defaults to off. Change it in Modloader under Realistic Gameplay Overhaul, or in the in-game Realistic Gameplay Overhaul settings at the bottom of Pause On Contact. Both menus use the same setting.
+
+Use `PIE-OWNER` to match a trooper name to its ID. `PIE-LOCK` shows acquired, lost and replaced locks with the update phase and front action. `PIE-RECOVERY` reports restorations and reasons for skipping recovery. `PIE-DIVERGENCE` reports each stretch of more than 200 ms of simulation time when weapon aim is over 30 degrees from the active pie without a live combat target. Rapid drag updates are sampled at 100 ms intervals. Visual and lifecycle events continue after the detailed `WAIT-FACING` snapshot limit.
 
 For a missing pie point, use `PIE-LIFECYCLE` and `PIE-VISUAL` in `dk2ml.log` to match the server pie ID to the client action ID. The server logs the automatic wait release, normal native completion, other native end calls, explicit deletion and departure from the action queue. The client logs visual changes, visual removal and waypoint deletion.
 
