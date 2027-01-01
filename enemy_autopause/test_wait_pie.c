@@ -480,7 +480,26 @@ static void test_automatic_wait_look_edit(void) {
 
     DK2ML_Regs read=args(WAIT_ACTION_EDIT_READ_RETURN,NULL);
     read.rcx=(uintptr_t)edit;
-    read.rsi=(uintptr_t)hold;
+    read.rbx=(uintptr_t)hold;
+    read.rsi=(uintptr_t)pie; // Unrelated to the receiver in 1.16.
+
+    // At the route endpoint a look edit inherited the active wait's code.
+    layout(hold,pie,176,176);
+    AT(int,current,w_code)=5;
+    AT(int16_t,current,w_clear)=298;
+    unsigned char original_pie[sizeof edit];
+    memcpy(original_pie,pie+w_action,sizeof original_pie);
+    memcpy(edit,current,sizeof edit);
+    wait_action_edit_read_pre(&read,NULL);
+    AT(int,edit,w_atype)=6;
+    AT(unsigned,edit,w_flags)=0;
+    AT(ContactPoint,edit,8)=((ContactPoint){0.014f,0,-1.743f});
+    wait_action_edit_read_post(&read,NULL);
+    assert(!memcmp(edit,current,sizeof edit));
+    assert(!memcmp(original_pie,pie+w_action,sizeof original_pie));
+    assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==AT(uint32_t,pie,off_id));
+
+    layout(hold,pie,74,111);
     // The D hold at route index 74 received a look edit while the original pie was active.
     const int codes[]={4,1,2,3,5};
     for (unsigned i=0;i<sizeof codes/sizeof codes[0];i++) {

@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.8-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.9-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 1.0.9-dev
+
+- Fixed an automatic Wait for Clear or go-code turning into a second pie point when editing aim. The original pie point stays active.
 
 ## Version 1.0.8-dev
 

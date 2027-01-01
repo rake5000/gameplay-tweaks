@@ -209,11 +209,11 @@ static bool wait_is_coordination_code(int code) {
 static int wait_action_edit_read_pre(DK2ML_Regs *regs,void *user) {
     (void)user;
     regs->scratch[0]=0;
-    // The edit receiver decodes a temporary sActionWP. RSI holds the
+    // The edit receiver decodes a temporary sActionWP. RBX holds the
     // existing server waypoint at this call, before native replacement.
     if (!wait_pie_ready || regs->stack[0]!=wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN ||
-        !regs->rsi || !regs->rcx) return DK2ML_CALL_ORIGINAL;
-    void *waypoint=(void *)(uintptr_t)regs->rsi;
+        !regs->rbx || !regs->rcx) return DK2ML_CALL_ORIGINAL;
+    void *waypoint=(void *)(uintptr_t)regs->rbx;
     unsigned char *current=(unsigned char *)waypoint+w_action;
     int code=AT(int,current,w_code);
     if (AT(int,current,w_atype)==w_wait && (code==w_waitcode || wait_is_coordination_code(code)) &&
@@ -325,6 +325,9 @@ static void wait_pie_init(void) {
     static const unsigned char join_115[]={0x33,0xf6,0xeb,0x32};
     static const unsigned char create_call_115[]={0xe8,0xdb,0x06,0x01,0x00};
     static const unsigned char collision_call_115[]={0xe8,0x24,0x61,0x01,0x00};
+    // 1.16 saves the receiver in RBX and reads its action type after decoding.
+    static const unsigned char edit_receiver[]={0x48,0x8b,0xd9};
+    static const unsigned char edit_compare[]={0x4c,0x63,0x7d,0xd7,0x8b,0x93,0x3c,0x01,0x00,0x00};
     static const unsigned char edit_read_call_115[]={0xe8,0xae,0x25,0xf4,0xff};
     static const unsigned char edit_read_entry_115[]={0x40,0x53,0x56,0x57,0x41,0x56,0x48,0x83,0xec,0x28};
     void *edit_read=(void *)(wait_pie_image+0x20cd50);
@@ -335,6 +338,8 @@ static void wait_pie_init(void) {
          memcmp((void *)(wait_pie_image+0x2f8fdd),join_115,sizeof join_115) ||
          memcmp((void *)(wait_pie_image+0x2e8550),create_call_115,sizeof create_call_115) ||
          memcmp((void *)(wait_pie_image+0x2e4257),collision_call_115,sizeof collision_call_115) ||
+         memcmp((void *)(wait_pie_image+0x2ca74d),edit_receiver,sizeof edit_receiver) ||
+         memcmp((void *)(wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN),edit_compare,sizeof edit_compare) ||
          memcmp((void *)(wait_pie_image+WAIT_ACTION_EDIT_READ_RETURN-5),edit_read_call_115,sizeof edit_read_call_115) ||
          memcmp(edit_read,edit_read_entry_115,sizeof edit_read_entry_115))) ||
         api->GetFieldOffset("sActionWP","state")!=WAIT_REQUEST_STATE ||
