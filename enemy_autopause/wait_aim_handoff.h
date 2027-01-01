@@ -23,6 +23,78 @@ static void (*reload_look_in_direction)(void *,const ContactPoint *);
 static void (*wait_aim_in_direction)(void *,const ContactPoint *);
 static void (*wait_pie_direction)(const void *,ContactPoint *,float *);
 
+// OnClientChangedAction keeps the same entity throughout a grenade drag.
+// Snapshot only a live look and let the native edit commit before inserting
+// its successor. Subsequent target updates see a grenade, never a look.
+void gameplay_look_edit(DK2ML_Regs *regs,bool before) {
+    static _Thread_local _Alignas(8) unsigned char saved[0x54];
+    static _Thread_local bool busy;
+    void *waypoint=(void *)(uintptr_t)regs->scratch[0];
+    unsigned char *action=(unsigned char *)waypoint+w_action;
+    if (before) {
+        regs->scratch[2]=0;
+        if (busy || !wait_pie_ready || !wait_aim_owner || !wait_create_waypoint) return;
+        int type=AT(int,action,w_atype);
+        if (type<4 || type>6 || AT(int,action,w_code)!=w_no_code ||
+            (AT(unsigned,action,w_flags)&17)) return;
+        memcpy(saved,action,sizeof saved);
+        busy=true;
+        regs->scratch[2]=1;
+        return;
+    }
+    if (!regs->scratch[2]) return;
+    _Alignas(8) unsigned char look[0x54];
+    memcpy(look,saved,sizeof look);
+    busy=false;
+    int type=AT(int,action,w_atype);
+    if ((type!=1 && type!=WAIT_GRENADE_ACTION) || (AT(unsigned,action,w_flags)&17) ||
+        AT(int,action,w_code)!=w_no_code) return;
+    void *human=wait_aim_owner(waypoint);
+    if (!human || AT(int,human,w_type)!=w_good ||
+        AT(uint32_t,human,off_id)!=AT(uint32_t,look,w_ownerid) ||
+        AT(uint32_t,action,w_ownerid)!=AT(uint32_t,look,w_ownerid)) return;
+    void **items=wait_action_list(human,1);
+    int count=AT(int,human,w_actions+w_count);
+    if (!items || count>=256) return;
+    int index=0;
+    while (index<count && items[index]!=waypoint) ++index;
+    if (index==count) return;
+
+    // A look placed while paused may not have triggered yet. Only arm it
+    // at the trooper's current position, never ahead of the route cursor.
+    if (!index && AT(int,look,w_wpindex)<=AT(int,human,w_route+w_index))
+        AT(unsigned,look,w_flags)|=2;
+    void *previous=wait_creating;
+    wait_creating=human;
+    void *created=wait_create_waypoint(human,AT(int,human,w_type),look,false,false);
+    wait_creating=previous;
+    if (!created || created==waypoint) return;
+
+    // Creation can reallocate the list and either prepend or append the look.
+    items=wait_action_list(human,2);
+    count=AT(int,human,w_actions+w_count);
+    if (!items || count>256) return;
+    int from=-1,at=-1;
+    for (int i=0;i<count;++i) {
+        if (items[i]==waypoint) at=i;
+        if (items[i]==created) from=i;
+    }
+    if (from<0 || at<0) return;
+    if (from<at) {
+        memmove(items+from,items+from+1,(at-from)*sizeof *items);
+        items[at]=created;
+    } else if (from>at+1) {
+        memmove(items+at+2,items+at+1,(from-at-1)*sizeof *items);
+        items[at+1]=created;
+    }
+    if (AT(unsigned,look,w_flags)&2) {
+        AT(unsigned,created,w_action+w_flags)|=2;
+        uint32_t id=AT(uint32_t,waypoint,off_id);
+        if (id && AT(uint32_t,human,WAIT_LOOK_OWNER)==id)
+            AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,created,off_id);
+    }
+}
+
 static void wait_set_direction(void *interpolator,ContactPoint direction) {
     // DirectionInterpolator::SetAll is inlined on 114-B. Preserve acceleration.
     ContactPoint *directions=interpolator;

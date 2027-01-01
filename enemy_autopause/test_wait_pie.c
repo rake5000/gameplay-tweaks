@@ -740,6 +740,63 @@ static void test_throw_keeps_look(void) {
     assert(!turn.scratch[0]);
 }
 
+static int look_creations;
+static void *fake_create_look(void *owner,int type,void *action,bool branch,bool preview) {
+    assert(owner==human && type==w_good && !branch && !preview);
+    ++look_creations;
+    assert(wait_creating==human && look_creations==1);
+    memcpy(pie+w_action,action,w_action_size);
+    AT(unsigned,pie,w_action+w_flags)&=~2u;
+    if (AT(int,hold,w_action+w_atype)==1) layout(pie,hold,8,8);
+    else {
+        layout(hold,queued,2,8);
+        items[2]=pie;
+    }
+    return pie;
+}
+
+static void test_direct_look_conversion(void) {
+    wait_create_waypoint=fake_create_look;
+    wait_aim_owner=fixture_hold_owner;
+    for (int kind=4;kind<=6;++kind) for (int grenade=0;grenade<=1;++grenade) {
+        memset(human,0,sizeof human);
+        memset(hold,0,sizeof hold);
+        layout(hold,queued,2,8);
+        AT(int,human,w_actions+w_count)=2;
+        AT(int,human,w_type)=(int)w_good;
+        AT(uint32_t,human,off_id)=AT(uint32_t,hold,w_action+w_ownerid)=30;
+        AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,hold,off_id)=45;
+        AT(uint32_t,pie,off_id)=44;
+        AT(int,hold,w_action+w_atype)=kind;
+        AT(int,hold,w_action+w_wpindex)=2;
+        AT(unsigned,hold,w_action+w_flags)=grenade?2:4;
+        AT(ContactPoint,hold,w_action+8)=((ContactPoint){1,0,3});
+        look_creations=0;
+        for (int i=0;i<100;++i) {
+            DK2ML_Regs edit={0};
+            edit.scratch[0]=(uintptr_t)hold;
+            gameplay_look_edit(&edit,true);
+            AT(int,hold,w_action+w_atype)=grenade?WAIT_GRENADE_ACTION:1;
+            AT(ContactPoint,hold,w_action+8)=((ContactPoint){0,0,(float)i});
+            gameplay_look_edit(&edit,false);
+            assert(look_creations==1 && !wait_creating && items[0]==hold);
+            assert(AT(ContactPoint,hold,w_action+8).z==(float)i);
+            if (i<50) {
+                assert(items[1]==pie && items[2]==queued && wait_active_pie(pie));
+                assert(AT(int,pie,w_action+w_atype)==kind);
+                assert(AT(ContactPoint,pie,w_action+8).z==(i?7:3));
+                assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==44);
+                AT(ContactPoint,pie,w_action+8).z=7;
+                if (i==49) {
+                    items[1]=queued;
+                    AT(int,human,w_actions+w_count)=2;
+                }
+            } else assert(items[1]==queued && AT(int,human,w_actions+w_count)==2);
+        }
+    }
+    wait_create_waypoint=NULL;
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -809,5 +866,6 @@ int main(void) {
     test_player_pin_notification();
     test_reload_look();
     test_throw_keeps_look();
+    test_direct_look_conversion();
     return 0;
 }

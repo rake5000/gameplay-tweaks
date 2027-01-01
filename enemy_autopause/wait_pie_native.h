@@ -25,6 +25,7 @@ static void (*wait_trigger)(void *);
 extern bool gameplay_reload_preserves_look(uintptr_t human);
 extern bool gameplay_reload_allows_look(uintptr_t human);
 static _Thread_local void *wait_creating;
+static void *(*wait_create_waypoint)(void *,int,void *,bool,bool);
 static void (*wait_pie_created)(void *owner, void *pin, unsigned target);
 
 void gameplay_contact_set_pie_created(void (*callback)(void *, void *, unsigned)) {
@@ -345,6 +346,7 @@ static void wait_pie_init(void) {
         api->Log("Wait for Clear: independent holds unavailable: native contract mismatch");
         return;
     }
+    wait_create_waypoint=(void *(*)(void *,int,void *,bool,bool))create;
     wait_trigger=(void (*)(void *))trigger;
     wait_pie_ready=
         api->CreateSafeHook(throw_command,wait_throw_turn_pre,wait_throw_turn_post,NULL)==DK2ML_OK &&

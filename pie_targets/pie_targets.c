@@ -177,10 +177,16 @@ void gameplay_pie_created(void *owner,void *pin,unsigned target_id){
  if(owner)pie_commit_pin((uintptr_t)pin,(uintptr_t)owner,target_id);
 }
 
+static void (*pie_look_edit)(DK2ML_Regs *,bool);
+void gameplay_pie_set_look_edit(void (*callback)(DK2ML_Regs *,bool)){
+ pie_look_edit=callback;
+}
+
 static int pie_edit_pre(DK2ML_Regs *r,void *user){
  (void)user;
  uintptr_t pin=(uintptr_t)r->rcx;
  r->scratch[0]=pin;
+ if(pie_look_edit)pie_look_edit(r,true);
  r->scratch[1]=pie_is_look(pie_u32(pin+0x13c))?pie_u32(pin+0x140):0;
  return DK2ML_CALL_ORIGINAL;
 }
@@ -190,6 +196,7 @@ static void pie_edit_post(DK2ML_Regs *r,void *user){
  uintptr_t pin=(uintptr_t)r->scratch[0];
  unsigned target_id=pie_u32(pin+0x140);
  if(target_id!=r->scratch[1])pie_commit_pin(pin,0,target_id);
+ if(pie_look_edit)pie_look_edit(r,false);
 }
 
 static bool pie_diag_field(const char *type,const char *field,int32_t expected){
