@@ -453,6 +453,10 @@ static bool fixed_target(uintptr_t a) {
     return isfinite(F32(a,0x150)) && isfinite(F32(a,0x154)) && isfinite(F32(a,0x158));
 }
 
+static bool suppression_reloading(uint32_t state) {
+    return state==8 || state==10 || state==11;
+}
+
 #ifdef GAMEPLAY_SUITE_BUILD
 bool gameplay_active_suppression_target(const void *human,float target[3]) {
     uintptr_t action=first_action((uintptr_t)human);
@@ -490,8 +494,8 @@ static void suppression_trace_reload(uintptr_t h,uintptr_t a,uintptr_t item) {
     SuppressionTraceState *last=&suppression_trace_states[id];
     uint32_t action_id=U32(a,0x10),state=U32(item,0x2c);
     bool was_reloading=last->action==a && last->id==action_id &&
-        (last->state==8 || last->state==10 || last->state==11);
-    bool reloading=state==8 || state==10 || state==11;
+        suppression_reloading(last->state);
+    bool reloading=suppression_reloading(state);
     *last=(SuppressionTraceState){a,action_id,state};
     if(reloading!=was_reloading)suppression_trace(reloading?"reload-start":"reload-finish",h,a,0);
 }
@@ -552,7 +556,7 @@ static int action_pre(DK2ML_Regs *r,void *user) {
     uint32_t state=U32(item,0x2c);
     suppression_trace_reload(h,a,item);
     if(state>11)return DK2ML_SKIP_ORIGINAL;
-    if(state==8 || state==10 || state==11) {
+    if(suppression_reloading(state)) {
         return DK2ML_SKIP_ORIGINAL;
     }
     if(!command) {
@@ -626,6 +630,14 @@ static int area_pre(DK2ML_Regs *r,void *user) {
     U32(h,0x1fc)|=0x10;
     return DK2ML_CALL_ORIGINAL;
 }
+static bool aim_at_suppression_point(uintptr_t h,uintptr_t a) {
+    float direction[3]={F32(a,0x150)-F32(h,0x6c),0,F32(a,0x158)-F32(h,0x74)};
+    if(!isfinite(direction[0]) || !isfinite(direction[2]) ||
+       direction[0]*direction[0]+direction[2]*direction[2]<=0.000001f) return false;
+    aim_in_direction((void *)h,direction);
+    return true;
+}
+
 static void area_post(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t h=r->scratch[0];if(!h)return;
     firing_human=r->scratch[1];
@@ -634,10 +646,7 @@ static void area_post(DK2ML_Regs *r,void *user) {
     U32(h,0x1fc)&=~0x10u;
     uintptr_t a=first_action(h);
     if(!enabled || !managed(a) || U32(a,0x10)!=(uint32_t)((r->scratch[3]>>32)&0x7fffffff) || !fixed_target(a))return;
-    float direction[3]={F32(a,0x150)-F32(h,0x6c),0,F32(a,0x158)-F32(h,0x74)};
-    if(isfinite(direction[0]) && isfinite(direction[2]) &&
-       direction[0]*direction[0]+direction[2]*direction[2]>0.000001f)
-        aim_in_direction((void *)h,direction);
+    aim_at_suppression_point(h,a);
 }
 /* state.radius is passed into the real firearm spread calculation. Restrict
    the override to the local target object of our native area-fire invocation;
@@ -747,9 +756,19 @@ static void fire_rate_post(DK2ML_Regs *r,void *user) {
    Path-facing would otherwise overwrite that aim on every curved path leg. */
 static int orientation_pre(DK2ML_Regs *r,void *user) {
     (void)user;uintptr_t h=r->rcx,a=first_action(h);
-    if(enabled && managed(a) && (U32(a,0x170)&3)==2 && owner(a)==h &&
-       walking_primary(h) && find_command(h,U32(a,0x10)))return DK2ML_SKIP_ORIGINAL;
-    return DK2ML_CALL_ORIGINAL;
+    if(!enabled || !managed(a) || (U32(a,0x170)&3)!=2 || owner(a)!=h ||
+       !walking_primary(h)) return DK2ML_CALL_ORIGINAL;
+
+    // During a reload the area command may be suspended or absent. Follow
+    // the live waypoint each tick so an edit or cancellation takes priority.
+    uintptr_t item=PTR(h,0x1398);
+    if(suppression_reloading(U32(item,0x2c))) {
+        if(U32(a,0x13c)!=SUPPRESSION || U32(a,0x174) || U32(a,0x168)!=firing_slot(h) ||
+           (U32(h,0x1fc)&0x18) || !fixed_target(a) || !aim_at_suppression_point(h,a))
+            return DK2ML_CALL_ORIGINAL;
+        return DK2ML_SKIP_ORIGINAL;
+    }
+    return find_command(h,U32(a,0x10)) ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL;
 }
 /* Build 113's menu and path-facing routines were inlined. The bridges operate
    only at the two guarded native sites, and leave all other paths untouched. */

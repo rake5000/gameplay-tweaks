@@ -82,6 +82,40 @@ static void transitions_do_not_cancel(void) {
         assert(created==1);
     }
 }
+static float reload_direction[3];
+static unsigned reload_aims;
+static void record_reload_aim(void *actor,const void *direction) {
+    assert(actor==human);
+    memcpy(reload_direction,direction,sizeof reload_direction);
+    ++reload_aims;
+}
+
+static void test_reload_tracking(void) {
+    DK2ML_Regs orientation={.rcx=(uintptr_t)human};
+    aim_in_direction=record_reload_aim;
+    for(unsigned queued=0;queued<2;++queued) {
+        setup();
+        if(queued) tick();
+        reload_aims=0;
+        U32(weapon,0x2c)=8;
+        tick();
+        assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(reload_direction[0]==10 && reload_direction[2]==20);
+        F32(human,0x6c)=3;
+        U32(weapon,0x2c)=10;
+        assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(reload_direction[0]==7);
+        F32(action,0x150)=-5;
+        U32(weapon,0x2c)=11;
+        assert(orientation_pre(&orientation,NULL)==DK2ML_SKIP_ORIGINAL);
+        assert(reload_direction[0]==-8 && created==queued);
+        fake_disable(action);
+        assert(orientation_pre(&orientation,NULL)==DK2ML_CALL_ORIGINAL);
+        assert(reload_aims==3);
+    }
+    aim_in_direction=NULL;
+}
+
 static void pending_reload_and_priority_work(void) {
     setup();U32(weapon,0x2c)=8;tick();assert(managed((uintptr_t)action) && !created);
     U32(weapon,0x2c)=10;tick();U32(weapon,0x2c)=11;tick();assert(!created && !disabled);
@@ -569,6 +603,7 @@ int main(void) {
     area_shot_radius();
     stepped_settings();active_arc_rendering();
     
+    test_reload_tracking();
     transitions_do_not_cancel();pending_reload_and_priority_work();equip_progress_and_cancellation();test_suppression_policy();test_mixed_firearm();test_edit_event();test_collision_dispatch();
     test_shared_waypoint_edit();
     puts("Suppression startup: ready/aim/reload transitions survive; queue/equip progress; foreign work preserved; explicit cancellation intact.");
