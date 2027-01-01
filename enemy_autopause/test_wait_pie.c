@@ -696,6 +696,49 @@ static void test_reload_look(void) {
     assert(!follow_reload_look(human) && reload_looks==3);
 }
 
+static void test_throw_keeps_look(void) {
+    memset(human,0,sizeof human);
+    memset(hold,0,sizeof hold);
+    memset(pie,0,sizeof pie);
+    layout(pie,hold,2,8);
+    AT(int,hold,w_action+w_atype)=WAIT_GRENADE_ACTION;
+    AT(int,pie,w_action+w_atype)=6;
+    AT(unsigned,pie,w_action+w_flags)=2;
+    AT(uint32_t,pie,off_id)=44;
+    AT(uint32_t,hold,off_id)=45;
+    DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+    create.r8=(uintptr_t)(hold+w_action);
+    wait_create_pre(&create,NULL);
+    assert(wait_keep_active_115(human));
+    create.rax=(uintptr_t)hold;
+    wait_create_post(&create,NULL);
+
+    DK2ML_Regs collision=args(0,hold);
+    wait_collision_pre(&collision,NULL);
+    assert(items[0]==hold && items[1]==pie);
+    AT(unsigned,hold,w_action+w_flags)=2;
+    wait_collision_post(&collision,NULL);
+    assert(items[0]==hold && items[1]==pie);
+
+    uint32_t command[2]={0};
+    DK2ML_Regs turn={.rcx=(uintptr_t)human,.rdx=(uintptr_t)command};
+    AT(uint32_t,human,0x200)=44;
+    AT(unsigned,human,0x1fc)=8;
+    wait_throw_turn_pre(&turn,NULL);
+    assert(!(AT(unsigned,human,0x1fc)&8));
+    wait_throw_turn_post(&turn,NULL);
+    assert(AT(unsigned,human,0x1fc)&8); // Native windup deferred.
+    wait_throw_turn_pre(&turn,NULL);
+    AT(uint32_t,human,0x200)=0; // Native windup took control.
+    AT(unsigned,human,0x1fc)=0x18;
+    wait_throw_turn_post(&turn,NULL);
+    assert(AT(unsigned,human,0x1fc)==0x18);
+
+    AT(unsigned,pie,w_action+w_flags)=3; // Player cancelled.
+    wait_throw_turn_pre(&turn,NULL);
+    assert(!turn.scratch[0]);
+}
+
 int main(void) {
     wait_pie_init();
     wait_aim_init();
@@ -764,5 +807,6 @@ int main(void) {
     test_active_suppression_rejects_automatic_holds();
     test_player_pin_notification();
     test_reload_look();
+    test_throw_keeps_look();
     return 0;
 }

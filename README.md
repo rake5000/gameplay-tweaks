@@ -1,6 +1,10 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.4. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.5-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 1.0.5-dev
+
+- Troopers turn to throw grenades normally and resume their pie point or strafe heading afterward. Edits and cancellations still apply.
 
 ## Version 1.0.4
 

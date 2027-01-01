@@ -75,9 +75,41 @@ static bool wait_suppressing(void *human) {
         AT(int,items[0],w_action+w_atype)==WAIT_SUPPRESSIVE_FIRE_ACTION_115;
 }
 
-static bool reload_preserves_look(void *human,void *action) {
-    return action && AT(int,action,w_atype)==1 && AT(int,action,w_code)==w_no_code &&
-           gameplay_reload_preserves_look((uintptr_t)human);
+enum { WAIT_GRENADE_ACTION = 23 };
+
+static bool action_preserves_look(void *human,void *action) {
+    if (!action || AT(int,action,w_code)!=w_no_code) return false;
+    int type=AT(int,action,w_atype);
+    return (type==WAIT_GRENADE_ACTION && AT(int,human,w_type)==w_good) ||
+           (type==1 && gameplay_reload_preserves_look((uintptr_t)human));
+}
+
+/* The grenade command skips turning the body when an older look owns the
+   view lock. Yield that lock only for native windup, leaving the waypoint live. */
+static int wait_throw_turn_pre(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    regs->scratch[0]=0;
+    if (!wait_pie_ready) return DK2ML_CALL_ORIGINAL;
+    void *human=(void *)(uintptr_t)regs->rcx;
+    void *command=(void *)(uintptr_t)regs->rdx;
+    void **items=wait_action_list(human,2);
+    if (!command || AT(uint32_t,command,4)!=0 || !items ||
+        !wait_active_action(items[0]) || AT(int,items[0],w_action+w_atype)!=WAIT_GRENADE_ACTION ||
+        !wait_active_pie(items[1])) return DK2ML_CALL_ORIGINAL;
+    uint32_t look_id=AT(uint32_t,items[1],off_id);
+    if (look_id && AT(uint32_t,human,0x200)==look_id && (AT(unsigned,human,0x1fc)&8)) {
+        regs->scratch[0]=regs->rcx;
+        regs->scratch[1]=look_id;
+        AT(unsigned,human,0x1fc)&=~8u;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void wait_throw_turn_post(DK2ML_Regs *regs,void *user) {
+    (void)user;
+    void *human=(void *)(uintptr_t)regs->scratch[0];
+    if (human && AT(uint32_t,human,0x200)==regs->scratch[1])
+        AT(unsigned,human,0x1fc)|=8;
 }
 
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
@@ -95,10 +127,10 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     }
     if (!wait_pie_ready) return DK2ML_CALL_ORIGINAL;
     void *human=(void *)(uintptr_t)regs->rcx;
-    if (reload_preserves_look(human,action)) {
+    if (action_preserves_look(human,action)) {
         void **items=wait_action_list(human,1);
         if (items && wait_active_pie(items[0]) && AT(int,items[0],w_action+w_code)==w_no_code) {
-            // Use the existing native replacement guard without tagging a reload as a hold.
+            // Use the existing native replacement guard without tagging the action as a hold.
             regs->scratch[0]=2;
             regs->scratch[1]=(uintptr_t)wait_creating;
             wait_creating=human;
@@ -240,7 +272,7 @@ static int wait_collision_pre(DK2ML_Regs *regs, void *user) {
         wait_action_list(human,2) && (hold==items[1] || (terminal && hold==items[0])) &&
         (wait_is_automatic(items[1]) ||
          (items[1] && !(AT(unsigned,items[1],w_action+w_flags)&3) &&
-          reload_preserves_look(human,(unsigned char *)items[1]+w_action)))) {
+          action_preserves_look(human,(unsigned char *)items[1]+w_action)))) {
         regs->scratch[0]=(uintptr_t)items[0];
         hold=items[1];
         regs->scratch[1]=(uintptr_t)hold;
@@ -283,6 +315,10 @@ static void wait_pie_init(void) {
     void *create=api->ResolveSymbol("Human_Server::OnPlayerRequestedWaypointCreation");
     void *collision=api->ResolveSymbol("Human_Server::OnActionWaypointCollision");
     void *trigger=api->ResolveSymbol("ActionWP_Server::Trigger");
+    void *throw_command=api->ResolveSymbol("Human_Server::ProcessCmdGrenadeThrow");
+    if ((uintptr_t)throw_command!=wait_pie_image+0x2ef8e0 ||
+        api->GetFieldOffset("Human_Server","m_moveFlags")!=0x1fc ||
+        api->GetFieldOffset("Human_Server","m_lookLockOwner")!=0x200) return;
     w_flags=api->GetFieldOffset("sActionWP","flags");
     static const unsigned char replace_115[]={0x48,0x8b,0x87,0x30,0x15,0x00,0x00};
     static const unsigned char join_115[]={0x33,0xf6,0xeb,0x32};
@@ -311,6 +347,8 @@ static void wait_pie_init(void) {
     }
     wait_trigger=(void (*)(void *))trigger;
     wait_pie_ready=
+        api->CreateSafeHook(throw_command,wait_throw_turn_pre,wait_throw_turn_post,NULL)==DK2ML_OK &&
+        api->EnableHook(throw_command)==DK2ML_OK &&
         api->CreateSafeHook(collision,wait_collision_pre,wait_collision_post,NULL)==DK2ML_OK &&
         api->EnableHook(collision)==DK2ML_OK &&
         api->CreateSafeHook(create,wait_create_pre,wait_create_post,NULL)==DK2ML_OK &&

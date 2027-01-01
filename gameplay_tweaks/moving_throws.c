@@ -283,13 +283,19 @@ static bool queued_gait_change_for(uintptr_t h,uintptr_t next) {
     return action==ACTION_SPRINT || (crouch_toggle_action && action==crouch_toggle_action);
 }
 
+static bool continuing_look(uintptr_t human,uintptr_t action) {
+    uint32_t type=U(action,0x13c);
+    return type>=4 && type<=6 && (U(action,0x170)&3)==2 &&
+           U(action,0x174)==0 && U(action,0x16c)==U(human,0x10);
+}
+
 static uintptr_t next_pending_action(uintptr_t h,uintptr_t active) {
     uintptr_t list=P(h,0x1530);
     uint32_t count=U(h,0x1538);
     if(!list || count<2 || count>256 || P(list,0)!=active) return 0;
     for(uint32_t i=1;i<count;i++) {
         uintptr_t next=P(list,i*8);
-        if(next && !(U(next,0x170)&1)) return next;
+        if(next && !(U(next,0x170)&1) && !continuing_look(h,next)) return next;
     }
     return 0;
 }
@@ -425,7 +431,7 @@ static bool room_before_next_action(const Throw *t) {
         uintptr_t next=P(list,i*8);
         if(!next) continue;
         if(!entity_type_is(next,action_server_type)) return false;
-        if(U(next,0x170)&1) continue;
+        if((U(next,0x170)&1) || continuing_look(h,next)) continue;
         /* Native collision cannot start a second action behind an active
            throw. The first plain gait change (Run or Crouch Toggle) can
            remain queued while the trooper moves in the current stance.
