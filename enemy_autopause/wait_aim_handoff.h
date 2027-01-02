@@ -23,6 +23,79 @@ static void (*reload_look_in_direction)(void *,const ContactPoint *);
 static void (*wait_aim_in_direction)(void *,const ContactPoint *);
 static void (*wait_pie_direction)(const void *,ContactPoint *,float *);
 
+static void preserved_look_log(const char *event,const PreservedLook *pair,
+                               uint32_t copy,uint32_t replacement) {
+    extern bool gameplay_diagnostics_enabled(void);
+    if (gameplay_diagnostics_enabled())
+        api->Log("PIE-PRESERVE %s owner=%u source=%u copy=%u replacement=%u",
+                 event,pair->owner,pair->source,copy,replacement);
+}
+
+// Only inspect live queue entries. A saved pointer is an identity check, never
+// a reason to dereference a waypoint that may already have been deleted.
+static void replace_preserved_look(void *human,void *replacement) {
+    if (!human || !clear_delete_waypoint || AT(int,human,w_type)!=w_good) return;
+    uint32_t owner=AT(uint32_t,human,off_id);
+    uint32_t id=AT(uint32_t,replacement,off_id);
+    unsigned char *action=(unsigned char *)replacement+w_action;
+    int type=AT(int,action,w_atype);
+    if (!owner || !id || type<4 || type>6 || AT(uint32_t,action,w_ownerid)!=owner ||
+        AT(int,action,w_code)!=w_no_code || (AT(unsigned,action,w_flags)&17)) return;
+    int anchor=AT(int,action,w_wpindex);
+    int cursor=AT(int,human,w_route+w_index);
+    void **items=wait_action_list(human,2);
+    int count=AT(int,human,w_actions+w_count);
+    if (!items || count>4096) return;
+    int at=0;
+    while (at<count && items[at]!=replacement) ++at;
+    if (at==count) return;
+    for (int i=count-1;i>=0;i--) {
+        void *copy=items[i];
+        if (!copy || copy==replacement) continue;
+        uint32_t copy_id=AT(uint32_t,copy,off_id);
+        if (!copy_id || copy_id>=WAIT_ENTITY_LIMIT) continue;
+        PreservedLook *pair=&preserved_looks[copy_id];
+        if (pair->copy!=copy || pair->server!=*server_slot || pair->human!=human ||
+            pair->owner!=owner || AT(uint32_t,copy,w_action+w_ownerid)!=owner) continue;
+        int kind=AT(int,copy,w_action+w_atype);
+        if (kind<4 || kind>6 || AT(int,copy,w_action+w_code)!=w_no_code ||
+            (AT(unsigned,copy,w_action+w_flags)&17)) continue;
+        int saved_anchor=AT(int,copy,w_action+w_wpindex);
+        // The throw may already have become a synchronization marker. Its
+        // replacement can still refer to the original route index after moving.
+        bool current=anchor==cursor || (anchor<cursor && (id==pair->source || wait_active_pie(replacement)));
+        if (anchor!=saved_anchor && !(current && saved_anchor<=cursor && wait_active_pie(copy))) continue;
+
+        uint32_t *lock=&AT(uint32_t,human,WAIT_LOOK_OWNER);
+        bool owned=*lock==copy_id;
+        preserved_look_log("superseded",pair,copy_id,id);
+        clear_delete_waypoint(human,copy);
+        items=wait_action_list(human,1);
+        bool removed=items && AT(int,human,w_actions+w_count)==count-1;
+        bool replacement_live=false;
+        if (removed) {
+            for (int j=0;j<count-1;j++) {
+                if (items[j]==copy) removed=false;
+                if (items[j]==replacement) replacement_live=true;
+            }
+        }
+        if (!removed || !replacement_live) {
+            preserved_look_log("delete-failed",pair,copy_id,id);
+            return;
+        }
+        preserved_look_log("deleted",pair,copy_id,id);
+        *pair=(PreservedLook){0};
+        if (owned && (*lock==copy_id || !*lock)) {
+            if (wait_active_pie(replacement)) *lock=id;
+            else {
+                *lock=0;
+                AT(unsigned,human,WAIT_MOVE_FLAGS)&=~WAIT_LOCK_VIEW_DIR;
+            }
+        }
+        return;
+    }
+}
+
 // OnClientChangedAction keeps the same entity throughout a grenade drag.
 // Snapshot only a live look and let the native edit commit before inserting
 // its successor. Subsequent target updates see a grenade, never a look.
@@ -34,6 +107,7 @@ void gameplay_look_edit(DK2ML_Regs *regs,bool before) {
     if (before) {
         regs->scratch[2]=0;
         if (busy || !wait_pie_ready || !wait_aim_owner || !wait_create_waypoint) return;
+        regs->scratch[2]=2; // The throw or its sync marker can become a look again.
         int type=AT(int,action,w_atype);
         if (type<4 || type>6 || AT(int,action,w_code)!=w_no_code ||
             (AT(unsigned,action,w_flags)&17)) return;
@@ -43,10 +117,26 @@ void gameplay_look_edit(DK2ML_Regs *regs,bool before) {
         return;
     }
     if (!regs->scratch[2]) return;
+    int type=AT(int,action,w_atype);
+    uint32_t edited=AT(uint32_t,waypoint,off_id);
+    bool snapshot=regs->scratch[2]==1;
+    if (snapshot) busy=false;
+    // Route edits can resend an unchanged look. Only a new aim, target,
+    // go-code or action makes that copy independent of the throw.
+    if (snapshot && type==AT(int,saved,w_atype) &&
+        AT(int,action,w_code)==AT(int,saved,w_code) &&
+        !memcmp(action+4,saved+4,sizeof(uint32_t)+sizeof(ContactPoint))) return;
+    if (edited<WAIT_ENTITY_LIMIT && preserved_looks[edited].copy==waypoint) {
+        preserved_look_log("manual-edit",&preserved_looks[edited],edited,edited);
+        preserved_looks[edited]=(PreservedLook){0};
+    }
+    if (type>=4 && type<=6) {
+        replace_preserved_look(wait_aim_owner(waypoint),waypoint);
+        return;
+    }
+    if (!snapshot) return;
     _Alignas(8) unsigned char look[0x54];
     memcpy(look,saved,sizeof look);
-    busy=false;
-    int type=AT(int,action,w_atype);
     if ((type!=1 && type!=WAIT_GRENADE_ACTION) || (AT(unsigned,action,w_flags)&17) ||
         AT(int,action,w_code)!=w_no_code) return;
     void *human=wait_aim_owner(waypoint);
@@ -86,6 +176,12 @@ void gameplay_look_edit(DK2ML_Regs *regs,bool before) {
     } else if (from>at+1) {
         memmove(items+at+2,items+at+1,(from-at-1)*sizeof *items);
         items[at+1]=created;
+    }
+    uint32_t copy_id=AT(uint32_t,created,off_id);
+    if (copy_id && copy_id<WAIT_ENTITY_LIMIT) {
+        preserved_looks[copy_id]=(PreservedLook){*server_slot,human,created,
+                                                AT(uint32_t,human,off_id),edited};
+        preserved_look_log("created",&preserved_looks[copy_id],copy_id,0);
     }
     if (AT(unsigned,look,w_flags)&2) {
         AT(unsigned,created,w_action+w_flags)|=2;
@@ -349,6 +445,7 @@ static bool wait_aim_restore_combat_pie(void *human,void *hold,void *pie) {
 }
 
 static void wait_aim_reset(void) {
+    memset(preserved_looks,0,sizeof preserved_looks);
     memset(wait_combat_pies,0,sizeof wait_combat_pies);
     memset(wait_aim_releases,0,sizeof wait_aim_releases);
 }

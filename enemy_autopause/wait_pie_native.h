@@ -113,6 +113,13 @@ static void wait_throw_turn_post(DK2ML_Regs *regs,void *user) {
         AT(unsigned,human,0x1fc)|=8;
 }
 
+typedef struct {
+    void *server,*human,*copy;
+    uint32_t owner,source;
+} PreservedLook;
+static PreservedLook preserved_looks[WAIT_ENTITY_LIMIT];
+static void replace_preserved_look(void *human,void *replacement);
+
 static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     (void)user;
     regs->scratch[0]=0;
@@ -122,7 +129,8 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
     void *action=(void *)(uintptr_t)regs->r8;
     if (!action) return DK2ML_CALL_ORIGINAL;
     int type=AT(int,action,w_atype);
-    if (wait_pie_created && type>=4 && type<=6) {
+    if (type>=4 && type<=6) {
+        regs->scratch[0]=3; // A player-created look, including a ground point.
         regs->scratch[2]=regs->rcx;
         regs->scratch[3]=AT(unsigned,action,4); // sActionWP::targetId
     }
@@ -158,7 +166,8 @@ static int wait_create_pre(DK2ML_Regs *regs, void *user) {
 static void wait_create_post(DK2ML_Regs *regs, void *user) {
     (void)user;
     void *entity=(void *)(uintptr_t)regs->rax;
-    if (regs->scratch[0]) wait_creating=(void *)(uintptr_t)regs->scratch[1];
+    bool player_look=regs->scratch[0]==3;
+    if (regs->scratch[0] && !player_look) wait_creating=(void *)(uintptr_t)regs->scratch[1];
     if (!entity) return;
     if (wait_pie_created && regs->scratch[3])
         wait_pie_created((void *)(uintptr_t)regs->scratch[2],entity,(unsigned)regs->scratch[3]);
@@ -167,11 +176,13 @@ static void wait_create_post(DK2ML_Regs *regs, void *user) {
     bool automatic=regs->scratch[0]==1;
     uint32_t id=AT(uint32_t,entity,off_id);
     if (id<WAIT_ENTITY_LIMIT) {
+        preserved_looks[id]=(PreservedLook){0};
         InterlockedExchange(&wait_aim_recovering[id], 0);
         InterlockedExchange(&wait_manual_code_edits[id], 0);
         InterlockedExchangePointer(&wait_auto_actions[id], automatic ? entity : NULL);
         if (automatic) InterlockedExchange(&wait_auto_recorded, 1);
     }
+    if (player_look) replace_preserved_look((void *)(uintptr_t)regs->scratch[2],entity);
     if (!automatic) return;
 
     // Terminal creation inserts at the front. Give an in-progress action

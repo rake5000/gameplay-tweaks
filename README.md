@@ -1,6 +1,11 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.10-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.11-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 1.0.11-dev
+
+- Setting a new pie point or strafe direction after placing a grenade throw or reload replaces the saved look at that position. Later route orders and directly edited copies remain independent.
+- With debug logging enabled, PIE-PRESERVE records the source, saved copy and replacement IDs.
 
 ## Version 1.0.10-dev
 

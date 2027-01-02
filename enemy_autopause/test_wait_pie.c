@@ -31,12 +31,12 @@ bool gameplay_reload_allows_look(uintptr_t h) { return h && reload_active; }
 static int w_type=0x18,w_controllable=0x1c;
 static int64_t w_good=1;
 #include "wait_pie_native.h"
-#include "wait_aim_handoff.h"
-static int w_direction=8;
-#include "wait_facing_trace.h"
 static int w_head=0,w_next=8,w_owner=16,off_head=0,off_next=8,off_owner=16;
 static void *human_list,*wait_server_list;
 #include "clear_holds_native.h"
+#include "wait_aim_handoff.h"
+static int w_direction=8;
+#include "wait_facing_trace.h"
 
 static _Alignas(8) unsigned char human[0x1540],pie[0x190],hold[0x190],queued[0x190];
 static void *items[3];
@@ -837,6 +837,88 @@ static void test_direct_look_conversion(void) {
     wait_create_waypoint=NULL;
 }
 
+static void *fixture_look_owner(void *entity) {
+    assert(entity==hold || entity==pie);
+    return human;
+}
+
+static void fixture_delete_copy(void *owner,void *waypoint) {
+    assert(owner==human && waypoint==pie && items[1]==pie);
+    assert(AT(int,human,w_actions+w_count)==3);
+    items[1]=items[2];
+    AT(int,human,w_actions+w_count)=2;
+    AT(uint32_t,human,WAIT_LOOK_OWNER)=0;
+}
+
+static void edit_look_fixture(void *waypoint,int type,float x) {
+    DK2ML_Regs edit={0};
+    edit.scratch[0]=(uintptr_t)waypoint;
+    gameplay_look_edit(&edit,true);
+    AT(int,waypoint,w_action+w_atype)=type;
+    AT(ContactPoint,waypoint,w_action+8)=((ContactPoint){x,0,3});
+    gameplay_look_edit(&edit,false);
+}
+
+static void test_superseded_look(void) {
+    wait_create_waypoint=fake_create_look;
+    wait_aim_owner=fixture_look_owner;
+    enum { SYNC_EDIT, RELOAD_EDIT, DIRECT_EDIT, LATER_LOOK, NEW_LOOK, RETRY_DELETE, CASE_COUNT };
+    for (int scenario=0;scenario<CASE_COUNT;scenario++) {
+        wait_aim_reset();
+        memset(hold,0,sizeof hold);
+        memset(queued,0,sizeof queued);
+        layout(hold,queued,2,8);
+        AT(int,human,w_actions+w_count)=2;
+        AT(int,human,w_type)=(int)w_good;
+        AT(uint32_t,human,off_id)=AT(uint32_t,hold,w_action+w_ownerid)=509;
+        AT(uint32_t,human,WAIT_LOOK_OWNER)=AT(uint32_t,hold,off_id)=1009;
+        AT(uint32_t,pie,off_id)=1015;
+        AT(int,hold,w_action+w_atype)=6;
+        AT(int,hold,w_action+w_wpindex)=2;
+        AT(unsigned,hold,w_action+w_flags)=2;
+        look_creations=0;
+        clear_delete_waypoint=fixture_delete_copy;
+        edit_look_fixture(hold,scenario==RELOAD_EDIT?1:WAIT_GRENADE_ACTION,1);
+        assert(preserved_looks[1015].source==1009 && items[1]==pie);
+        assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==1015);
+        if (scenario==DIRECT_EDIT) {
+            edit_look_fixture(pie,6,7);
+            assert(!preserved_looks[1015].copy);
+            edit_look_fixture(hold,6,8);
+            assert(items[1]==pie && AT(ContactPoint,pie,w_action+8).x==7);
+            continue;
+        }
+        if (scenario==LATER_LOOK || scenario==NEW_LOOK) {
+            AT(uint32_t,queued,off_id)=1016;
+            AT(uint32_t,queued,w_action+w_ownerid)=509;
+            AT(int,queued,w_action+w_atype)=4;
+            AT(int,queued,w_action+w_wpindex)=scenario==LATER_LOOK?8:2;
+            DK2ML_Regs create=args(WAIT_CREATE_EVENT_RETURN,NULL);
+            create.r8=(uintptr_t)(queued+w_action);
+            wait_create_pre(&create,NULL);
+            create.rax=(uintptr_t)queued;
+            wait_create_post(&create,NULL);
+            if (scenario==LATER_LOOK) assert(items[1]==pie && preserved_looks[1015].copy==pie);
+            else assert(items[1]==queued && !AT(uint32_t,human,WAIT_LOOK_OWNER));
+            continue;
+        }
+        if (scenario==RETRY_DELETE) {
+            clear_delete_waypoint=fixture_clear_refuse;
+            edit_look_fixture(hold,6,4);
+            assert(preserved_looks[1015].copy==pie && AT(uint32_t,human,WAIT_LOOK_OWNER)==1015);
+            clear_delete_waypoint=fixture_delete_copy;
+        }
+        // Jabba's grenade became a sync marker before the manual look edit.
+        if (scenario==SYNC_EDIT) AT(int,hold,w_action+w_atype)=WAIT_SYNC_ACTION;
+        edit_look_fixture(hold,scenario==RELOAD_EDIT?5:6,8);
+        assert(items[0]==hold && items[1]==queued && !preserved_looks[1015].copy);
+        assert(AT(uint32_t,human,WAIT_LOOK_OWNER)==1009 && look_creations==1);
+    }
+    wait_create_waypoint=NULL;
+    clear_delete_waypoint=NULL;
+    puts("manual look supersedes only the matching preserved grenade or reload copy");
+}
+
 static unsigned divergence_logs,visual_logs,lock_logs,recovery_logs;
 static void trace_log(const char *format,...) {
     if (strstr(format,"PIE-DIVERGENCE")) ++divergence_logs;
@@ -980,6 +1062,7 @@ int main(void) {
     test_reload_look();
     test_throw_keeps_look();
     test_direct_look_conversion();
+    test_superseded_look();
     test_pie_trace();
     return 0;
 }
