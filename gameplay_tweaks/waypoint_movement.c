@@ -20,7 +20,7 @@ bool gameplay_is_115(const DK2ML_API *api) {
         nt.FileHeader.TimeDateStamp==0x6b2bada8 && nt.OptionalHeader.SizeOfImage==0x1586000;
 }
 
-enum { FEATURE_COUNT = 2, MAX_MOVEMENT_DEPTH = 64 };
+enum { FEATURE_COUNT = 3, MAX_MOVEMENT_DEPTH = 64 };
 static struct {
     DK2ML_PreFn pre;
     DK2ML_PostFn post;

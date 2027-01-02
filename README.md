@@ -1,6 +1,11 @@
 # Realistic Gameplay Overhaul
 
-Version 1.0.11-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+Version 1.0.12-dev. Native gameplay improvements for Door Kickers 2, with configurable character collision, actions while moving, suppression, contact response, friendly-fire prevention and NPC control.
+
+## Version 1.0.12-dev
+
+- Troopers can walk while putting equipment away and returning to a weapon, including when a cancelled action still has equipment to put away.
+- Troopers can walk while switching between primary and secondary weapons. Both options can be toggled independently under Equipment handling.
 
 ## Version 1.0.11-dev
 

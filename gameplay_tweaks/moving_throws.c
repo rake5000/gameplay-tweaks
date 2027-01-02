@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#include "equipment_movement.h"
 #define GT_CAPTURE_BRIDGE 1
 #include "hotkeys.h"
 /* Defined here so the standalone moving-throws regression also links. */
@@ -88,6 +89,10 @@ static _Thread_local uintptr_t entering_from_movement;
 static _Thread_local uintptr_t moving_throw_client;
 
 #define U(p,o) (*(uint32_t *)((p)+(o)))
+
+bool gameplay_moving_throws_hold_for_fuse(uintptr_t action) {
+    return enabled && wait_for_detonation && U(action,0x13c)==ACTION_THROW;
+}
 #define P(p,o) (*(uintptr_t *)((p)+(o)))
 #define V(p,o) (*(Vec3 *)((p)+(o)))
 
@@ -642,7 +647,15 @@ static int snapshot_pre(DK2ML_Regs *r,void *user) {
     /* The snapshot queries GetMoveSpeed again, outside the movement hook.
        Report the same walking speed while this throw can advance. */
     (void)user;
-    return enable_throw_walk(r,false);
+    enable_throw_walk(r,false);
+    r->scratch[1]=r->rcx;
+    r->scratch[2]=gameplay_equipment_walk_begin(r->rcx);
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void snapshot_post(DK2ML_Regs *r,void *user) {
+    gameplay_equipment_walk_end(r->scratch[1],(uint32_t)r->scratch[2]);
+    movement_post(r,user);
 }
 
 /* Smart preserves the planned origin offset even for regular throws.
@@ -1319,7 +1332,7 @@ int gameplay_moving_throws_init(const DK2ML_API *loader) {
         api->GetFieldOffset("KHM::sRunningAnimation","bAdditive")!=clip_additive_offset)) return 1;
     if(!hook("Human_Server::OnActionWaypointCollision",0x2fa380,collision_pre,collision_post) ||
        !gameplay_hook_waypoint_movement(api,movement_pre,movement_post) ||
-       !hook("Human_Server::Net_SerializeStateWrite",0x2dfb50,snapshot_pre,movement_post) ||
+       !hook("Human_Server::Net_SerializeStateWrite",0x2dfb50,snapshot_pre,snapshot_post) ||
        !hook("Human_Server::ProcessCmdGrenadeThrow",0x2ef8e0,throw_command_pre,NULL) ||
        !hook_release() ||
        !hook("ActionWP_Server::ActionGrenade",0x2cb820,

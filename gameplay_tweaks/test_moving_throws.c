@@ -538,9 +538,10 @@ int main(void) {
     movement_pre(&move_regs,NULL);assert(!(U(h,0x1fc)&STAND));
     movement_post(&move_regs,NULL);assert(U(h,0x1fc)&STAND);
     snapshot_pre(&move_regs,NULL);assert(!(U(h,0x1fc)&STAND));
-    movement_post(&move_regs,NULL);assert(U(h,0x1fc)&STAND);
+    snapshot_post(&move_regs,NULL);assert(U(h,0x1fc)&STAND);
     U(a,0x174)=1;
     snapshot_pre(&move_regs,NULL);assert(U(h,0x1fc)&STAND);
+    snapshot_post(&move_regs,NULL);
     U(a,0x174)=0;
     ++U(h,0x1218);movement_pre(&move_regs,NULL);assert(U(h,0x1fc)&STAND);--U(h,0x1218);
     U(h,0x121c)=first+2;cmd_regs.rdx=command(h,first+2);
@@ -639,7 +640,7 @@ int main(void) {
     U(h,0x1538)=2;
     snapshot_pre(&move_regs,NULL);
     assert(!(U(h,0x1fc)&STAND) && !stationary->late_walk_started);
-    movement_post(&move_regs,NULL);
+    snapshot_post(&move_regs,NULL);
     assert(U(h,0x1fc)&STAND);
     V(h,0x6c)=(Vec3){4,0.5f,1};
     movement_pre(&move_regs,NULL);
@@ -865,7 +866,7 @@ int main(void) {
         assert(crouched->stationary_start==(stopped || !route));
         snapshot_pre(&move_regs,NULL);
         assert(U(h,0x1fc)==(CROUCH|(route?0:STAND)));
-        movement_post(&move_regs,NULL);
+        snapshot_post(&move_regs,NULL);
         assert(U(h,0x1fc)==(CROUCH|STAND));
         movement_pre(&move_regs,NULL);
         assert(U(h,0x1fc)==(CROUCH|(route?0:STAND)));

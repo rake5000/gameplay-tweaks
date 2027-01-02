@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../enemy_autopause/sdk/include/dk2ml.h"
 #include "waypoint_movement.h"
+#include "equipment_movement.h"
 
 static wchar_t diagnostics_config[MAX_PATH];
 static bool diagnostics_option, diagnostics_active;
@@ -91,7 +92,7 @@ static const R5K_HotkeyCapture gameplay_capture_interface={
     sizeof(R5K_HotkeyCapture),gameplay_capture_active,gameplay_capture_message,gameplay_legacy_capture_cancel
 };
 
-DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","1.0.11-dev","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Realistic Gameplay Overhaul","1.0.12-dev","Rake5000","",116);
 
 // Persistent per-feature API copies preserve the legacy configuration namespace.
 // Do not merge translation units: their private state intentionally stays isolated.
@@ -165,14 +166,16 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(!diagnostics_init(loader,directory))return 1;
     for(unsigned i=0;i<6;i++){
         if(initialize[i](&feature_api[i],info) ||
-           (initialize[i]==gameplay_reload_init && gameplay_moving_throws_add_option(loader))){
+           (initialize[i]==gameplay_reload_init &&
+            (gameplay_moving_throws_add_option(loader) || gameplay_equipment_add_options(loader)))){
             gameplay_friendly_fire_rollback();
             loader->Log("Gameplay Tweaks initialization failed in %ls; loader must deactivate this plugin's hooks.",legacy[i]);
             return 1;
         }
     }
 
-    if(gameplay_pie_init(loader,gameplay_contact_pie_deletion_trace())||gameplay_moving_throws_init(loader)){
+    if(gameplay_pie_init(loader,gameplay_contact_pie_deletion_trace())||
+       gameplay_moving_throws_init(loader)||gameplay_equipment_init(loader)){
         gameplay_friendly_fire_rollback();
         return 1;
     }
@@ -187,6 +190,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *loader,const DK2ML_PluginInfo
     if(loader->PublishInterface&&loader->PublishInterface(R5K_HOTKEY_CAPTURE_INTERFACE,1,&gameplay_capture_interface)!=DK2ML_OK)
         loader->Log("Gameplay Tweaks: shared hotkey capture interface unavailable.");
     if(!register_gameplay_menu(loader))loader->Log("RGO mission settings unavailable. Use Modloader settings.");
-    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 1.0.11-dev.");
+    loader->Log("Gameplay Tweaks ready (116): native suite initialized. Version 1.0.12-dev.");
     return 0;
 }
